@@ -37,7 +37,7 @@ A window restart skips the launcher once. The launcher is the only way to instal
 | Window size | The sizes of the selected Aspect Ratio (below), filtered to the selected display at its scale; on-screen size shown when scaled | `window_width`, `window_height` |
 | Monitor | Display 1…N (primary marked), saved as the player's choice | `monitor` |
 | Aspect Ratio | 16:9 Original, 16:10, 21:9 Ultrawide, 32:9 Super Ultrawide, 4:3, 5:4 (default 16:9) | `gw2_aspect_ratio` (`16:9`, `16:10`, `21:9`, `32:9`, `4:3`, `5:4`) |
-| VSync | Off (tearing allowed), On | `d3d12_allow_variable_refresh_rate_and_tearing` on Windows, `vulkan_allow_present_mode_immediate` on Linux (inverted) |
+| VSync (Windows only) | Off (tearing allowed), On | `d3d12_allow_variable_refresh_rate_and_tearing` (inverted) |
 
 Window size, monitor, VSync and aspect ratio need a new window or a new start, so changing them restarts the game once when you press PLAY. The saved window size is the requested size; on a small display the window is shown scaled down, keeping its shape, to 90% of the work area, and the saved value is kept.
 
@@ -118,7 +118,7 @@ Both settings are hot: PLAY applies them without a restart, and Save keeps them 
 
 The frame rate counts every `VdSwap` call the game makes. The hook on the `__imp__VdSwap` import runs the SDK's `VdSwap` body unchanged and then counts the call, so the count is exact for the game's swap requests. The title, the frame counter and the SDK's F3 overlay all read the same measured values. The renderer can replace a frame it has not yet shown when it cannot keep up, so on a slow system the reading is the game's swap rate, not the frames on screen.
 
-Frame rate is the game's frame-rate limit and applies on PLAY without a restart. The guest vblank always stays at the SDK's 60 Hz.
+Frame rate is the game's frame-rate limit and applies on PLAY without a restart. The guest vblank stays at the SDK's 60 Hz on Windows; on Linux, **60** follows the display's rate (see [linux.md](linux.md)).
 
 - **60** is the original game: no limiter and the game's own time step. A frame that misses vblanks, because the
   computer cannot keep up, advances the game by the real time it took (up to three steps, 50 ms), so the picture is

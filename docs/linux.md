@@ -38,7 +38,8 @@ is older than GCC 13.
 The fork's maintainer tested this on a Steam Deck: the game runs at 60 to 120 FPS. The frame rate you get is capped by
 the launcher's frame rate setting and by the display (60 Hz on the LCD model, 90 Hz on the OLED).
 
-Set the frame rate to **60 or 120 FPS**: the game simulates at 60 steps per second, and at 90 or 144 FPS busy scenes such as explosions can stutter (the same with upstream's build).
+Leave the frame rate at **60**: the game then follows the rate the system presents at (see Display rate below).
+Otherwise prefer **120 FPS**: the game simulates at 60 steps per second, and at 90 or 144 FPS busy scenes such as explosions can stutter (the same with upstream's build).
 
 1. In **Desktop Mode**, do steps 1 to 5 above. Copy your package to the Deck first (USB stick, SD card or network).
 2. In Steam: **Games** > **Add a Non-Steam Game to My Library**, and pick the AppImage.
@@ -75,8 +76,15 @@ failure rules.
 - **Frame limiter.** Rates below Unlimited are paced with `std::chrono::steady_clock`, a sleep until shortly before
   the deadline, and a brief yield loop; Windows uses a high-resolution waitable timer. The rates, the game's time step,
   the simulation gate and the high-frame-rate present change are the same code on both systems.
-- **VSync.** The setting controls Vulkan's present mode (`vulkan_allow_present_mode_immediate`): **Off** allows
-  immediate presentation (tearing), **On** uses mailbox or FIFO. Windows controls D3D12 tearing instead.
+- **No VSync setting.** The program always presents with FIFO (`vulkan_force_present_mode_fifo`), so it does not
+  tear and the picture is paced by the display. A frame rate above the display's refresh rate is capped by it.
+  Windows keeps its VSync setting, which controls D3D12 tearing.
+- **Display rate.** With the frame rate at 60, the game follows the rate at which the system takes frames, and keeps
+  following it while it runs. Between 59 and 61 Hz the game's vblank takes that exact rate, so a 59.95 Hz screen no
+  longer repeats a frame every 20 seconds. Above 61 Hz the game renders at that rate with intermediate frames, while
+  it still updates 60 times a second; particles, trails and other effects stay at 60. Below 59 Hz nothing changes.
+  The rate is known under gamescope (Game Mode) and in a native Wayland session. In Game Mode, a Steam Deck OLED set
+  to 45 Hz runs its screen at 90 Hz.
 - **Input latency test.** The SDL input driver pumps SDL on the UI thread without waiting for it, so a poll reads the pad state that the previous poll's pump produced. Two environment variables let you measure and test this without a rebuild between runs (in Steam: Properties > Launch options, for example `GW2_SDL_INPUT_PROBE=1 %command%`). `GW2_SDL_INPUT_PROBE=1` writes a line to the log every 5 seconds with the percentiles (in microseconds) of the pump delay, of the age of the pad events when the game reads them, and of the age of button presses; `GW2_SDL_SYNC_PUMP=1` makes each poll wait up to 4 ms for the UI thread to pump SDL first, and the probe counts the polls that ran into that limit. Neither changes anything when it is unset. The probe measures from the moment SDL creates an event; the time between the physical press and SDL noticing it is not included.
 - **Player one.** The pad that presses a button first is player one, whatever order the pads connected in. A docked Steam Deck lists its built-in controls ahead of an external controller, which would otherwise make the external one player two. The other pads keep their places for local multiplayer.
 - **Window icon.** The program sets its window icon from the AppImage's own icon file, so it does not depend on the

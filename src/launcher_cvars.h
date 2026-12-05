@@ -63,6 +63,9 @@ void ApplyGraphicsAdapter();
 // and before SettleStartupCvars, which drops the restart marks of these restart-only cvars.
 void ApplyAspectRatio();
 
+// Linux always presents with FIFO; Windows keeps the player's VSync choice.
+void ApplyTearingPolicy();
+
 struct StartupWindowInfo {
   int configured_width = 0;
   int configured_height = 0;

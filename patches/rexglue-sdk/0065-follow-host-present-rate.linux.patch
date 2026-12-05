@@ -1,0 +1,245 @@
+diff --git a/src/graphics/graphics_system.cpp b/src/graphics/graphics_system.cpp
+index fdb75628..6a09a8ff 100644
+--- a/src/graphics/graphics_system.cpp
++++ b/src/graphics/graphics_system.cpp
+@@ -13,7 +13,9 @@
+ 
+ #include <algorithm>
+ #include <cctype>
++#include <cmath>
+ #include <cstdint>
++#include <cstdlib>
+ #include <functional>
+ #include <memory>
+ #include <mutex>
+@@ -158,8 +160,24 @@ X_STATUS GraphicsSystem::SetupGuestGpu(runtime::FunctionDispatcher* function_dis
+             std::max(uint64_t(1), uint64_t(double(guest_tick_frequency) / refresh_rate_hz));
+         uint64_t no_vsync_interval_ticks = std::max(uint64_t(1), guest_tick_frequency / 1000);
+         uint64_t last_frame_time = chrono::Clock::QueryGuestTickCount();
++        // A host that presents at about 60 Hz (59.94, 59.95, ...) sets the vblank rate, so the two do not drift apart
++        // and repeat or drop frames. An explicit video_mode_refresh_rate is kept.
++        const bool follow_host = std::abs(refresh_rate_hz - 60.0) < 0.001;
++        uint64_t next_host_check = 0;
++        double vblank_rate_hz = refresh_rate_hz;
+         while (vsync_worker_running_) {
+           uint64_t current_time = chrono::Clock::QueryGuestTickCount();
++          if (follow_host && current_time >= next_host_check) {
++            next_host_check = current_time + guest_tick_frequency / 4;
++            const double host = std::atof(rex::cvar::GetFlagByName("host_present_rate").c_str());
++            const double wanted = host >= 59.0 && host <= 61.0 ? host : refresh_rate_hz;
++            if (wanted != vblank_rate_hz) {
++              vblank_rate_hz = wanted;
++              vsync_interval_ticks =
++                  std::max(uint64_t(1), uint64_t(double(guest_tick_frequency) / wanted));
++              REXLOG_INFO("Guest vblank rate: {:.3f}Hz", wanted);
++            }
++          }
+           uint64_t interval_ticks =
+               REXCVAR_GET(vsync) ? vsync_interval_ticks : no_vsync_interval_ticks;
+           while (current_time - last_frame_time >= interval_ticks) {
+diff --git a/src/ui/vulkan/vulkan_device.cpp b/src/ui/vulkan/vulkan_device.cpp
+index 8197bb46..6dd0e2f5 100644
+--- a/src/ui/vulkan/vulkan_device.cpp
++++ b/src/ui/vulkan/vulkan_device.cpp
+@@ -12,6 +12,7 @@
+ #include <algorithm>
+ #include <cstring>
+ #include <string>
++#include <string_view>
+ #include <unordered_map>
+ #include <vector>
+ 
+@@ -202,6 +203,11 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
+     // #2.
+     XE_UI_VULKAN_STRUCT_EXTENSION(KHR_swapchain)
+   }
++  // gamescope's WSI layer reports the current frame duration through this extension (host_present_rate).
++  bool ext_GOOGLE_display_timing_requested = false;
++  if (with_swapchain) {
++    requested_extensions.emplace("VK_GOOGLE_display_timing", &ext_GOOGLE_display_timing_requested);
++  }
+ 
+   bool ext_1_2_KHR_sampler_mirror_clamp_to_edge = false;
+   bool ext_1_1_KHR_maintenance1 = false;
+@@ -740,8 +746,21 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
+ 
+   // Create the device.
+ 
+-  const VkResult device_create_result =
++  VkResult device_create_result =
+       ifn.vkCreateDevice(physical_device, &device_create_info, nullptr, &device->device_);
++  if (device_create_result == VK_ERROR_EXTENSION_NOT_PRESENT && ext_GOOGLE_display_timing_requested) {
++    // A layer may advertise the extension without the driver accepting it.
++    std::erase_if(enabled_extensions, [](const char* const name) {
++      return std::string_view(name) == "VK_GOOGLE_display_timing";
++    });
++    ext_GOOGLE_display_timing_requested = false;
++    device_create_info.enabledExtensionCount = uint32_t(enabled_extensions.size());
++    device_create_info.ppEnabledExtensionNames = enabled_extensions.data();
++    device_create_result =
++        ifn.vkCreateDevice(physical_device, &device_create_info, nullptr, &device->device_);
++  }
++  REXLOG_INFO("VK_GOOGLE_display_timing {}",
++              ext_GOOGLE_display_timing_requested ? "enabled" : "not available");
+   if (device_create_result != VK_SUCCESS) {
+     REXLOG_ERROR(
+         "Failed to create a Vulkan logical device from the physical device "
+diff --git a/src/ui/vulkan/vulkan_presenter.cpp b/src/ui/vulkan/vulkan_presenter.cpp
+index 9bb16bd3..b7c89398 100644
+--- a/src/ui/vulkan/vulkan_presenter.cpp
++++ b/src/ui/vulkan/vulkan_presenter.cpp
+@@ -11,11 +11,14 @@
+ 
+ #include <algorithm>
+ #include <atomic>
++#include <chrono>
+ #include <cstddef>
+ #include <cstdint>
+ #include <cmath>
+ #include <cstring>
+ #include <memory>
++#include <mutex>
++#include <string>
+ #include <utility>
+ #include <vector>
+ 
+@@ -1535,6 +1538,44 @@ bool VulkanPresenter::GuestOutputImage::Initialize() {
+   return true;
+ }
+ 
++namespace {
++
++// Publishes the frame duration the Vulkan implementation reports as host_present_rate. gamescope's WSI layer reports
++// the refresh rate with the frame limit applied and updates it while the game runs; elsewhere the entry point is
++// missing. Asked twice per second on the painting thread, which owns the swapchain.
++void FollowDisplayTiming(PFN_vkGetDeviceProcAddr get_device_proc_addr, VkDevice device, VkSwapchainKHR swapchain) {
++  static std::mutex mutex;
++  static std::chrono::steady_clock::time_point next;
++  static VkDevice proc_device = VK_NULL_HANDLE;
++  static PFN_vkGetRefreshCycleDurationGOOGLE get_duration = nullptr;
++  static uint64_t last_duration = 0;
++  std::lock_guard lock(mutex);
++  const auto now = std::chrono::steady_clock::now();
++  if (now < next) {
++    return;
++  }
++  next = now + std::chrono::milliseconds(500);
++  if (proc_device != device) {
++    proc_device = device;
++    get_duration = reinterpret_cast<PFN_vkGetRefreshCycleDurationGOOGLE>(
++        get_device_proc_addr(device, "vkGetRefreshCycleDurationGOOGLE"));
++  }
++  if (!get_duration) {
++    return;
++  }
++  VkRefreshCycleDurationGOOGLE properties = {};
++  if (get_duration(device, swapchain, &properties) != VK_SUCCESS || !properties.refreshDuration ||
++      properties.refreshDuration == last_duration) {
++    return;
++  }
++  last_duration = properties.refreshDuration;
++  const double rate = 1e9 / double(properties.refreshDuration);
++  REXLOG_INFO("Host present rate: {:.3f}Hz (display timing)", rate);
++  rex::cvar::SetFlagByName("host_present_rate", std::to_string(rate));
++}
++
++}  // namespace
++
+ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_drawers) {
+   // Begin the submission in place of the one not currently potentially used on
+   // the GPU.
+@@ -2252,6 +2293,11 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
+         vulkan_device_->AcquireQueue(paint_context_.present_queue_family, 0);
+     present_result = dfn.vkQueuePresentKHR(queue_acquisition.queue(), &present_info);
+   }
++  if (present_result == VK_SUCCESS || present_result == VK_SUBOPTIMAL_KHR) {
++    FollowDisplayTiming(
++        vulkan_device_->vulkan_instance()->functions().vkGetDeviceProcAddr,
++        vulkan_device_->device(), paint_context_.swapchain);
++  }
+   switch (present_result) {
+     case VK_SUCCESS:
+       return PaintResult::kPresented;
+diff --git a/src/ui/window.cpp b/src/ui/window.cpp
+index b4e045f3..85f5e2f6 100644
+--- a/src/ui/window.cpp
++++ b/src/ui/window.cpp
+@@ -65,6 +65,10 @@ REXCVAR_DEFINE_DOUBLE(video_mode_refresh_rate, 60.0, "Display",
+     .range(24.0, 240.0)
+     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+ 
++REXCVAR_DEFINE_DOUBLE(host_present_rate, 0.0, "Display",
++                      "Written by the host at runtime, not a setting: the rate in Hz at which the compositor takes "
++                      "frames (0 = unknown)");
++
+ namespace rex {
+ namespace ui {
+ 
+diff --git a/src/ui/windowed_app_context_sdl.cpp b/src/ui/windowed_app_context_sdl.cpp
+index 2d30a76f..b6b6db21 100644
+--- a/src/ui/windowed_app_context_sdl.cpp
++++ b/src/ui/windowed_app_context_sdl.cpp
+@@ -13,6 +13,7 @@
+ 
+ #include <cstdio>
+ #include <cstdlib>
++#include <cstring>
+ #include <string>
+ #include <vector>
+ 
+@@ -26,6 +27,35 @@
+ 
+ namespace rex::ui {
+ 
++namespace {
++
++// Publishes the refresh rate of the window's display as host_present_rate, for a native Wayland session without
++// gamescope. XWayland reports an emulated mode whose rate is not the display's. UI thread only.
++void FollowWindowDisplayRate() {
++  const char* driver = SDL_GetCurrentVideoDriver();
++  if (!driver || std::strcmp(driver, "wayland") != 0 || std::getenv("GAMESCOPE_WAYLAND_DISPLAY")) {
++    return;
++  }
++  static double last = 0.0;
++  int count = 0;
++  SDL_Window** windows = SDL_GetWindows(&count);
++  const SDL_DisplayMode* mode =
++      windows && count > 0 ? SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(windows[0])) : nullptr;
++  SDL_free(windows);
++  if (!mode || !mode->refresh_rate_numerator || !mode->refresh_rate_denominator) {
++    return;
++  }
++  const double rate = double(mode->refresh_rate_numerator) / mode->refresh_rate_denominator;
++  if (rate == last) {
++    return;
++  }
++  last = rate;
++  REXLOG_INFO("Host present rate: {:.3f}Hz (display mode)", rate);
++  rex::cvar::SetFlagByName("host_present_rate", std::to_string(rate));
++}
++
++}  // namespace
++
+ SDLWindowedAppContext::~SDLWindowedAppContext() {
+   if (event_watch_registered_) {
+     SDL_RemoveEventWatch(WatchEvent, this);
+@@ -39,6 +69,8 @@ SDLWindowedAppContext::~SDLWindowedAppContext() {
+ }
+ 
+ bool SDLWindowedAppContext::Initialize() {
++  // A saved settings file must not carry a rate from an earlier run.
++  rex::cvar::SetFlagByName("host_present_rate", "0");
+   // Picked before SDL_InitSubSystem, long before a graphics instance can say
+   // which surface extensions it has, so the cvar is the escape hatch.
+   std::string requested_driver = REXCVAR_GET(video_driver);
+@@ -130,6 +162,10 @@ void SDLWindowedAppContext::ProcessEvent(SDL_Event& event) {
+     }
+     return;
+   }
++  if ((event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST) ||
++      (event.type >= SDL_EVENT_DISPLAY_FIRST && event.type <= SDL_EVENT_DISPLAY_LAST)) {
++    FollowWindowDisplayRate();
++  }
+   if (event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST) {
+     if (WindowSDL* window = GetWindow(event.window.windowID)) {
+       window->HandleWindowEvent(event);

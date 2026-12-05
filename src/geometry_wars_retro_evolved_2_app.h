@@ -116,6 +116,7 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
     REXLOG_INFO("{}", gw2::FormatBuildIdentity(identity));
     gw2::ApplyGraphicsAdapter();
     gw2::ApplyAspectRatio();
+    gw2::ApplyTearingPolicy();
   }
 
   // The requested window is recorded before the display fit caps it, so a size the player saved is not reported as

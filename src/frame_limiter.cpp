@@ -100,7 +100,8 @@ void SetGated(GameDeltaState& state, uint8_t* base, bool gated) {
 }  // namespace
 
 void PaceGuestFrame() {
-  if (const auto deadline = g_limiter.Next(ProjectLimiterRate(ConfiguredFrameRate()), LimiterClock::now())) {
+  const int rate = ProjectLimiterRate(ConfiguredFrameRate());
+  if (const auto deadline = g_limiter.Next(ExactLimiterRate(rate, HostPresentRate()), LimiterClock::now())) {
     WaitUntil(*deadline);
   }
 }

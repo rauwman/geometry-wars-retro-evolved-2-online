@@ -88,6 +88,26 @@ void TestPacingPolicy() {
   CHECK(ProjectLimiterRate(kFrameRateUnlimited) == kFrameRateUnlimited);
 }
 
+void TestFollowHost() {
+  Section("follow the host rate");
+  CHECK(FollowedFrameRate(60, 0.0) == 60);
+  CHECK(FollowedFrameRate(60, 45.0) == 60);
+  CHECK(FollowedFrameRate(60, 59.95) == 60);
+  CHECK(FollowedFrameRate(60, 60.003) == 60);
+  CHECK(FollowedFrameRate(60, 90.004) == 90);
+  CHECK(FollowedFrameRate(60, 119.88) == 120);
+  CHECK(FollowedFrameRate(60, 1000.0) == 60);
+  CHECK(FollowedFrameRate(30, 90.004) == 30);
+  CHECK(FollowedFrameRate(144, 90.004) == 144);
+  CHECK(FollowedFrameRate(kFrameRateUnlimited, 90.004) == kFrameRateUnlimited);
+  CHECK(ExactLimiterRate(90, 90.004) == 90.004);
+  CHECK(ExactLimiterRate(120, 119.88) == 119.88);
+  CHECK(ExactLimiterRate(144, 90.004) == 144.0);
+  CHECK(ExactLimiterRate(30, 30.001) == 30.0);
+  CHECK(ExactLimiterRate(kFrameRateUnlimited, 90.004) == 0.0);
+  CHECK(Near(duration<double, std::milli>(FramePeriod(90.004)).count(), 11.1106));
+}
+
 void TestGameDelta() {
   Section("game time step");
   CHECK(KeepsOriginalGameDelta(60));
@@ -576,6 +596,7 @@ int main() {
   TestPeriods();
   TestChoices();
   TestPacingPolicy();
+  TestFollowHost();
   TestGameDelta();
   TestGameDeltaSteady();
   TestGameDeltaJitter();

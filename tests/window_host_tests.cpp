@@ -479,6 +479,26 @@ void TestFirstPressPlayerOnePatch() {
   CHECK(Has(ReadFile(root + "patches.txt"), "0061-first-press-claims-player-one.patch"));
 }
 
+void TestSteamLizardRefreshPatch() {
+  Section("steam lizard refresh patch");
+  const std::string root = std::string(GW2_SRC_DIR) + "/../patches/rexglue-sdk/";
+  const std::string patch = ReadFile(root + "0062-sdl-steam-lizard-refresh-off-polling-thread.linux.patch");
+  CHECK(Has(patch, "SDL_HIDAPI_RunDeviceTask"));
+  CHECK(Has(patch, "RefreshSteamTritonLizardMode"));
+  CHECK(Has(patch, "RefreshDeckLizardWatchdog"));
+  CHECK(Has(ReadFile(root + "patches.txt"), "0062-sdl-steam-lizard-refresh-off-polling-thread.linux.patch"));
+}
+
+void TestForcedFifoPatch() {
+  Section("forced fifo presentation patch");
+  const std::string root = std::string(GW2_SRC_DIR) + "/../patches/rexglue-sdk/";
+  const std::string patch = ReadFile(root + "0063-vulkan-forced-fifo-presentation.linux.patch");
+  CHECK(Has(patch, "vulkan_force_present_mode_fifo"));
+  CHECK(Has(patch, "is_fifo_out = !force_fifo"));
+  CHECK(Has(ReadFile(root + "patches.txt"), "0063-vulkan-forced-fifo-presentation.linux.patch"));
+  CHECK(Has(ReadFile(std::string(GW2_SRC_DIR) + "/launcher_cvars.cpp"), "vulkan_force_present_mode_fifo"));
+}
+
 }  // namespace
 
 int main() {
@@ -497,6 +517,8 @@ int main() {
   TestInputActivityPatch();
   TestSdlInputProbePatch();
   TestFirstPressPlayerOnePatch();
+  TestSteamLizardRefreshPatch();
+  TestForcedFifoPatch();
   TestTitles();
   TestSamplerWaitsForOneSecond();
   TestSamplerRestartsEachInterval();
