@@ -1014,7 +1014,7 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
   std::vector<GraphicsAdapter> graphics_adapters_;
   std::unique_ptr<trg::Launcher> launcher_;
   std::unique_ptr<rex::ui::ImmediateTexture> header_art_;
-  ImGuiGamepad gamepad_;
+  ImGuiGamepad gamepad_{true};  // the left stick selects
   PlayGate play_;
   bool nav_taken_ = false;
   bool done_ = false;

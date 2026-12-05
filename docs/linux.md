@@ -44,8 +44,9 @@ Set the frame rate to **60 or 120 FPS**: the game simulates at 60 steps per seco
 2. In Steam: **Games** > **Add a Non-Steam Game to My Library**, and pick the AppImage.
 3. Return to **Game Mode** and start it from your library.
 
-The launcher takes mouse, keyboard and controller input: the D-pad, left stick, A and B move through it, and
-**Start** presses Play.
+The launcher takes mouse, keyboard and controller input: the D-pad or left stick moves the selection, **A**
+selects, **A** or right on a sidebar entry goes into its page, **B** goes back to the sidebar, the right stick
+scrolls, and **Start** presses Play.
 
 ## Where things are
 

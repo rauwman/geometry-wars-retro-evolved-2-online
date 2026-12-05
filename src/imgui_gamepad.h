@@ -5,6 +5,8 @@
 
 #include <SDL3/SDL_gamepad.h>
 
+#include "stick_selection.h"
+
 struct ImGuiIO;
 enum ImGuiKey : int;
 
@@ -15,6 +17,9 @@ namespace gw2 {
 class ImGuiGamepad {
  public:
   ImGuiGamepad() = default;
+  // For the launcher: Dear ImGui moves its selection with the D-pad only and scrolls with the left stick. With this
+  // set, the left stick moves the selection like the D-pad and the right stick scrolls (see patches/trg-launcher).
+  explicit ImGuiGamepad(bool left_stick_selects) : left_stick_selects_(left_stick_selects) {}
   ~ImGuiGamepad();
   ImGuiGamepad(const ImGuiGamepad&) = delete;
   ImGuiGamepad& operator=(const ImGuiGamepad&) = delete;
@@ -34,6 +39,8 @@ class ImGuiGamepad {
   std::vector<SDL_Gamepad*> pads_;
   uint32_t held_ = 0;  // bit i: kButtons[i] is down
   bool subsystem_ = false;
+  bool left_stick_selects_ = false;
+  StickSelection stick_;
 };
 
 }  // namespace gw2
