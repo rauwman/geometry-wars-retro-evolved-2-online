@@ -1,0 +1,238 @@
+diff --git a/include/rex/input/device_assignment.h b/include/rex/input/device_assignment.h
+index a318f2c..f34ded9 100644
+--- a/include/rex/input/device_assignment.h
++++ b/include/rex/input/device_assignment.h
+@@ -11,6 +11,7 @@
+  */
+ 
+ #include <cstdint>
++#include <optional>
+ #include <vector>
+ 
+ #include <rex/input/device.h>
+@@ -26,15 +27,32 @@ class DeviceAssignment {
+ 
+   /// An empty result means the guest sees X_ERROR_DEVICE_NOT_CONNECTED.
+   virtual void DevicesForUser(uint32_t user_index, std::vector<DeviceId>& out) const = 0;
++
++  /// True while the policy waits for a pad to press a button to take guest user 0.
++  virtual bool WantsPrimaryClaim() const { return false; }
++
++  /// The first physical pad that pressed a button while WantsPrimaryClaim was true.
++  virtual void ClaimPrimary(DeviceId id) { static_cast<void>(id); }
+ };
+ 
+ /// Device ordinal N feeds guest user N. Synthetic devices feed user 0.
++/// The first pad that presses a button swaps places with ordinal 0, so the pad
++/// in hand is player one even when another pad connected first (a docked Steam
++/// Deck lists its built-in controls ahead of an external controller).
+ class SlotAssignment final : public DeviceAssignment {
+  public:
+   void OnDevicesChanged(const std::vector<DeviceInfo>& devices) override;
+   void DevicesForUser(uint32_t user_index, std::vector<DeviceId>& out) const override;
++  bool WantsPrimaryClaim() const override { return !primary_ordinal_.has_value(); }
++  void ClaimPrimary(DeviceId id) override;
+ 
+  private:
++  void Rebuild();
++
++  std::vector<DeviceInfo> devices_;
++  // The ordinal that trades places with ordinal 0. An ordinal and not a device,
++  // so a pad that reconnects into its old ordinal is still player one.
++  std::optional<uint32_t> primary_ordinal_;
+   std::vector<std::vector<DeviceId>> users_ = std::vector<std::vector<DeviceId>>(kMaxGuestUsers);
+ };
+ 
+diff --git a/include/rex/input/input_system.h b/include/rex/input/input_system.h
+index 340c463..71177e6 100644
+--- a/include/rex/input/input_system.h
++++ b/include/rex/input/input_system.h
+@@ -52,6 +52,9 @@ class InputSystem : public system::IInputSystem {
+   /// Re-enumerates every driver and notifies the assignment when the set
+   /// changed.
+   void RefreshDevices();
++  /// Lets the assignment give guest user 0 to the first pad that presses a
++  /// button. Runs before a guest read, so the press is not seen by another user.
++  void ClaimPrimaryDevice();
+   InputDriver* DriverForDevice(DeviceId id);
+   const DeviceInfo* DeviceInfoFor(DeviceId id) const;
+ 
+diff --git a/src/input/device_assignment.cpp b/src/input/device_assignment.cpp
+index 52e0073..dba29e1 100644
+--- a/src/input/device_assignment.cpp
++++ b/src/input/device_assignment.cpp
+@@ -14,17 +14,59 @@
+ namespace rex::input {
+ 
+ void SlotAssignment::OnDevicesChanged(const std::vector<DeviceInfo>& devices) {
++  devices_ = devices;
++
++  // Release the claim when its pad is gone and at most one pad is left, so that
++  // one (an undocked Deck) can take player one. With more pads left the others
++  // keep their places.
++  if (primary_ordinal_) {
++    size_t pads = 0;
++    bool primary_present = false;
++    for (const auto& device : devices_) {
++      if (device.synthetic) {
++        continue;
++      }
++      pads++;
++      primary_present |= device.ordinal == *primary_ordinal_;
++    }
++    if (!primary_present && pads <= 1) {
++      primary_ordinal_.reset();
++    }
++  }
++  Rebuild();
++}
++
++void SlotAssignment::ClaimPrimary(DeviceId id) {
++  for (const auto& device : devices_) {
++    if (device.id == id && !device.synthetic) {
++      primary_ordinal_ = device.ordinal;
++      Rebuild();
++      return;
++    }
++  }
++}
++
++void SlotAssignment::Rebuild() {
+   for (auto& user : users_) {
+     user.clear();
+   }
+ 
+   // Key off the ordinal rather than list position, so unplugging pad one does
+   // not promote pad two to player one.
+-  for (const auto& device : devices) {
++  const uint32_t primary = primary_ordinal_.value_or(0);
++  for (const auto& device : devices_) {
+     if (device.synthetic) {
+       users_[0].push_back(device.id);
+-    } else if (device.ordinal < kMaxGuestUsers) {
+-      users_[device.ordinal].push_back(device.id);
++      continue;
++    }
++    uint32_t user = device.ordinal;
++    if (user == primary) {
++      user = 0;
++    } else if (user == 0) {
++      user = primary;
++    }
++    if (user < kMaxGuestUsers) {
++      users_[user].push_back(device.id);
+     }
+   }
+ }
+diff --git a/src/input/input_system.cpp b/src/input/input_system.cpp
+index e46f4b3..aec3936 100644
+--- a/src/input/input_system.cpp
++++ b/src/input/input_system.cpp
+@@ -198,6 +198,30 @@ void InputSystem::RefreshDevices() {
+   }
+ }
+ 
++void InputSystem::ClaimPrimaryDevice() {
++  if (!assignment_ || !assignment_->WantsPrimaryClaim()) {
++    return;
++  }
++  for (size_t i = 0; i < devices_.size(); i++) {
++    if (devices_[i].synthetic) {
++      continue;
++    }
++    X_INPUT_STATE state = {};
++    if (device_owners_[i]->GetDeviceState(devices_[i].id, &state) != X_ERROR_SUCCESS) {
++      continue;
++    }
++    // The guide button belongs to the system overlay, not to a player.
++    if ((static_cast<uint16_t>(state.gamepad.buttons) &
++         static_cast<uint16_t>(~X_INPUT_GAMEPAD_GUIDE)) == 0) {
++      continue;
++    }
++    REXLOG_INFO("Input: pad in connection order {} pressed a button first and is player one.",
++                devices_[i].ordinal);
++    assignment_->ClaimPrimary(devices_[i].id);
++    return;
++  }
++}
++
+ InputDriver* InputSystem::DriverForDevice(DeviceId id) {
+   for (size_t i = 0; i < devices_.size(); i++) {
+     if (devices_[i].id == id) {
+@@ -251,6 +275,7 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
+   }
+ 
+   RefreshDevices();
++  ClaimPrimaryDevice();
+   std::vector<DeviceId> ids;
+   assignment_->DevicesForUser(user_index, ids);
+ 
+@@ -333,6 +358,7 @@ X_RESULT InputSystem::GetKeystroke(uint32_t user_index, uint32_t flags,
+   }
+ 
+   RefreshDevices();
++  ClaimPrimaryDevice();
+   std::vector<DeviceId> ids;
+   assignment_->DevicesForUser(user_index, ids);
+ 
+diff --git a/tests/unit/input/input_assignment_test.cpp b/tests/unit/input/input_assignment_test.cpp
+index 096238d..59910a6 100644
+--- a/tests/unit/input/input_assignment_test.cpp
++++ b/tests/unit/input/input_assignment_test.cpp
+@@ -236,3 +236,56 @@ TEST_CASE("A synthetic device does not push the first pad off guest user 0", "[i
+   REQUIRE(static_cast<uint16_t>(state.gamepad.buttons) == X_INPUT_GAMEPAD_B);
+   REQUIRE(system->GetState(1, &state) == X_ERROR_DEVICE_NOT_CONNECTED);
+ }
++
++TEST_CASE("the first pad to press a button becomes player one", "[input]") {
++  SlotAssignment assignment;
++  assignment.OnDevicesChanged({Pad(1, 0), Pad(2, 1), Pad(3, 2)});
++  REQUIRE(assignment.WantsPrimaryClaim());
++
++  assignment.ClaimPrimary(static_cast<DeviceId>(2));
++
++  CHECK_FALSE(assignment.WantsPrimaryClaim());
++  CHECK(For(assignment, 0) == std::vector<DeviceId>{static_cast<DeviceId>(2)});
++  CHECK(For(assignment, 1) == std::vector<DeviceId>{static_cast<DeviceId>(1)});
++  CHECK(For(assignment, 2) == std::vector<DeviceId>{static_cast<DeviceId>(3)});
++}
++
++TEST_CASE("a press on the second pad reaches user 0 and never user 1", "[input]") {
++  auto owned = std::make_unique<FakeDriver>();
++  FakeDriver* driver = owned.get();
++  auto system = std::make_unique<InputSystem>(nullptr);
++  system->AddDriver(std::move(owned));
++  system->SetDeviceAssignment(std::make_unique<SlotAssignment>());
++  driver->Add(1);
++  driver->Add(2);
++
++  X_INPUT_STATE state = {};
++  REQUIRE(system->GetState(0, &state) == X_ERROR_SUCCESS);
++
++  // The press arrives between the guest's reads of user 0 and user 1.
++  driver->SetButtons(2, X_INPUT_GAMEPAD_A);
++  REQUIRE(system->GetState(1, &state) == X_ERROR_SUCCESS);
++  CHECK(static_cast<uint16_t>(state.gamepad.buttons) == 0);
++  REQUIRE(system->GetState(0, &state) == X_ERROR_SUCCESS);
++  CHECK(static_cast<uint16_t>(state.gamepad.buttons) == X_INPUT_GAMEPAD_A);
++}
++
++TEST_CASE("a later press does not take player one away", "[input]") {
++  auto owned = std::make_unique<FakeDriver>();
++  FakeDriver* driver = owned.get();
++  auto system = std::make_unique<InputSystem>(nullptr);
++  system->AddDriver(std::move(owned));
++  system->SetDeviceAssignment(std::make_unique<SlotAssignment>());
++  driver->Add(1);
++  driver->Add(2);
++  driver->SetButtons(1, X_INPUT_GAMEPAD_A);
++
++  X_INPUT_STATE state = {};
++  REQUIRE(system->GetState(0, &state) == X_ERROR_SUCCESS);
++  driver->SetButtons(1, 0);
++  driver->SetButtons(2, X_INPUT_GAMEPAD_B);
++  REQUIRE(system->GetState(0, &state) == X_ERROR_SUCCESS);
++  CHECK(static_cast<uint16_t>(state.gamepad.buttons) == 0);
++  REQUIRE(system->GetState(1, &state) == X_ERROR_SUCCESS);
++  CHECK(static_cast<uint16_t>(state.gamepad.buttons) == X_INPUT_GAMEPAD_B);
++}

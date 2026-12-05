@@ -58,3 +58,5 @@
 0057-d3d12-hdr-float-resolve-copies.windows.patch        windows         rexruntime,rexgpu-xenos
 0058-linux-procmap-query.linux.patch                     linux           rexruntime
 0059-linux-skip-slow-queryprotect.linux.patch            linux           rexruntime,rexgpu-xenos
+0060-sdl-input-probe-and-sync-pump.patch                 windows,linux   rexruntime
+0061-first-press-claims-player-one.patch                    windows,linux   rexruntime

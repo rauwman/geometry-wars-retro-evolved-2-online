@@ -1,0 +1,209 @@
+diff --git a/include/rex/input/sdl/sdl_input_driver.h b/include/rex/input/sdl/sdl_input_driver.h
+index cf0e3d1..1a52d90 100644
+--- a/include/rex/input/sdl/sdl_input_driver.h
++++ b/include/rex/input/sdl/sdl_input_driver.h
+@@ -12,6 +12,7 @@
+ #pragma once
+ 
+ #include <atomic>
++#include <cstdint>
+ #include <mutex>
+ #include <optional>
+ #include <vector>
+@@ -89,6 +90,9 @@ class SDLInputDriver final : public InputDriver, public rex::ui::WindowListener
+   bool TestSDLVersion() const;
+   void UpdateXCapabilities(ControllerState& state);
+   void QueueControllerUpdate();
++  void RecordPumpDelay(uint64_t delay_ns);
++  void RecordDrainedEvents(const std::vector<SDL_Event>& events);
++  void ReportProbeIfDue();
+ 
+   rex::ui::Window* attached_window_ = nullptr;
+   bool sdl_events_initialized_;
+@@ -103,6 +107,18 @@ class SDLInputDriver final : public InputDriver, public rex::ui::WindowListener
+   std::vector<SDL_Event> pending_events_;
+   // Never rewound, so a handle held past a disconnect resolves to nothing.
+   uint64_t next_device_id_ = 1;
++
++  // GW2_SDL_SYNC_PUMP=1: GetState waits (bounded) until the UI thread has pumped SDL, so it reads the
++  // pad state of this poll instead of the previous one.
++  bool sync_pump_ = false;
++  // GW2_SDL_INPUT_PROBE=1: logs how old the pad events are when the guest reads them.
++  bool probe_enabled_ = false;
++  std::mutex probe_mutex_;
++  std::vector<uint32_t> probe_pump_delay_us_;
++  std::vector<uint32_t> probe_batch_age_us_;
++  std::vector<uint32_t> probe_press_age_us_;
++  uint32_t probe_sync_timeouts_ = 0;
++  uint64_t probe_report_due_ns_ = 0;
+ };
+ 
+ }  // namespace rex::input::sdl
+diff --git a/src/input/sdl/sdl_input_driver.cpp b/src/input/sdl/sdl_input_driver.cpp
+index c7c440d..78266e7 100644
+--- a/src/input/sdl/sdl_input_driver.cpp
++++ b/src/input/sdl/sdl_input_driver.cpp
+@@ -9,8 +9,14 @@
+  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+  */
+ 
++#include <algorithm>
+ #include <array>
++#include <chrono>
++#include <condition_variable>
++#include <cstdlib>
+ #include <filesystem>
++#include <format>
++#include <memory>
+ 
+ #include <rex/assert.h>
+ #include <rex/chrono/clock.h>
+@@ -30,6 +36,30 @@ namespace {
+ // SDL clamps to SDL_MAX_RUMBLE_DURATION_MS, which is not a public constant.
+ constexpr uint32_t kRumbleDurationMs = 0xFFFF;
+ 
++// How long GetState waits for the UI thread to pump SDL before it reads the stale state instead.
++constexpr auto kSyncPumpTimeout = std::chrono::milliseconds(4);
++constexpr uint64_t kProbeReportIntervalNs = 5'000'000'000ull;
++
++bool EnvFlag(const char* name) {
++  const char* value = std::getenv(name);
++  return value && value[0] && value[0] != '0';
++}
++
++struct PumpWait {
++  std::mutex mutex;
++  std::condition_variable cv;
++  bool done = false;
++};
++
++std::string Percentiles(std::vector<uint32_t>& samples) {
++  if (samples.empty()) {
++    return "none";
++  }
++  std::sort(samples.begin(), samples.end());
++  const auto at = [&](double q) { return samples[static_cast<size_t>(q * (samples.size() - 1))]; };
++  return std::format("n={} p50={} p95={} max={}", samples.size(), at(0.5), at(0.95), samples.back());
++}
++
+ }  // namespace
+ 
+ SDLInputDriver::SDLInputDriver(rex::ui::Window* window, size_t window_z_order)
+@@ -48,6 +78,13 @@ X_STATUS SDLInputDriver::Setup() {
+     return X_STATUS_UNSUCCESSFUL;
+   }
+ 
++  sync_pump_ = EnvFlag("GW2_SDL_SYNC_PUMP");
++  probe_enabled_ = EnvFlag("GW2_SDL_INPUT_PROBE");
++  if (sync_pump_ || probe_enabled_) {
++    REXLOG_INFO("SDL input: synchronous pump {}, latency probe {}.", sync_pump_ ? "on" : "off",
++                probe_enabled_ ? "on" : "off");
++  }
++
+   return X_STATUS_SUCCESS;
+ }
+ 
+@@ -413,10 +450,16 @@ std::unique_lock<std::mutex> SDLInputDriver::DrainAndLock() {
+     std::lock_guard<std::mutex> guard(event_queue_mutex_);
+     events.swap(pending_events_);
+   }
++  if (probe_enabled_) {
++    RecordDrainedEvents(events);
++  }
+   std::unique_lock<std::mutex> guard(controllers_mutex_);
+   for (const auto& event : events) {
+     ProcessEventLocked(event);
+   }
++  if (probe_enabled_) {
++    ReportProbeIfDue();
++  }
+   return guard;
+ }
+ 
+@@ -672,12 +715,81 @@ void SDLInputDriver::QueueControllerUpdate() {
+   // Pump SDL events to ensure controller state is up to date.
+   bool is_queued = false;
+   sdl_pumpevents_queued_.compare_exchange_strong(is_queued, true);
+-  if (!is_queued) {
+-    attached_window_->app_context().CallInUIThread([this]() {
+-      SDL_PumpEvents();
+-      sdl_pumpevents_queued_ = false;
+-    });
++  if (is_queued) {
++    return;
++  }
++  // Without the wait the pump runs after this poll, so the guest reads the state of the previous
++  // one. The wait is bounded so a UI thread that is blocked on the guest cannot deadlock it.
++  const auto wait = sync_pump_ ? std::make_shared<PumpWait>() : nullptr;
++  const uint64_t posted_ns = probe_enabled_ ? SDL_GetTicksNS() : 0;
++  const bool posted = attached_window_->app_context().CallInUIThread([this, wait, posted_ns]() {
++    if (probe_enabled_) {
++      RecordPumpDelay(SDL_GetTicksNS() - posted_ns);
++    }
++    SDL_PumpEvents();
++    sdl_pumpevents_queued_ = false;
++    if (wait) {
++      {
++        std::lock_guard<std::mutex> lock(wait->mutex);
++        wait->done = true;
++      }
++      wait->cv.notify_all();
++    }
++  });
++  if (!posted) {
++    sdl_pumpevents_queued_ = false;
++    return;
+   }
++  if (wait) {
++    std::unique_lock<std::mutex> lock(wait->mutex);
++    if (!wait->cv.wait_for(lock, kSyncPumpTimeout, [&] { return wait->done; }) && probe_enabled_) {
++      std::lock_guard<std::mutex> probe_guard(probe_mutex_);
++      probe_sync_timeouts_++;
++    }
++  }
++}
++
++void SDLInputDriver::RecordPumpDelay(uint64_t delay_ns) {
++  std::lock_guard<std::mutex> guard(probe_mutex_);
++  probe_pump_delay_us_.push_back(static_cast<uint32_t>(std::min<uint64_t>(delay_ns / 1000, UINT32_MAX)));
++}
++
++void SDLInputDriver::RecordDrainedEvents(const std::vector<SDL_Event>& events) {
++  if (events.empty()) {
++    return;
++  }
++  const uint64_t now_ns = SDL_GetTicksNS();
++  uint64_t oldest_age_ns = 0;
++  std::lock_guard<std::mutex> guard(probe_mutex_);
++  for (const auto& event : events) {
++    const uint64_t age_ns = now_ns > event.common.timestamp ? now_ns - event.common.timestamp : 0;
++    oldest_age_ns = std::max(oldest_age_ns, age_ns);
++    if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
++      probe_press_age_us_.push_back(static_cast<uint32_t>(std::min<uint64_t>(age_ns / 1000, UINT32_MAX)));
++    }
++  }
++  probe_batch_age_us_.push_back(static_cast<uint32_t>(std::min<uint64_t>(oldest_age_ns / 1000, UINT32_MAX)));
++}
++
++void SDLInputDriver::ReportProbeIfDue() {
++  const uint64_t now_ns = SDL_GetTicksNS();
++  std::lock_guard<std::mutex> guard(probe_mutex_);
++  if (now_ns < probe_report_due_ns_) {
++    return;
++  }
++  probe_report_due_ns_ = now_ns + kProbeReportIntervalNs;
++  if (probe_pump_delay_us_.empty() && probe_batch_age_us_.empty() && probe_press_age_us_.empty()) {
++    return;
++  }
++  REXLOG_INFO(
++      "SDL input probe (us, sync pump {}): pump delay [{}], event age at read [{}], button press "
++      "age at read [{}], sync timeouts {}",
++      sync_pump_ ? "on" : "off", Percentiles(probe_pump_delay_us_), Percentiles(probe_batch_age_us_),
++      Percentiles(probe_press_age_us_), probe_sync_timeouts_);
++  probe_pump_delay_us_.clear();
++  probe_batch_age_us_.clear();
++  probe_press_age_us_.clear();
++  probe_sync_timeouts_ = 0;
+ }
+ 
+ // Check if the analog inputs exceed their thresholds to become a button press

@@ -459,6 +459,26 @@ void TestInputActivityPatch() {
   CHECK(Has(ReadFile(root + "patches.txt"), "0047-input-activity-callback.patch"));
 }
 
+void TestSdlInputProbePatch() {
+  Section("sdl input probe patch");
+  const std::string root = std::string(GW2_SRC_DIR) + "/../patches/rexglue-sdk/";
+  const std::string patch = ReadFile(root + "0060-sdl-input-probe-and-sync-pump.patch");
+  CHECK(Has(patch, "GW2_SDL_SYNC_PUMP"));
+  CHECK(Has(patch, "GW2_SDL_INPUT_PROBE"));
+  CHECK(Has(patch, "kSyncPumpTimeout"));
+  CHECK(Has(ReadFile(root + "patches.txt"), "0060-sdl-input-probe-and-sync-pump.patch"));
+}
+
+void TestFirstPressPlayerOnePatch() {
+  Section("first press claims player one patch");
+  const std::string root = std::string(GW2_SRC_DIR) + "/../patches/rexglue-sdk/";
+  const std::string patch = ReadFile(root + "0061-first-press-claims-player-one.patch");
+  CHECK(Has(patch, "ClaimPrimaryDevice"));
+  CHECK(Has(patch, "WantsPrimaryClaim"));
+  CHECK(Has(patch, "X_INPUT_GAMEPAD_GUIDE"));
+  CHECK(Has(ReadFile(root + "patches.txt"), "0061-first-press-claims-player-one.patch"));
+}
+
 }  // namespace
 
 int main() {
@@ -475,6 +495,8 @@ int main() {
   TestCursorWiring();
   TestDiagnosticDrawableSize();
   TestInputActivityPatch();
+  TestSdlInputProbePatch();
+  TestFirstPressPlayerOnePatch();
   TestTitles();
   TestSamplerWaitsForOneSecond();
   TestSamplerRestartsEachInterval();
