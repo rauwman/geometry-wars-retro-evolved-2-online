@@ -176,28 +176,21 @@ index b4e045f3..85f5e2f6 100644
  namespace ui {
  
 diff --git a/src/ui/windowed_app_context_sdl.cpp b/src/ui/windowed_app_context_sdl.cpp
-index 2d30a76f..b6b6db21 100644
+index 2d30a76f..aa1ad1de 100644
 --- a/src/ui/windowed_app_context_sdl.cpp
 +++ b/src/ui/windowed_app_context_sdl.cpp
-@@ -13,6 +13,7 @@
- 
- #include <cstdio>
- #include <cstdlib>
-+#include <cstring>
- #include <string>
- #include <vector>
- 
-@@ -26,6 +27,35 @@
+@@ -26,6 +26,36 @@
  
  namespace rex::ui {
  
 +namespace {
 +
-+// Publishes the refresh rate of the window's display as host_present_rate, for a native Wayland session without
-+// gamescope. XWayland reports an emulated mode whose rate is not the display's. UI thread only.
++// Publishes the refresh rate of the window's display as host_present_rate, on Windows and in a native Wayland session
++// without gamescope. XWayland reports an emulated mode whose rate is not the display's. UI thread only.
 +void FollowWindowDisplayRate() {
-+  const char* driver = SDL_GetCurrentVideoDriver();
-+  if (!driver || std::strcmp(driver, "wayland") != 0 || std::getenv("GAMESCOPE_WAYLAND_DISPLAY")) {
++  const char* name = SDL_GetCurrentVideoDriver();
++  const std::string driver = name ? name : "";
++  if ((driver != "wayland" && driver != "windows") || std::getenv("GAMESCOPE_WAYLAND_DISPLAY")) {
 +    return;
 +  }
 +  static double last = 0.0;

@@ -459,6 +459,7 @@ std::vector<MonitorInfo> ListMonitors() {
     }
     if (const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(displays[i])) {
       found.refresh_hz = int(mode->refresh_rate + 0.5f);
+      found.refresh_rates = {found.refresh_hz};
     }
     found.primary = displays[i] == primary;
     monitors.push_back(found);

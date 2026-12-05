@@ -22,12 +22,14 @@
 #include "aspect_ratio.h"
 #include "cheat_menu_rules.h"
 #include "cheats.h"
+#include "frame_limiter.h"
 #include "imgui_gamepad.h"
 #include "launcher.h"
+#include "launcher_cvars.h"
+#include "launcher_platform.h"
 #include "launcher_options.h"
 #include "launcher_settings.h"
 #include "options_menu_rules.h"
-#include "unlock_all_modes.h"
 
 namespace gw2 {
 namespace {
@@ -112,7 +114,24 @@ std::vector<Page> BuildPages(const GameSettings& settings) {
   Page display{std::string(PageName(PageId::kDisplay)), {}};
   display.rows.push_back(BoolRow("Display mode", "Borderless Fullscreen fills the monitor. F11 also switches it.",
                                   kFullscreenKey, false, "Windowed", "Borderless Fullscreen"));
+  const std::vector<MonitorInfo> monitors = ListMonitors();
+  const ScreenRates screen =
+      ScreenRatesFor(MonitorForSetting(settings.GetInt(kMonitorKey, 1)), monitors.size());
+  display.rows.push_back(ChoiceRow(
+      "Frame rate", "The frame rate limit. Auto follows your screen.", kFrameRateKey, "60",
+      FrameRateChoices(screen.offered, screen.current, settings.GetInt(kFrameRateKey, kFrameRateDefault))));
+  display.rows.push_back(BoolRow("Frame counter", "Shows the frame rate in the corner. F2 also toggles it.",
+                                 kShowFrameCounterKey, kShowFrameCounterDefault, "Hidden", "Shown"));
+  display.rows.push_back(
+      BoolRow("Frame rate in title", "Shows the frame rate in the window title.", kShowFpsKey, kShowFpsDefault, "Off",
+              "On"));
+  display.rows.push_back(BoolRow("Render resolution in title", "Shows the render resolution in the window title.",
+                                 kShowResolutionKey, kShowResolutionDefault, "Off", "On"));
+#if defined(_WIN32)
   display.note = "Window size, Monitor, VSync and Aspect Ratio are launcher-only: change them before pressing Play.";
+#else
+  display.note = "Window size, Monitor and Aspect Ratio are launcher-only: change them before pressing Play.";
+#endif
   pages.push_back(std::move(display));
 
   Page graphics{std::string(PageName(PageId::kGraphics)), {}};
@@ -153,20 +172,6 @@ std::vector<Page> BuildPages(const GameSettings& settings) {
                              kHdrDebugViewDefault, "Off", "On"));
   pages.push_back(std::move(hdr));
 #endif
-
-  Page gameplay{std::string(PageName(PageId::kGameplay)), {}};
-  gameplay.rows.push_back(ChoiceRow("Frame rate", "The frame rate limit. 60 matches the original game.",
-                                    kFrameRateKey, "60", FrameRateChoices()));
-  gameplay.rows.push_back(
-      BoolRow("Frame rate in title", "Shows the frame rate in the window title.", kShowFpsKey, kShowFpsDefault,
-              "Off", "On"));
-  gameplay.rows.push_back(BoolRow("Render resolution in title", "Shows the render resolution in the window title.",
-                                  kShowResolutionKey, kShowResolutionDefault, "Off", "On"));
-  gameplay.rows.push_back(BoolRow("Frame counter", "Shows the frame rate in the corner. F2 also toggles it.",
-                                  kShowFrameCounterKey, kShowFrameCounterDefault, "Hidden", "Shown"));
-  gameplay.rows.push_back(BoolRow(unlock_all_modes::kLabel, unlock_all_modes::kDescription, unlock_all_modes::kKey,
-                                  unlock_all_modes::kDefault, "Off", "On"));
-  pages.push_back(std::move(gameplay));
 
   Page controls{std::string(PageName(PageId::kControls)), {}};
   controls.rows.push_back(BoolRow("Vibration", "Controller rumble.", kVibrationKey, kVibrationDefault, "Off", "On"));

@@ -33,6 +33,8 @@ struct MonitorInfo {
   float scale = 1.0f;   // display scaling
   bool primary = false;
   int refresh_hz = 0;   // current mode, 0 when unavailable
+  // Rates the monitor offers at its current resolution. Wayland only names the current one.
+  std::vector<int> refresh_rates;
 };
 
 // In the order ReXGlue's `monitor` setting numbers them: the primary display first on Windows, SDL's order on Linux.

@@ -31,7 +31,7 @@ REXCVAR_DEFINE_BOOL(show_launcher, true, "Launcher",
 REXCVAR_DEFINE_BOOL(gw2_skip_launcher, false, "Launcher",
                     "Skip the launcher once (set when the launcher restarts the game)");
 REXCVAR_DEFINE_INT32(gw2_frame_rate, gw2::kFrameRateDefault, "Geometry Wars",
-                     "Frame-rate limit: 30, 60, 90, 120, 144, 165, 240 or 0 for Unlimited");
+                     "Frame rate: 60 for Auto (follows the screen), -60 for 60, or a rate above 60; 30 and 0 (Unlimited) also work");
 REXCVAR_DEFINE_BOOL(gw2_vibration, gw2::kVibrationDefault, "Geometry Wars", "Controller vibration");
 REXCVAR_DEFINE_BOOL(gw2_show_fps, gw2::kShowFpsDefault, "Geometry Wars",
                     "Show the frame rate in the window title");
@@ -266,8 +266,22 @@ double HostPresentRate() {
 }
 
 int ConfiguredFrameRate() {
-  const int fps = REXCVAR_GET(gw2_frame_rate);
-  return FollowedFrameRate(IsFrameRateChoice(fps) ? fps : kFrameRateDefault, HostPresentRate());
+  return EffectiveFrameRate(REXCVAR_GET(gw2_frame_rate), HostPresentRate());
+}
+
+ScreenRates ScreenRatesFor(const MonitorInfo& monitor, std::size_t monitor_count) {
+  ScreenRates screen{monitor.refresh_hz, monitor.refresh_rates};
+#if !defined(_WIN32)
+  // Under gamescope the monitor's mode is emulated; the presented rate is the real one. With several monitors it
+  // belongs to the window's monitor, which need not be the selected one.
+  if (const double host = HostPresentRate(); host > 0.0 && monitor_count == 1) {
+    screen.current = int(std::lround(host));
+    screen.offered = {screen.current};
+  }
+#else
+  (void)monitor_count;
+#endif
+  return screen;
 }
 
 void LogStartupDiagnostics(const MonitorInfo& display, int monitor, const std::filesystem::path& game_dir,

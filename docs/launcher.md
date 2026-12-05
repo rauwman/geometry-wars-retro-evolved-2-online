@@ -1,6 +1,6 @@
 # Launcher
 
-The PC launcher is [TRG Launcher](https://github.com/TekRantGaming/trg-launcher), drawn inside the game's own ReXGlue window and Dear ImGui frame. Pages: Play, Display, Graphics, Gameplay, Cheats, Controls, Achievements and About.
+The PC launcher is [TRG Launcher](https://github.com/TekRantGaming/trg-launcher), drawn inside the game's own ReXGlue window and Dear ImGui frame. Pages: Play, Display, Graphics, Gameplay (player names), Cheats, Controls, Achievements and About.
 
 ## Startup
 
@@ -38,6 +38,10 @@ A window restart skips the launcher once. The launcher is the only way to instal
 | Monitor | Display 1…N (primary marked), saved as the player's choice | `monitor` |
 | Aspect Ratio | 16:9 Original, 16:10, 21:9 Ultrawide, 32:9 Super Ultrawide, 4:3, 5:4 (default 16:9) | `gw2_aspect_ratio` (`16:9`, `16:10`, `21:9`, `32:9`, `4:3`, `5:4`) |
 | VSync (Windows only) | Off (tearing allowed), On | `d3d12_allow_variable_refresh_rate_and_tearing` (inverted) |
+| Frame rate | Auto (default), 60 - Original, the monitor's rates above 60 | `gw2_frame_rate` |
+| Frame counter | Hidden, Shown (default Hidden) | `gw2_show_frame_counter` |
+| Frame rate in title | Off, On (default On) | `gw2_show_fps` |
+| Render resolution in title | Off, On (default Off) | `gw2_show_render_resolution` |
 
 Window size, monitor, VSync and aspect ratio need a new window or a new start, so changing them restarts the game once when you press PLAY. The saved window size is the requested size; on a small display the window is shown scaled down, keeping its shape, to 90% of the work area, and the saved value is kept.
 
@@ -60,6 +64,32 @@ Aspect Ratio is the shape the game renders in. It is not the Window size and doe
 **F11** in the game switches Windowed and Borderless Fullscreen. It takes effect at once and is saved as the Display mode for the next start. The key does not reach the game. The window title is set again after each switch.
 
 **F11** in the launcher, on every page including the install page, switches the launcher itself between its normal state and borderless fullscreen. It never changes the Display mode, and Display mode never changes the launcher window: the game applies it when PLAY hands over the window. The launcher saves its own state in `gw2_launcher_x`, `gw2_launcher_y`, `gw2_launcher_width`, `gw2_launcher_height`, `gw2_launcher_maximized` and `gw2_launcher_fullscreen`, so it reopens where, how big and in the mode you left it, and F11 returns to the saved normal or maximized window. Window size and Monitor apply to the game only. Reset all settings leaves these launcher keys alone.
+
+With On, the window title is `Geometry Wars: Retro Evolved 2 | FPS: 60.00`, refreshed about once a second. With Off, and until the first sample, it is `Geometry Wars: Retro Evolved 2`.
+
+With Shown, the top-right corner shows `60 FPS  16.7 ms`: the frame rate and the average frame time. It appears once the game has a measured rate. F2 toggles it while the game runs. F2 is not saved, so the next start uses the Frame counter setting.
+
+The title and counter settings are hot: PLAY applies them without a restart, and Save keeps them for the next start.
+
+The frame rate counts every `VdSwap` call the game makes. The hook on the `__imp__VdSwap` import runs the SDK's `VdSwap` body unchanged and then counts the call, so the count is exact for the game's swap requests. The title, the frame counter and the SDK's F3 overlay all read the same measured values. The renderer can replace a frame it has not yet shown when it cannot keep up, so on a slow system the reading is the game's swap rate, not the frames on screen.
+
+Frame rate is the game's frame-rate limit and applies on PLAY without a restart. The list belongs to the monitor chosen above; the game never changes the monitor's mode.
+
+- **Auto** (default, stored as `60`) follows the screen: 60 on a 60 Hz screen, the screen's rate on a faster one. Between 59 and 61 Hz the guest vblank takes the screen's exact rate (patch 0065).
+- **60 - Original** (stored as `-60`) stays at 60 even on a faster screen.
+- **Rates above 60**: on Windows, every rate the monitor offers at its current resolution. Linux only reports the rate that is currently set (under gamescope and Wayland), so the list holds that one. A rate below the screen's may look uneven.
+
+The rate the game follows is known on Windows, under gamescope (Game Mode) and in a native Wayland session. A saved 30 or Unlimited from an earlier version stays selectable.
+
+- **At 60** the game is the original: no limiter and the game's own time step. A frame that misses vblanks, because the
+  computer cannot keep up, advances the game by the real time it took (up to three steps, 50 ms), so the picture is
+  less smooth but the game keeps its speed. A frame within about a fifth of a step of one, two or three steps gets
+  exactly that many original steps; the difference carries to the next frame, so the game time follows the clock.
+- **30** adds a limiter (`steady_clock`, a high-resolution timer, then a short spin).
+- **90 and above** also make the game's present callback swap at once instead of at the next vblank. Unlimited does not wait.
+- **Rates above 60 and Unlimited** present at the selected rate while the game's update stays at 60 Hz. Intermediate frames interpolate gameplay object transforms between the last two completed simulation states, so enemy AI, gameplay animations and timers keep the original timing. The game's time step is written only on the 60 Hz updates.
+
+When rendering falls below 60, the update uses the same `GameDeltaClock` policy as at 60, so game time remains synchronized with real time. Presenter VSync can still cap the presentation rate.
 
 ## Graphics
 
@@ -98,38 +128,6 @@ The render targets of every format fit the console's EDRAM without tiling: the g
 
 Each value is the one ReXGlue's registry describes. A setting ReXGlue marks as restart-only is applied by the new window started at PLAY.
 
-## Gameplay
-
-| Setting | Values | Cvar |
-| --- | --- | --- |
-| Frame rate | 30, 60, 90, 120, 144, 165, 240, Unlimited (default 60) | `gw2_frame_rate` |
-| Frame rate in title | Off, On (default On) | `gw2_show_fps` |
-| Render resolution in title | Off, On (default Off) | `gw2_show_render_resolution` |
-| Frame counter | Hidden, Shown (default Hidden) | `gw2_show_frame_counter` |
-| Unlock all game modes | Off, On (default Off) | `gw2_unlock_all_game_modes` |
-
-Unlock all game modes makes every mode selectable without changing saved progression: the real unlocked-modes mask is kept (and, if the profile reloads or resets while it is on, the newly loaded mask replaces it) and is restored exactly, with no other profile data touched, the moment it is turned back off.
-
-With On, the window title is `Geometry Wars: Retro Evolved 2 | FPS: 60.00`, refreshed about once a second. With Off, and until the first sample, it is `Geometry Wars: Retro Evolved 2`.
-
-With Shown, the top-right corner shows `60 FPS  16.7 ms`: the frame rate and the average frame time. It appears once the game has a measured rate. F2 toggles it while the game runs. F2 is not saved, so the next start uses the Frame counter setting.
-
-Both settings are hot: PLAY applies them without a restart, and Save keeps them for the next start.
-
-The frame rate counts every `VdSwap` call the game makes. The hook on the `__imp__VdSwap` import runs the SDK's `VdSwap` body unchanged and then counts the call, so the count is exact for the game's swap requests. The title, the frame counter and the SDK's F3 overlay all read the same measured values. The renderer can replace a frame it has not yet shown when it cannot keep up, so on a slow system the reading is the game's swap rate, not the frames on screen.
-
-Frame rate is the game's frame-rate limit and applies on PLAY without a restart. The guest vblank stays at the SDK's 60 Hz on Windows; on Linux, **60** follows the display's rate (see [linux.md](linux.md)).
-
-- **60** is the original game: no limiter and the game's own time step. A frame that misses vblanks, because the
-  computer cannot keep up, advances the game by the real time it took (up to three steps, 50 ms), so the picture is
-  less smooth but the game keeps its speed. A frame within about a fifth of a step of one, two or three steps gets
-  exactly that many original steps; the difference carries to the next frame, so the game time follows the clock.
-- **30** adds a limiter (`steady_clock`, a high-resolution timer, then a short spin).
-- **90 and above** also make the game's present callback swap at once instead of at the next vblank. Unlimited does not wait.
-- **90, 120, 144, 165, 240 and Unlimited** present at the selected rate while the game's update stays at 60 Hz. Intermediate frames interpolate gameplay object transforms between the last two completed simulation states, so enemy AI, gameplay animations and timers keep the original timing. The game's time step is written only on the 60 Hz updates.
-
-When rendering falls below 60, the update uses the same `GameDeltaClock` policy as the 60 setting, so game time remains synchronized with real time. Presenter VSync can still cap the presentation rate.
-
 ## Cheats
 
 | Setting | Values | Cvar | Description |
@@ -152,10 +150,10 @@ The game side of each cheat is in [cheats.md](cheats.md).
 
 ## Options menu
 
-**F1**, or **L3 + R3** (both sticks pressed in on a controller the game reads), opens the in-game Options menu while playing: the launcher's own settings, read and written through the same `GameSettings` and player file, on the pages Display, Graphics, HDR (Windows only), Gameplay, Controls and Cheats. The same chord, **B** or **Escape** closes it.
+**F1**, or **L3 + R3** (both sticks pressed in on a controller the game reads), opens the in-game Options menu while playing: the launcher's own settings, read and written through the same `GameSettings` and player file, on the pages Display, Graphics, HDR (Windows only), Controls and Cheats. The same chord, **B** or **Escape** closes it.
 
 - A setting the game reads while running applies at once, the same way PLAY applies it. A setting ReXGlue only takes after a restart shows "Some changes apply after a restart" and **Y** (controller) or **R** (keyboard) saves and restarts the game once, in a new window, skipping the launcher (`--gw2_skip_launcher=true`), the same relaunch PLAY uses for a window or graphics card change. Closing the menu always saves the pending settings.
-- Window size, Monitor, VSync, Aspect Ratio and Graphics card are launcher-only: they need a new window or process before the launcher's own placement and device selection run again, so the Display and Graphics pages leave them out and name them in a note instead of offering them live.
+- Window size, Monitor, VSync (Windows), Aspect Ratio and Graphics card are launcher-only: they need a new window or process before the launcher's own placement and device selection run again, so the Display and Graphics pages leave them out and name them in a note instead of offering them live.
 - Controller: D-pad, left stick or arrow keys move; **A** or Enter changes the row's value and wraps back to the first choice; **◄ ►** step it one at a time; **LB**/**RB** or **Q**/**E** (or Tab) change page.
 - L3 and R3 are hidden from the game for as long as they are held together, in the same hook that reads the controller's buttons, so the chord that opens or closes the menu never also reaches gameplay.
 - While open, the menu holds the game's controller and keyboard input (as the Cheats menu does) and broadcasts the system-UI notification the Xbox 360 guide uses, so the game pauses. The Options menu, the Cheats menu and the achievements overlay are mutually exclusive: none of them opens while another is up.
@@ -211,8 +209,8 @@ TRG Launcher is the `third_party/trg-launcher` submodule pinned to `b384a28` (ve
 1. Start the executable with no arguments. Check the launcher opens on Play; install from your package (`584108FF\000D0000\`) and confirm "Ready to play".
 2. Open About and check the rows, the Detailed logging toggle, Open logs folder and the author/repository links.
 3. Change a Display setting and press Save. Restart the executable and confirm the value persisted.
-4. Check the Display page: window size list, monitor, aspect ratio and VSync. Choose another Aspect Ratio and check that Window size changes to a size of that shape and that Render resolution shows its sizes; press PLAY and check that the game restarts once and that the log shows the format and `Guest back buffer`.
-5. Check the Graphics page: render resolution labels, anti-aliasing, multisampling (2x MSAA by default), texture filtering and Bloom (Original by default). On the Gameplay page, check that Frame rate in title is On and Frame counter is Hidden by default.
+4. Check the Display page: window size list, monitor, aspect ratio, VSync (Windows) and Frame rate (Auto by default, only the monitor's rates above 60). Choose another Aspect Ratio and check that Window size changes to a size of that shape and that Render resolution shows its sizes; press PLAY and check that the game restarts once and that the log shows the format and `Guest back buffer`.
+5. Check the Graphics page: render resolution labels, anti-aliasing, multisampling (2x MSAA by default), texture filtering and Bloom (Original by default). On the Display page, check that Frame rate in title is On and Frame counter is Hidden by default.
 5a. Bloom: compare Original, Reduced and Off in a level with many enemies and projectiles (choose each on the Graphics page and press PLAY). Reduced shows less glow than Original and Off shows none. In every mode the geometry, colors and HUD stay intact.
 6. Check the Controls page: keyboard toggle, remapping rows and Keyboard defaults; remap one key, Save, restart and confirm it persisted. Check the Cheats page: Invincible, Infinite Shield, Infinite Bombs and Movement Speed, all Off. Turn one On, press Save, restart the executable and confirm it persisted.
 7. Check Achievements: 12 entries, 200G, icons and earned state.

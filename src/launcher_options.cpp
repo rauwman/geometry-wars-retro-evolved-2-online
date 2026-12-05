@@ -159,14 +159,25 @@ std::vector<SettingChoice> HdrPeakChoices() {
   return choices;
 }
 
-std::vector<SettingChoice> FrameRateChoices() {
-  std::vector<SettingChoice> choices;
-  for (const int fps : kFrameRates) {
-    std::string label = fps == kFrameRateUnlimited ? "Unlimited" : std::to_string(fps);
-    if (fps == 60) {
-      label += " - Original";
+std::vector<SettingChoice> FrameRateChoices(const std::vector<int>& screen_rates, int current_rate, int stored) {
+  std::string automatic = "Auto";
+  if (current_rate >= 59) {
+    automatic += " (" + std::to_string(current_rate > kFollowHostAbove ? current_rate : kFrameRateDefault) + " Hz)";
+  }
+  std::vector<SettingChoice> choices{{std::to_string(kFrameRateDefault), automatic},
+                                     {std::to_string(kFrameRateOriginal), "60 - Original"}};
+  std::vector<int> rates = screen_rates;
+  std::sort(rates.begin(), rates.end());
+  rates.erase(std::unique(rates.begin(), rates.end()), rates.end());
+  for (const int rate : rates) {
+    if (rate > kFollowHostAbove && rate <= kFrameRateMax) {
+      choices.push_back({std::to_string(rate), std::to_string(rate)});
     }
-    choices.push_back({std::to_string(fps), label});
+  }
+  const std::string saved = std::to_string(stored);
+  if (IsFrameRateChoice(stored) &&
+      std::none_of(choices.begin(), choices.end(), [&](const SettingChoice& c) { return c.value == saved; })) {
+    choices.push_back({saved, stored == kFrameRateUnlimited ? std::string("Unlimited") : saved});
   }
   return choices;
 }

@@ -59,11 +59,10 @@ void TestPeriods() {
 
 void TestChoices() {
   Section("frame rate choices");
-  CHECK(std::size(kFrameRates) == 8);
-  for (const int fps : {30, 60, 90, 120, 144, 165, 240, 0}) {
+  for (const int fps : {kFrameRateOriginal, 0, 30, 60, 75, 90, 144, 170, 360}) {
     CHECK(IsFrameRateChoice(fps));
   }
-  for (const int fps : {-1, 1, 59, 61, 100, 1000}) {
+  for (const int fps : {-1, 1, 59, 361, 1000}) {
     CHECK(!IsFrameRateChoice(fps));
   }
   CHECK(kFrameRateDefault == 60);
@@ -100,6 +99,11 @@ void TestFollowHost() {
   CHECK(FollowedFrameRate(30, 90.004) == 30);
   CHECK(FollowedFrameRate(144, 90.004) == 144);
   CHECK(FollowedFrameRate(kFrameRateUnlimited, 90.004) == kFrameRateUnlimited);
+  CHECK(EffectiveFrameRate(kFrameRateDefault, 90.004) == 90);
+  CHECK(EffectiveFrameRate(kFrameRateOriginal, 90.004) == 60);
+  CHECK(EffectiveFrameRate(kFrameRateOriginal, 0.0) == 60);
+  CHECK(EffectiveFrameRate(120, 90.004) == 120);
+  CHECK(EffectiveFrameRate(12345, 90.004) == 90);
   CHECK(ExactLimiterRate(90, 90.004) == 90.004);
   CHECK(ExactLimiterRate(120, 119.88) == 119.88);
   CHECK(ExactLimiterRate(144, 90.004) == 144.0);

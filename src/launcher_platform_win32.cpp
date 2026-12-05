@@ -43,6 +43,14 @@ BOOL CALLBACK AddMonitor(HMONITOR monitor, HDC, LPRECT, LPARAM user) {
   mode.dmSize = sizeof(mode);
   if (EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode) && mode.dmDisplayFrequency > 1) {
     found.refresh_hz = int(mode.dmDisplayFrequency);
+    DEVMODEW other{};
+    other.dmSize = sizeof(other);
+    for (DWORD i = 0; EnumDisplaySettingsW(info.szDevice, i, &other); ++i) {
+      if (other.dmPelsWidth == mode.dmPelsWidth && other.dmPelsHeight == mode.dmPelsHeight &&
+          other.dmDisplayFrequency > 1) {
+        found.refresh_rates.push_back(int(other.dmDisplayFrequency));
+      }
+    }
   }
   UINT dpi_x = 0;
   UINT dpi_y = 0;
