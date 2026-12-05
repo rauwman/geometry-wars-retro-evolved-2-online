@@ -2,16 +2,16 @@
 
 # Geometry Wars: Retro Evolved 2 - PC Port
 
-### Modded fork with a global leaderboard
+### Fork with a global leaderboard and smoother play
 
-[![Latest release](https://img.shields.io/github/v/release/rauwman/geometry-wars-retro-evolved-2-recompiled?style=for-the-badge&label=release&color=943cff&labelColor=07101f&cacheSeconds=300)](https://github.com/rauwman/geometry-wars-retro-evolved-2-recompiled/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/rauwman/geometry-wars-retro-evolved-2-recompiled/total?style=for-the-badge&color=943cff&labelColor=07101f&cacheSeconds=300)](https://github.com/rauwman/geometry-wars-retro-evolved-2-recompiled/releases)
+[![Latest release](https://img.shields.io/github/v/release/rauwman/geometry-wars-retro-evolved-2-online?style=for-the-badge&label=release&color=943cff&labelColor=07101f&cacheSeconds=300)](https://github.com/rauwman/geometry-wars-retro-evolved-2-online/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/rauwman/geometry-wars-retro-evolved-2-online/total?style=for-the-badge&color=943cff&labelColor=07101f&cacheSeconds=300)](https://github.com/rauwman/geometry-wars-retro-evolved-2-online/releases)
 
 </div>
 
 <img width="1905" height="1071" alt="2026-10-11_18-47" src="https://github.com/user-attachments/assets/08b1ed2c-3244-41c1-94f1-e2ae4c1b76d1" />
 
-This is an unofficial fan-made fork of [saulob/geometry-wars-retro-evolved-2-recompiled](https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled), the Xbox 360 game Geometry Wars: Retro Evolved 2 statically recompiled to a native PC program with the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk). Everything except the online leaderboard is the original port, with all credit to its author. It is not affiliated with or endorsed by the game's makers or publishers. **No game files are included.**
+This is an unofficial fan-made fork of [saulob/geometry-wars-retro-evolved-2-recompiled](https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled), the Xbox 360 game Geometry Wars: Retro Evolved 2 statically recompiled to a native PC program with the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk). The port itself is the original work of its author, with all credit to them; this fork adds the changes listed below. It is not affiliated with or endorsed by the game's makers or publishers. **No game files are included.**
 
 ## What this fork adds
 
@@ -20,17 +20,19 @@ This is an unofficial fan-made fork of [saulob/geometry-wars-retro-evolved-2-rec
 - **No cheated scores.** A game in which a cheat was in effect is not uploaded.
 - **Account key.** Copy your private key on the Online page; after a reinstall, paste it under **Restore** to get your name back.
 - **Nothing blocks the game.** Without a server or a connection the game shows your own scores, as before.
-- **Linux / Steam Deck build that runs well.** The native Linux build ran at about 30 FPS on a Steam Deck, with the music slowing down along with it. The cause was in the ReXGlue runtime (it searched `/proc/self/maps` thousands of times a second under a global lock), and this fork fixes it: 60 to 120 FPS on the maintainer's Steam Deck. Details: [docs/linux.md](docs/linux.md) and [docs/rexglue-runtime-patch.md](docs/rexglue-runtime-patch.md#why-0058-and-0059).
+- **Frame rate follows your screen.** On **Auto** a 90 or 144 Hz screen gets that frame rate on Windows and Linux, while the game itself still runs at 60 steps per second.
+- **Controllers.** The launcher works fully with a gamepad, and the first pad to press a button is player one.
+- **Linux / Steam Deck build that runs well.** The native Linux build ran at about 30 FPS on a Steam Deck, with the music slowing down along with it, and stuttered after that was fixed. This fork fixes both in the ReXGlue runtime: on the maintainer's Steam Deck the game follows the screen at 60 and 90 Hz. Details: [docs/linux.md](docs/linux.md) and [docs/rexglue-runtime-patch.md](docs/rexglue-runtime-patch.md#why-0058-and-0059).
 
 The leaderboard server is hosted for you at `gw2.rauwman.org`; the launcher has its address built in, so there is nothing to set up. The server is a separate project, **[gw2-leaderboard](https://github.com/rauwman/gw2-leaderboard)** (a Cloudflare Worker with a D1 database; the free plan is enough), if you want to run your own: see [docs/online.md](docs/online.md) for how the game side works.
 
 ## Vibe-coded
 
-**The online leaderboard in this fork is vibe-coded**: written with heavy AI assistance (Claude) and directed, built and tested by hand by the fork's maintainer (rauwman), not hand-written line by line. It works for the maintainer and his friends, but it has had no independent review. Expect rough edges, and do not treat the server as hardened. The original port (by saulob) also used AI tools, see the [full manual](docs/manual.md#ai-disclosure).
+**The changes in this fork are vibe-coded** (the online leaderboard, the launcher changes and the runtime fixes): written with heavy AI assistance (Claude) and directed, built and tested by hand by the fork's maintainer (rauwman), not hand-written line by line. They work for the maintainer and friends, but have had no independent review. Expect rough edges, and do not treat the server as hardened. The original port (by saulob) also used AI tools, see the [full manual](docs/manual.md#ai-disclosure).
 
 ## Download
 
-**GeometryWarsRetroEvolved2-v1.2.2-windows-x64.zip** from the [latest release](https://github.com/rauwman/geometry-wars-retro-evolved-2-recompiled/releases/latest). The version is the fork's own; this release is based on upstream v0.6.1. The launcher checks this repository's releases for updates.
+**GeometryWarsRetroEvolved2-v1.2.2-windows-x64.zip** from the [latest release](https://github.com/rauwman/geometry-wars-retro-evolved-2-online/releases/latest). The version is the fork's own; this release is based on upstream v0.6.1. The launcher checks this repository's releases for updates.
 
 You need Windows 10 or 11 (64-bit), a DirectX 12 graphics card and **your own Geometry Wars: Retro Evolved 2 Xbox Live Arcade package**. Extract the ZIP, run `geometry_wars_retro_evolved_2.exe` and install the game from your package on the launcher's **Play** page. The exact game version, launcher pages, saves and troubleshooting are in the [full manual](docs/manual.md).
 
