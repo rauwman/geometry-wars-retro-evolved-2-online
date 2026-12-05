@@ -38,8 +38,8 @@ is older than GCC 13.
 The fork's maintainer tested this on a Steam Deck: the game runs at 60 to 120 FPS. The frame rate you get is capped by
 the launcher's frame rate setting and by the display (60 Hz on the LCD model, 90 Hz on the OLED).
 
-Leave the frame rate at **60**: the game then follows the rate the system presents at (see Display rate below).
-Otherwise prefer **120 FPS**: the game simulates at 60 steps per second, and at 90 or 144 FPS busy scenes such as explosions can stutter (the same with upstream's build).
+Leave **Frame rate** (Display page) on **Auto**: the game then follows the rate the system presents at (see Display
+rate below). If busy scenes stutter on a faster screen, choose **60 - Original**.
 
 1. In **Desktop Mode**, do steps 1 to 5 above. Copy your package to the Deck first (USB stick, SD card or network).
 2. In Steam: **Games** > **Add a Non-Steam Game to My Library**, and pick the AppImage.
@@ -79,7 +79,7 @@ failure rules.
 - **No VSync setting.** The program always presents with FIFO (`vulkan_force_present_mode_fifo`), so it does not
   tear and the picture is paced by the display. A frame rate above the display's refresh rate is capped by it.
   Windows keeps its VSync setting, which controls D3D12 tearing.
-- **Display rate.** With the frame rate at 60, the game follows the rate at which the system takes frames, and keeps
+- **Display rate.** With the frame rate at Auto, the game follows the rate at which the system takes frames, and keeps
   following it while it runs. Between 59 and 61 Hz the game's vblank takes that exact rate, so a 59.95 Hz screen no
   longer repeats a frame every 20 seconds. Above 61 Hz the game renders at that rate with intermediate frames, while
   it still updates 60 times a second; particles, trails and other effects stay at 60. Below 59 Hz nothing changes.
@@ -104,7 +104,7 @@ failure rules.
 
 - On a Steam Machine the game was reported to render around 30 FPS and to run slowly with it
   ([#1](https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled/issues/1)). v0.3.1 keeps the game's speed
-  at the 60 FPS setting when frames miss vblanks (see [launcher.md](launcher.md)), so a slow frame rate no longer slows
+  at 60 FPS when frames miss vblanks (see [launcher.md](launcher.md)), so a slow frame rate no longer slows
   the game itself. v0.4.0 replaces that with a new timing clock for the short speed-ups seen when the rate rises
   toward about 45 FPS. The same report's very dark image was fixed in v0.2.3 (see
   [rexglue-gpu-patch.md](rexglue-gpu-patch.md)), and the reporter confirmed it.

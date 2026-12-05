@@ -52,7 +52,8 @@ std::vector<SettingChoice> SmoothGlowChoices();
 std::vector<SettingChoice> HdrChoices();
 std::vector<SettingChoice> HdrPaperWhiteChoices();
 std::vector<SettingChoice> HdrPeakChoices();
-std::vector<SettingChoice> FrameRateChoices();
+// "Auto", "60 - Original" and the screen's rates above 60. A stored value outside these stays selectable.
+std::vector<SettingChoice> FrameRateChoices(const std::vector<int>& screen_rates, int current_rate, int stored);
 
 std::string KeyList(std::string keys);
 

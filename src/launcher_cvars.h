@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <rex/cvar.h>
 
@@ -28,6 +29,13 @@ REXCVAR_DECLARE(bool, gw2_launcher_fullscreen);
 namespace gw2 {
 
 struct MonitorInfo;
+
+// The selected monitor's refresh rate and the rates it offers, in Hz; 0 and empty when unknown.
+struct ScreenRates {
+  int current = 0;
+  std::vector<int> offered;
+};
+ScreenRates ScreenRatesFor(const MonitorInfo& monitor, std::size_t monitor_count);
 
 // The running game's cvars, through the SDK's registry.
 class RexCvars final : public CvarAccess {

@@ -8,17 +8,17 @@
 
 namespace gw2 {
 
+// The stored default, shown as "Auto": the original 60, or a faster screen's rate.
 inline constexpr int kFrameRateDefault = 60;
+// Stored for "60 - Original": 60 even on a faster screen.
+inline constexpr int kFrameRateOriginal = -60;
 inline constexpr int kFrameRateUnlimited = 0;
-inline constexpr int kFrameRates[] = {30, 60, 90, 120, 144, 165, 240, kFrameRateUnlimited};
+inline constexpr int kFrameRateMax = 360;
 
+// Stored values: the two above, any screen rate above 60, and 30 and Unlimited from earlier versions.
 inline bool IsFrameRateChoice(int fps) {
-  for (const int rate : kFrameRates) {
-    if (rate == fps) {
-      return true;
-    }
-  }
-  return false;
+  return fps == kFrameRateOriginal || fps == kFrameRateUnlimited || fps == 30 ||
+         (fps >= kFrameRateDefault && fps <= kFrameRateMax);
 }
 
 inline bool IsHighFrameRate(int fps) {
@@ -45,7 +45,7 @@ inline int ProjectLimiterRate(int fps) {
 // A host presentation rate above this is followed with interpolation; around 60 the SDK's vblank follows the host
 // instead, and below it the game keeps its own 60 Hz pacing.
 inline constexpr double kFollowHostAbove = 61.0;
-inline constexpr double kFollowHostMax = 360.0;
+inline constexpr double kFollowHostMax = kFrameRateMax;
 
 // The frame rate to run at: the launcher's choice, except that the default follows a faster host.
 inline int FollowedFrameRate(int selected, double host_rate) {
@@ -53,6 +53,14 @@ inline int FollowedFrameRate(int selected, double host_rate) {
     return selected;
   }
   return int(std::lround(host_rate));
+}
+
+// The frame rate a stored setting runs at on a screen of `host_rate` (0 when unknown).
+inline int EffectiveFrameRate(int stored, double host_rate) {
+  if (stored == kFrameRateOriginal) {
+    return kFrameRateDefault;
+  }
+  return FollowedFrameRate(IsFrameRateChoice(stored) ? stored : kFrameRateDefault, host_rate);
 }
 
 // The limiter's exact rate: the host's own value (89.99, 119.88) when `rate` is that rate rounded.
@@ -209,7 +217,7 @@ void WaitUntil(LimiterClock::time_point deadline);
 // The rate at which the host takes frames, as the SDK reports it; 0 when unknown (always on Windows for now).
 double HostPresentRate();
 
-// The selected frame rate, or the default when the cvar holds something else; the default follows a faster host.
+// The frame rate to run at (see EffectiveFrameRate).
 int ConfiguredFrameRate();
 
 // Called by the swap hook before the game's swap: waits for the next frame time.

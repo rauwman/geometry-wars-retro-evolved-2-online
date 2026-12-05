@@ -62,4 +62,4 @@
 0061-first-press-claims-player-one.patch                    windows,linux   rexruntime
 0062-sdl-steam-lizard-refresh-off-polling-thread.linux.patch   linux     rexruntime
 0063-vulkan-forced-fifo-presentation.linux.patch             linux     rexruntime
-0065-follow-host-present-rate.linux.patch                   linux     rexruntime,rexgpu-xenos
+0065-follow-host-present-rate.patch                         windows,linux   rexruntime,rexgpu-xenos

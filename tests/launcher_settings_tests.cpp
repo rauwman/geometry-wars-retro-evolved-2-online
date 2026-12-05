@@ -26,7 +26,6 @@
 #include "launcher_settings.h"
 #include "multisampling.h"
 #include "retired_settings.h"
-#include "unlock_all_modes.h"
 
 namespace fs = std::filesystem;
 using namespace gw2;
@@ -149,7 +148,6 @@ void RegisterGameDefaults(FakeCvars& cvars) {
   cvars.Register(kShowFpsKey, kShowFpsDefault ? "true" : "false");
   cvars.Register(kShowResolutionKey, kShowResolutionDefault ? "true" : "false");
   cvars.Register(kShowFrameCounterKey, kShowFrameCounterDefault ? "true" : "false");
-  cvars.Register(unlock_all_modes::kKey, unlock_all_modes::kDefault ? "true" : "false");
   for (const cheats::CheatInfo& cheat : cheats::kCheats) {
     cvars.Register(cheat.key, cheats::kCheatDefault ? "true" : "false");
   }
@@ -589,40 +587,6 @@ void TestFrameCounterSetting() {
   CHECK(ReadText(file).find("gw2_show_frame_counter = false") != std::string::npos);
 }
 
-void TestUnlockAllGameModesSetting() {
-  Section("unlock all game modes");
-  CHECK(!unlock_all_modes::kDefault);
-  CHECK(std::string_view(unlock_all_modes::kKey) == "gw2_unlock_all_game_modes");
-  bool managed = false;
-  for (const ManagedSetting& setting : ManagedSettings()) {
-    managed = managed || setting.key == unlock_all_modes::kKey;
-  }
-  CHECK(managed);
-  CHECK(!IsWindowSetting(unlock_all_modes::kKey));
-  CHECK(!IsLauncherPlacementSetting(unlock_all_modes::kKey));
-
-  const fs::path dir = FreshDir("unlock_all_modes");
-  const fs::path file = LauncherSettingsPath(dir);
-  FakeCvars cvars;
-  RegisterGameDefaults(cvars);
-  GameSettings settings(cvars, file, dir / "missing.toml");
-  settings.Capture();
-  settings.MarkWindowCreated();
-  CHECK(settings.Get(unlock_all_modes::kKey) == "false");
-
-  settings.Set(unlock_all_modes::kKey, "true");
-  CHECK(!settings.WindowChanged());
-  CHECK(!settings.Apply());
-  CHECK(cvars.values[unlock_all_modes::kKey] == "true");
-  CHECK(settings.Save());
-  CHECK(ReadText(file).find("gw2_unlock_all_game_modes = true") != std::string::npos);
-
-  settings.ResetToDefaults();
-  CHECK(settings.Get(unlock_all_modes::kKey) == "false");
-  CHECK(settings.Save());
-  CHECK(ReadText(file).find("gw2_unlock_all_game_modes = false") != std::string::npos);
-}
-
 void TestFrameLimitSetting() {
   Section("frame rate limit");
   CHECK(std::string_view(kFrameRateKey) == "gw2_frame_rate");
@@ -635,14 +599,18 @@ void TestFrameLimitSetting() {
   CHECK(managed == 1);
   CHECK(!IsWindowSetting(kFrameRateKey));
 
-  const std::vector<SettingChoice> choices = FrameRateChoices();
-  CHECK(choices.size() == 8);
-  CHECK(choices.front().value == "30" && choices.front().label == "30");
+  std::vector<SettingChoice> choices = FrameRateChoices({60, 59, 144, 120, 144}, 144, 60);
+  CHECK(choices.size() == 4);
+  CHECK(choices[0].value == "60" && choices[0].label == "Auto (144 Hz)");
+  CHECK(choices[1].value == "-60" && choices[1].label == "60 - Original");
+  CHECK(choices[2].value == "120" && choices[3].value == "144");
+  choices = FrameRateChoices({60}, 60, kFrameRateOriginal);
+  CHECK(choices.size() == 2 && choices[0].label == "Auto (60 Hz)");
+  choices = FrameRateChoices({}, 0, 0);
+  CHECK(choices.size() == 3 && choices[0].label == "Auto");
   CHECK(choices.back().value == "0" && choices.back().label == "Unlimited");
-  CHECK(choices[1].value == "60" && choices[1].label == "60 - Original");
-  for (const SettingChoice& choice : choices) {
-    CHECK(choice.value == "60" || choice.label.find("Original") == std::string::npos);
-  }
+  choices = FrameRateChoices({50}, 50, 165);
+  CHECK(choices.size() == 3 && choices[0].label == "Auto" && choices.back().value == "165");
 
   const fs::path dir = FreshDir("frame_limit");
   const fs::path file = LauncherSettingsPath(dir);
@@ -1419,7 +1387,6 @@ int main() {
   TestFrameRateSetting();
   TestRenderResolutionSetting();
   TestFrameCounterSetting();
-  TestUnlockAllGameModesSetting();
   TestFrameLimitSetting();
   TestBloomSetting();
   TestMultisamplingSetting();

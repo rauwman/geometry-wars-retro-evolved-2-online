@@ -1,4 +1,5 @@
 #include "launcher.h"
+#include "launcher_cvars.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -49,7 +50,6 @@
 #include "launcher_settings.h"
 #include "log_filter.h"
 #include "player_names.h"
-#include "unlock_all_modes.h"
 #include "update_config.h"
 #include "updater/update_ui.h"
 
@@ -77,8 +77,7 @@ constexpr char kShowFpsHelp[] =
     "Shows the game's frame rate in the window title: Geometry Wars: Retro Evolved 2 | FPS: 60.00";
 constexpr char kShowResolutionHelp[] = "Shows the game's render resolution in the window title";
 constexpr char kFrameRateHelp[] =
-    "60 FPS is the original game rate. Higher frame rates use automatic visual interpolation while gameplay simulation "
-    "remains at 60 Hz.";
+    "Auto follows your screen's refresh rate. Gameplay always runs at 60 Hz; faster screens get in-between frames.";
 constexpr char kFrameCounterHelp[] = "Shows the game's frame rate in the corner. F2 toggles it while playing.";
 constexpr char kCheatsHelp[] =
     "Press F10 while playing to open the Cheats menu. Changes made there apply only to the current session.";
@@ -557,6 +556,14 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
 #if defined(_WIN32)
     ui.Choice("VSync", kVSyncHelp, kVSyncKey, "true", {{"true", "Off"}, {"false", "On"}}, 2);
 #endif
+    const ScreenRates screen = ScreenRatesFor(SelectedMonitor(), monitors_.size());
+    ui.Combo("Frame rate", kFrameRateHelp, kFrameRateKey, "60",
+             ToTrgOptions(FrameRateChoices(screen.offered, screen.current,
+                                           settings_.GetInt(kFrameRateKey, kFrameRateDefault))));
+    ui.Toggle("Frame counter", kFrameCounterHelp, kShowFrameCounterKey, kShowFrameCounterDefault, "Hidden", "Shown");
+    ui.Toggle("Frame rate in title", kShowFpsHelp, kShowFpsKey, kShowFpsDefault, "Off", "On");
+    ui.Toggle("Render resolution in title", kShowResolutionHelp, kShowResolutionKey, kShowResolutionDefault,
+              "Off", "On");
     ui.EndRows();
   }
 
@@ -670,13 +677,6 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
   }
 
   void PageGameplay(trg::Ui& ui) {
-    ui.Choice("Frame rate", kFrameRateHelp, kFrameRateKey, "60", ToTrgOptions(FrameRateChoices()), 4);
-    ui.Toggle("Frame rate in title", kShowFpsHelp, kShowFpsKey, kShowFpsDefault, "Off", "On");
-    ui.Toggle("Render resolution in title", kShowResolutionHelp, kShowResolutionKey, kShowResolutionDefault,
-              "Off", "On");
-    ui.Toggle("Frame counter", kFrameCounterHelp, kShowFrameCounterKey, kShowFrameCounterDefault, "Hidden", "Shown");
-    ui.Toggle(unlock_all_modes::kLabel, unlock_all_modes::kDescription, unlock_all_modes::kKey,
-              unlock_all_modes::kDefault, "Off", "On");
     if (ui.Section("Player names", true)) {
       ui.Help(kPlayerNamesHelp);
       for (const PlayerNameSetting& player : kPlayerNames) {
