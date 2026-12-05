@@ -1,7 +1,10 @@
 #include "launcher_cvars.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <optional>
 #include <string>
@@ -239,9 +242,32 @@ void ApplyAspectRatio() {
   REXLOG_INFO("Aspect ratio: {} ({}x{})", info.key, CanvasWidth(info.aspect), kCanvasHeight);
 }
 
+void ApplyTearingPolicy() {
+#if !defined(_WIN32)
+  // Linux has no VSync choice and overrides saved settings. FIFO is what runs smoothly in the Steam Deck's Desktop Mode;
+  // immediate and mailbox stuttered there.
+  rex::cvar::SetFlagByName(kVSyncKey, "false");
+  rex::cvar::SetFlagByName("vulkan_force_present_mode_fifo", "true");
+#endif
+}
+
+double HostPresentRate() {
+  // Read through the registry by name, so a runtime without the cvar gives 0. Cached: the hooks ask several times per
+  // frame.
+  static std::atomic<double> rate{0.0};
+  static std::atomic<int64_t> next_read{0};
+  const int64_t now = std::chrono::steady_clock::now().time_since_epoch().count();
+  if (now >= next_read.load(std::memory_order_relaxed)) {
+    const auto interval = std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::milliseconds(250));
+    next_read.store(now + interval.count(), std::memory_order_relaxed);
+    rate.store(std::atof(rex::cvar::GetFlagByName("host_present_rate").c_str()), std::memory_order_relaxed);
+  }
+  return rate.load(std::memory_order_relaxed);
+}
+
 int ConfiguredFrameRate() {
   const int fps = REXCVAR_GET(gw2_frame_rate);
-  return IsFrameRateChoice(fps) ? fps : kFrameRateDefault;
+  return FollowedFrameRate(IsFrameRateChoice(fps) ? fps : kFrameRateDefault, HostPresentRate());
 }
 
 void LogStartupDiagnostics(const MonitorInfo& display, int monitor, const std::filesystem::path& game_dir,

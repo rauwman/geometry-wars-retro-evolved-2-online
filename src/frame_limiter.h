@@ -42,6 +42,25 @@ inline int ProjectLimiterRate(int fps) {
   return fps == kFrameRateDefault ? kFrameRateUnlimited : fps;
 }
 
+// A host presentation rate above this is followed with interpolation; around 60 the SDK's vblank follows the host
+// instead, and below it the game keeps its own 60 Hz pacing.
+inline constexpr double kFollowHostAbove = 61.0;
+inline constexpr double kFollowHostMax = 360.0;
+
+// The frame rate to run at: the launcher's choice, except that the default follows a faster host.
+inline int FollowedFrameRate(int selected, double host_rate) {
+  if (selected != kFrameRateDefault || !(host_rate > kFollowHostAbove) || host_rate > kFollowHostMax) {
+    return selected;
+  }
+  return int(std::lround(host_rate));
+}
+
+// The limiter's exact rate: the host's own value (89.99, 119.88) when `rate` is that rate rounded.
+inline double ExactLimiterRate(int rate, double host_rate) {
+  return rate > kFrameRateDefault && host_rate > kFollowHostAbove && std::lround(host_rate) == rate ? host_rate
+                                                                                                   : double(rate);
+}
+
 using LimiterClock = std::chrono::steady_clock;
 
 inline constexpr double kGameDeltaMin = 1.0 / 1000.0;
@@ -148,7 +167,7 @@ class FixedStepGate {
   double remainder_ = 0.0;
 };
 
-inline LimiterClock::duration FramePeriod(int fps) {
+inline LimiterClock::duration FramePeriod(double fps) {
   if (fps <= 0) {
     return LimiterClock::duration::zero();
   }
@@ -158,7 +177,7 @@ inline LimiterClock::duration FramePeriod(int fps) {
 // The schedule of the frame limiter. Next() gives the time the caller has to wait for, if any.
 class FrameLimiter {
  public:
-  std::optional<LimiterClock::time_point> Next(int fps, LimiterClock::time_point now) {
+  std::optional<LimiterClock::time_point> Next(double fps, LimiterClock::time_point now) {
     const auto period = FramePeriod(fps);
     if (period == LimiterClock::duration::zero()) {
       armed_ = false;
@@ -180,14 +199,17 @@ class FrameLimiter {
 
  private:
   bool armed_ = false;
-  int fps_ = 0;
+  double fps_ = 0.0;
   LimiterClock::time_point target_;
 };
 
 // Blocks the calling thread until the deadline: a high-resolution timer for most of it, then a short spin.
 void WaitUntil(LimiterClock::time_point deadline);
 
-// The selected frame rate, or the default when the cvar holds something else.
+// The rate at which the host takes frames, as the SDK reports it; 0 when unknown (always on Windows for now).
+double HostPresentRate();
+
+// The selected frame rate, or the default when the cvar holds something else; the default follows a faster host.
 int ConfiguredFrameRate();
 
 // Called by the swap hook before the game's swap: waits for the next frame time.

@@ -70,7 +70,9 @@ constexpr char kShowLauncherHelp[] = "Off starts the game directly. Hold Shift w
 constexpr char kWindowSizeHelp[] =
     "The game window's size in Windowed mode. A new window: the game restarts once when you press Play.";
 constexpr char kMonitorHelp[] = "The display the game opens on. A new window: the game restarts once when you press Play.";
+#if defined(_WIN32)
 constexpr char kVSyncHelp[] = "On prevents tearing. Off allows it, for the lowest latency and G-Sync/FreeSync.";
+#endif
 constexpr char kShowFpsHelp[] =
     "Shows the game's frame rate in the window title: Geometry Wars: Retro Evolved 2 | FPS: 60.00";
 constexpr char kShowResolutionHelp[] = "Shows the game's render resolution in the window title";
@@ -552,7 +554,9 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
                  "16:9", ToTrgOptions(AspectRatioChoices()))) {
       SelectWindowSizeForAspect();
     }
+#if defined(_WIN32)
     ui.Choice("VSync", kVSyncHelp, kVSyncKey, "true", {{"true", "Off"}, {"false", "On"}}, 2);
+#endif
     ui.EndRows();
   }
 

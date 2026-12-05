@@ -1,0 +1,37 @@
+diff --git a/src/ui/vulkan/vulkan_presenter.cpp b/src/ui/vulkan/vulkan_presenter.cpp
+--- a/src/ui/vulkan/vulkan_presenter.cpp
++++ b/src/ui/vulkan/vulkan_presenter.cpp
+@@ -49,6 +49,8 @@
+ REXCVAR_DEFINE_BOOL(present_render_pass_clear, true, "UI/Presenter",
+                     "Clear render pass during presentation");
+ 
++REXCVAR_DEFINE_BOOL(vulkan_force_present_mode_fifo, false, "UI/Vulkan",
++                    "Present with FIFO while still painting on the thread that produces the guest output");
+ REXCVAR_DEFINE_BOOL(vulkan_allow_present_mode_immediate, true, "UI/Vulkan",
+                     "Allow immediate present mode (no vsync)");
+ 
+@@ -1381,7 +1383,11 @@
+   // interfering with GPU command processing, and also to allow tearing so
+   // variable refresh rate may be used where it's available.
+   // Note: If the priorities here are changes, update the cvar descriptions.
+-  if (REXCVAR_GET(vulkan_allow_present_mode_immediate) &&
++  const bool force_fifo = REXCVAR_GET(vulkan_force_present_mode_fifo);
++  if (force_fifo) {
++    // Every implementation offers FIFO.
++    swapchain_create_info.presentMode = VK_PRESENT_MODE_FIFO_KHR;
++  } else if (REXCVAR_GET(vulkan_allow_present_mode_immediate) &&
+       std::find(present_modes.cbegin(), present_modes.cend(), VK_PRESENT_MODE_IMMEDIATE_KHR) !=
+           present_modes.cend()) {
+     // Allowing tearing to reduce latency, and possibly variable refresh rate
+@@ -1420,8 +1426,9 @@
+   present_queue_family_out = queue_family_index_present;
+   image_format_out = swapchain_create_info.imageFormat;
+   image_extent_out = swapchain_create_info.imageExtent;
+-  is_fifo_out = swapchain_create_info.presentMode == VK_PRESENT_MODE_FIFO_KHR ||
+-                swapchain_create_info.presentMode == VK_PRESENT_MODE_FIFO_RELAXED_KHR;
++  // A forced FIFO is not reported: the presenter would move painting to the UI thread.
++  is_fifo_out = !force_fifo && (swapchain_create_info.presentMode == VK_PRESENT_MODE_FIFO_KHR ||
++                                swapchain_create_info.presentMode == VK_PRESENT_MODE_FIFO_RELAXED_KHR);
+   return swapchain;
+ }
+ 

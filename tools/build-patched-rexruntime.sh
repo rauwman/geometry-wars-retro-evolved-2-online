@@ -307,6 +307,8 @@ if [ "${#PATCHED_TARGETS[@]}" -gt 0 ]; then
   # Another branch may have left other patches in the tree, in any tracked file.
   git -C "$SRC" checkout -- .
   git -C "$SRC" clean -fdq -- src include tests cmake
+  # 0062 patches the SDL submodule, which the checkout above does not reach.
+  git -C "$SRC/thirdparty/sdl3" checkout -q -- .
   for entry in "${SELECTED[@]}"; do
     name="${entry%% *}"
     git -C "$SRC" apply --check "$PATCH_DIR/$name" || fail "$name no longer applies to ReXGlue $SDK_TAG"

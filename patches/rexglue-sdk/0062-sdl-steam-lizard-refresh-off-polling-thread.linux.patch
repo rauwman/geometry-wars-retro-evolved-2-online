@@ -1,0 +1,166 @@
+diff --git a/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_rumble.c b/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_rumble.c
+index 7747b9d..225e7b0 100644
+--- a/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_rumble.c
++++ b/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_rumble.c
+@@ -35,6 +35,7 @@ typedef struct SDL_HIDAPI_RumbleRequest
+     int size;
+     SDL_HIDAPI_RumbleSentCallback callback;
+     void *userdata;
++    SDL_HIDAPI_DeviceTask task; // run instead of writing data
+     struct SDL_HIDAPI_RumbleRequest *prev;
+ 
+ } SDL_HIDAPI_RumbleRequest;
+@@ -81,7 +82,11 @@ static int SDLCALL SDL_HIDAPI_RumbleThread(void *data)
+ #ifdef DEBUG_RUMBLE
+                 HIDAPI_DumpPacket("Rumble packet: size = %d", request->data, request->size);
+ #endif
+-                SDL_hid_write(request->device->dev, request->data, request->size);
++                if (request->task) {
++                    request->task(request->device->dev);
++                } else {
++                    SDL_hid_write(request->device->dev, request->data, request->size);
++                }
+             }
+             if (request->callback) {
+                 request->callback(request->userdata);
+@@ -245,6 +250,39 @@ void SDL_HIDAPI_UnlockRumble(void)
+     SDL_UnlockMutex(SDL_HIDAPI_rumble_lock);
+ }
+ 
++bool SDL_HIDAPI_RunDeviceTask(SDL_HIDAPI_Device *device, SDL_HIDAPI_DeviceTask task)
++{
++    SDL_HIDAPI_RumbleContext *ctx = &rumble_context;
++    SDL_HIDAPI_RumbleRequest *request;
++
++    request = (SDL_HIDAPI_RumbleRequest *)SDL_calloc(1, sizeof(*request));
++    if (!request) {
++        return false;
++    }
++    request->device = device;
++    request->task = task;
++
++    if (!SDL_HIDAPI_LockRumble()) {
++        SDL_free(request);
++        return false;
++    }
++
++    SDL_AtomicIncRef(&device->rumble_pending);
++
++    if (ctx->requests_head) {
++        ctx->requests_head->prev = request;
++    } else {
++        ctx->requests_tail = request;
++    }
++    ctx->requests_head = request;
++
++    SDL_HIDAPI_UnlockRumble();
++
++    SDL_SignalSemaphore(ctx->request_sem);
++
++    return true;
++}
++
+ int SDL_HIDAPI_SendRumble(SDL_HIDAPI_Device *device, const Uint8 *data, int size)
+ {
+     Uint8 *pending_data;
+diff --git a/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_rumble.h b/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_rumble.h
+index bcd4a79..19f1e65 100644
+--- a/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_rumble.h
++++ b/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_rumble.h
+@@ -37,6 +37,10 @@ void SDL_HIDAPI_UnlockRumble(void) SDL_RELEASE(SDL_HIDAPI_rumble_lock);
+ 
+ // Simple API, will replace any pending rumble with the new data
+ int SDL_HIDAPI_SendRumble(SDL_HIDAPI_Device *device, const Uint8 *data, int size);
++
++// Runs a blocking device transfer on the rumble thread, which does not hold the joystick lock
++typedef void (*SDL_HIDAPI_DeviceTask)(SDL_hid_device *dev);
++bool SDL_HIDAPI_RunDeviceTask(SDL_HIDAPI_Device *device, SDL_HIDAPI_DeviceTask task);
+ void SDL_HIDAPI_QuitRumble(void);
+ 
+ #endif // SDL_JOYSTICK_HIDAPI
+diff --git a/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_steam_triton.c b/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_steam_triton.c
+index aad2f3b..dc18866 100644
+--- a/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_steam_triton.c
++++ b/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_steam_triton.c
+@@ -24,6 +24,7 @@
+ 
+ #include "../SDL_sysjoystick.h"
+ #include "SDL_hidapijoystick_c.h"
++#include "SDL_hidapi_rumble.h"
+ 
+ #ifdef SDL_JOYSTICK_HIDAPI_STEAM_TRITON
+ 
+@@ -123,6 +124,12 @@ static bool DisableSteamTritonLizardMode(SDL_hid_device *dev)
+     return true;
+ }
+ 
++// The transfer blocks until the controller answers, which stalls a frame when it runs on the polling thread
++static void RefreshSteamTritonLizardMode(SDL_hid_device *dev)
++{
++    DisableSteamTritonLizardMode(dev);
++}
++
+ static void HIDAPI_DriverSteamTriton_HandleState(SDL_HIDAPI_Device *device,
+                                                SDL_Joystick *joystick,
+                                                TritonMTUNoQuat_t *pTritonReport)
+@@ -366,7 +373,7 @@ static bool HIDAPI_DriverSteamTriton_UpdateDevice(SDL_HIDAPI_Device *device)
+     if (ctx->connected && joystick) {
+         Uint64 now = SDL_GetTicks();
+         if (!ctx->last_lizard_update || (now - ctx->last_lizard_update) >= 3000) {
+-            DisableSteamTritonLizardMode(device->dev);
++            SDL_HIDAPI_RunDeviceTask(device, RefreshSteamTritonLizardMode);
+             ctx->last_lizard_update = now;
+         }
+     }
+diff --git a/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_steamdeck.c b/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_steamdeck.c
+index 018ce00..803ad8e 100644
+--- a/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_steamdeck.c
++++ b/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_steamdeck.c
+@@ -24,6 +24,7 @@
+ 
+ #include "../SDL_sysjoystick.h"
+ #include "SDL_hidapijoystick_c.h"
++#include "SDL_hidapi_rumble.h"
+ 
+ #ifdef SDL_JOYSTICK_HIDAPI_STEAMDECK
+ 
+@@ -320,6 +321,12 @@ static void HIDAPI_DriverSteamDeck_SetDevicePlayerIndex(SDL_HIDAPI_Device *devic
+ {
+ }
+ 
++// The transfers block until the controller answers, which stalls a frame when they run on the polling thread
++static void RefreshDeckLizardWatchdog(SDL_hid_device *dev)
++{
++    FeedDeckLizardWatchdog(dev);
++}
++
+ static bool HIDAPI_DriverSteamDeck_UpdateDevice(SDL_HIDAPI_Device *device)
+ {
+     SDL_DriverSteamDeck_Context *ctx = (SDL_DriverSteamDeck_Context *)device->context;
+@@ -339,8 +346,8 @@ static bool HIDAPI_DriverSteamDeck_UpdateDevice(SDL_HIDAPI_Device *device)
+ 
+     if (ctx->watchdog_counter++ > 200) {
+         ctx->watchdog_counter = 0;
+-        if (!FeedDeckLizardWatchdog(device->dev))
+-            return false;
++        // A lost controller is still noticed by the read below
++        SDL_HIDAPI_RunDeviceTask(device, RefreshDeckLizardWatchdog);
+     }
+ 
+     SDL_zeroa(data);
+diff --git a/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapijoystick.c b/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapijoystick.c
+index 4e8dda3..d4c7c06 100644
+--- a/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapijoystick.c
++++ b/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapijoystick.c
+@@ -442,6 +442,11 @@ static void HIDAPI_CleanupDeviceDriver(SDL_HIDAPI_Device *device)
+     device->driver->FreeDevice(device);
+     device->driver = NULL;
+ 
++    // The rumble thread may still be transferring on this handle
++    while (SDL_GetAtomicInt(&device->rumble_pending) > 0) {
++        SDL_Delay(10);
++    }
++
+     if (device->dev) {
+         SDL_hid_close(device->dev);
+         device->dev = NULL;
