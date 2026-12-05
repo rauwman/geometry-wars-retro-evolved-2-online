@@ -18,7 +18,8 @@ class ImGuiGamepad {
  public:
   ImGuiGamepad() = default;
   // For the launcher: Dear ImGui moves its selection with the D-pad only and scrolls with the left stick. With this
-  // set, the left stick moves the selection like the D-pad and the right stick scrolls (see patches/trg-launcher).
+  // set, the left stick moves the selection like the D-pad, each press of either is a single step without repeat,
+  // and the right stick scrolls (see patches/trg-launcher).
   explicit ImGuiGamepad(bool left_stick_selects) : left_stick_selects_(left_stick_selects) {}
   ~ImGuiGamepad();
   ImGuiGamepad(const ImGuiGamepad&) = delete;
@@ -41,6 +42,7 @@ class ImGuiGamepad {
   bool subsystem_ = false;
   bool left_stick_selects_ = false;
   StickSelection stick_;
+  uint32_t dpad_before_ = 0;  // bit i: D-pad direction i was down on the last Update
 };
 
 }  // namespace gw2

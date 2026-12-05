@@ -119,18 +119,26 @@ void ImGuiGamepad::Update(ImGuiIO& io) {
       amount[i] = std::max(amount[i], reached);
     }
   }
+  held_ = 0;
+  for (size_t i = 0; i < std::size(kButtons); ++i) {
+    held_ |= uint32_t(down[i]) << i;
+  }
   if (left_stick_selects_) {
-    // kSticks is left, right, up, down. A step of the stick presses the matching D-pad key for this one frame; ImGui
-    // gets no left stick, so it does not scroll with it.
+    // kSticks is left, right, up, down. ImGui would repeat a held key and skips entries that way, so it gets the D-pad
+    // key for the one frame in which the D-pad or the stick was newly pushed. It gets no left stick, so it does not
+    // scroll with it either.
     constexpr ImGuiKey kDpad[] = {ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadDpadUp,
                                   ImGuiKey_GamepadDpadDown};
     const float pushed[4] = {amount[0], amount[1], amount[2], amount[3]};
-    const StickSelection::Direction step = stick_.Step(pushed, SDL_GetTicks());
-    if (step != StickSelection::kNone) {
+    const StickSelection::Direction step = stick_.Step(pushed);
+    for (size_t d = 0; d < std::size(kDpad); ++d) {
       for (size_t i = 0; i < std::size(kButtons); ++i) {
-        if (kButtons[i].key == kDpad[step]) {
-          down[i] = true;
+        if (kButtons[i].key != kDpad[d]) {
+          continue;
         }
+        const bool now = down[i];
+        down[i] = (now && !((dpad_before_ >> d) & 1)) || int(step) == int(d);
+        dpad_before_ = (dpad_before_ & ~(1u << d)) | (uint32_t(now) << d);
       }
     }
     amount.fill(0.0f);
@@ -145,10 +153,8 @@ void ImGuiGamepad::Update(ImGuiIO& io) {
     io.AddKeyEvent(ImGuiKey_GamepadRStickUp, right_y < -press);
     io.AddKeyEvent(ImGuiKey_GamepadRStickDown, right_y > press);
   }
-  held_ = 0;
   for (size_t i = 0; i < std::size(kButtons); ++i) {
     io.AddKeyEvent(kButtons[i].key, down[i]);
-    held_ |= uint32_t(down[i]) << i;
   }
   for (size_t i = 0; i < std::size(kSticks); ++i) {
     io.AddKeyAnalogEvent(kSticks[i].key, amount[i] > 0.1f, amount[i]);
@@ -167,6 +173,7 @@ bool ImGuiGamepad::Held(ImGuiKey key) const {
 void ImGuiGamepad::Release(ImGuiIO& io) {
   held_ = 0;
   stick_.Reset();
+  dpad_before_ = 0;
   for (const ButtonKey& b : kButtons) {
     io.AddKeyEvent(b.key, false);
   }
