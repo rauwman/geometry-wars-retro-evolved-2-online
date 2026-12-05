@@ -1,0 +1,115 @@
+diff --git a/include/trg/launcher.h b/include/trg/launcher.h
+index 00b405c..e9c71bb 100644
+--- a/include/trg/launcher.h
++++ b/include/trg/launcher.h
+@@ -321,6 +321,10 @@ class Launcher {
+   std::string status_;
+   double status_until_ = 0.0;
+   bool nav_suspended_ = false;
++  bool enter_page_ = false;  // move the selection into the page on this frame
++  bool page_anchor_ = false;  // the selection is on the unseen item of a page with nothing to select
++  bool focus_sidebar_ = false;
++  bool page_busy_ = false;  // a list or text field of the page was open on the last frame
+   ImGuiConfigFlags saved_nav_flags_ = 0;
+   std::optional<PlayPrompt> prompt_;
+   bool open_prompt_ = false;
+diff --git a/src/launcher.cpp b/src/launcher.cpp
+index e60714c..b5cf0db 100644
+--- a/src/launcher.cpp
++++ b/src/launcher.cpp
+@@ -100,7 +100,7 @@ float LinkText(ImDrawList* dl, const char* id, ImVec2 pos, ImFont* font, float s
+   if (!url.empty()) {
+     ImGui::PushID(id);
+     ImGui::SetCursorScreenPos(pos);
+-    if (ImGui::InvisibleButton("##link", extent)) OpenUrl(url);
++    if (ImGui::InvisibleButton("##link", extent, ImGuiButtonFlags_EnableNav)) OpenUrl(url);
+     hovered = ImGui::IsItemHovered();
+     if (hovered) {
+       ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+@@ -942,7 +942,7 @@ void Launcher::DrawHeader(ImVec2 origin, float w, float h) {
+ 
+ void Launcher::DrawSidebar(ImVec2 size) {
+   const Theme& t = config_.theme;
+-  ImGui::BeginChild("##sidebar", size, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
++  ImGui::BeginChild("##sidebar", size, ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar);
+   const float pad = 10 * s_;
+   const float item_h = 46 * s_;
+   ImGui::SetCursorPos(ImVec2(pad, pad));
+@@ -954,7 +954,18 @@ void Launcher::DrawSidebar(ImVec2 size) {
+     ImGui::PushID(i);
+     const ImVec2 pos = ImGui::GetCursorScreenPos();
+     const ImVec2 item(size.x - pad * 2, item_h);
+-    if (ImGui::InvisibleButton("##page", item)) GoToPage(i);
++    if (selected && focus_sidebar_) {
++      ImGui::SetKeyboardFocusHere();
++      focus_sidebar_ = false;
++    }
++    // A or Right on an entry opens the page and takes the selection into it. A mouse click only opens it.
++    const bool activated = ImGui::InvisibleButton("##page", item, ImGuiButtonFlags_EnableNav);
++    const bool right = ImGui::IsItemFocused() && (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight, false) ||
++                                                  ImGui::IsKeyPressed(ImGuiKey_RightArrow, false));
++    if (activated || right) {
++      GoToPage(i);
++      enter_page_ = ImGui::GetIO().NavVisible;
++    }
+     const bool hot = ImGui::IsItemHovered();
+     ImDrawList* dl = ImGui::GetWindowDrawList();
+     if (selected || hot)
+@@ -972,7 +983,7 @@ void Launcher::DrawSidebar(ImVec2 size) {
+ }
+ 
+ void Launcher::DrawContent(ImVec2 size) {
+-  ImGui::BeginChild("##content", size, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
++  ImGui::BeginChild("##content", size, ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar);
+   if (config_.pages.empty()) {
+     ImGui::EndChild();
+     return;
+@@ -994,11 +1005,38 @@ void Launcher::DrawContent(ImVec2 size) {
+   ImGui::SetCursorPos(ImVec2(pad, ImGui::GetCursorPosY() + 8 * s_));
+   ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
+   ImGui::BeginChild("##page_body", ImVec2(size.x - pad * 2, size.y - ImGui::GetCursorPosY() - pad * 0.6f),
+-                    ImGuiChildFlags_None);
++                    ImGuiChildFlags_NavFlattened);
++  // The right stick scrolls the page, including one with nothing on it to select.
++  const int stick = int(ImGui::IsKeyDown(ImGuiKey_GamepadRStickDown)) - int(ImGui::IsKeyDown(ImGuiKey_GamepadRStickUp));
++  if (stick != 0) {
++    ImGui::SetScrollY(ImGui::GetScrollY() + float(stick) * 900.0f * s_ * ImGui::GetIO().DeltaTime);
++  }
+   ImGui::PushID(page_);
++  // B goes from the page back to its entry in the sidebar, unless B just closed a list or left a text field.
++  const bool busy = ImGui::IsAnyItemActive() ||
++                    ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
++  if (!busy && !page_busy_ && ImGui::IsWindowFocused() && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) {
++    focus_sidebar_ = true;
++  }
++  page_busy_ = busy;
+   ui_.BeginPage();
++  const ImVec2 page_top = ImGui::GetCursorPos();
++  const bool entering = enter_page_;
++  if (entering) {
++    ImGui::SetKeyboardFocusHere();
++    enter_page_ = false;
++  }
+   if (page.draw) page.draw(ui_);
+   ui_.EndPage();
++  // A page with nothing to select still takes the selection, on an unseen item at its top, so that it does not land
++  // on the footer's buttons. The item stays for as long as it is selected.
++  if (entering || page_anchor_) {
++    const ImVec2 page_end = ImGui::GetCursorPos();
++    ImGui::SetCursorPos(page_top);
++    ImGui::InvisibleButton("##anchor", ImVec2(1, 1), ImGuiButtonFlags_EnableNav);
++    page_anchor_ = ImGui::IsItemFocused();
++    ImGui::SetCursorPos(page_end);
++  }
+   ImGui::PopID();
+   ImGui::Dummy(ImVec2(0, 8 * s_));
+   ImGui::EndChild();
+@@ -1033,7 +1071,7 @@ void Launcher::DrawPlayButton(ImVec2 size, bool can_play) {
+   const Theme& t = config_.theme;
+   const ImVec2 p = ImGui::GetCursorScreenPos();
+   // Still clickable when the game cannot start: that explains why.
+-  const bool clicked = ImGui::InvisibleButton("##play", size);
++  const bool clicked = ImGui::InvisibleButton("##play", size, ImGuiButtonFlags_EnableNav);
+   const bool hot = ImGui::IsItemHovered();
+   ImDrawList* dl = ImGui::GetWindowDrawList();
+   const float r = size.y * 0.5f;
