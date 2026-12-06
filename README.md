@@ -17,7 +17,6 @@ This is an unofficial fan-made fork of [saulob/geometry-wars-retro-evolved-2-rec
 
 - **Online name.** The launcher has an **Online** page: pick a name (checked while you type) and create it. No invite and no server address: the global leaderboard comes with the game.
 - **Global leaderboard and friends.** Your best scores are uploaded in the background when a game ends. The game's own **Overall** screen is the global board, **My score** shows you among the players around you, and **Friends** shows you and the friends you added, ranked per mode. Friends are asked by name and need the other player's consent.
-- **No cheated scores.** A game in which a cheat was in effect is not uploaded.
 - **Account key.** Copy your private key on the Online page; after a reinstall, paste it under **Restore** to get your name back.
 - **Nothing blocks the game.** Without a server or a connection the game shows your own scores, as before.
 - **Frame rate follows your screen.** On **Auto** a 90 or 144 Hz screen gets that frame rate on Windows and Linux, while the game itself still runs at 60 steps per second.
@@ -42,7 +41,7 @@ You need Windows 10 or 11 (64-bit), a DirectX 12 graphics card and **your own Ge
 
 ## More
 
-- [Full manual](docs/manual.md): requirements, installing, launcher, cheats, building it yourself
+- [Full manual](docs/manual.md): requirements, installing, launcher, building it yourself
 - [Leaderboard server](https://github.com/rauwman/gw2-leaderboard) (Cloudflare Worker, only needed if you want to run your own)
 - [Global leaderboard and friends](docs/online.md) and [making a release](docs/releasing.md)
 - [Upstream project](https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled)

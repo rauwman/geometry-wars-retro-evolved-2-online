@@ -37,8 +37,6 @@ std::string_view PageName(PageId page) {
       return "Gameplay";
     case PageId::kControls:
       return "Controls";
-    case PageId::kCheats:
-      return "Cheats";
     case PageId::kOnline:
       return "Online";
     case PageId::kAchievements:

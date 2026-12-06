@@ -8,8 +8,7 @@
   the Display, Graphics and Gameplay options), tests\graphics_adapter_tests.cpp (the Graphics card values and
   the adapter order), tests\aspect_ratio_tests.cpp (the Aspect Ratio table, canvas, window sizes and the retired
   Letterbox setting), tests\window_host_tests.cpp (the window title, the frame-rate
-  format and the sampler), tests\cheats_tests.cpp (the cheat settings, the in-game menu model and the host
-  hotkeys), tests\online_tests.cpp (the leaderboard client, over a fake transport), tests\online_board_tests.cpp,
+  format and the sampler), tests\online_tests.cpp (the leaderboard client, over a fake transport), tests\online_board_tests.cpp,
   tests\profile_name_tests.cpp, tests\profile_sync_tests.cpp and tests\user_data_tests.cpp (the portable user_data root and the move of the system
   folder into it), tests\update_tests.cpp and tests\update_helper_tests.cpp (the real trg-updater.exe run from a
   temporary folder, and again against the release CLANG64 build when build-updater.ps1 has made one), with Visual
@@ -39,7 +38,6 @@ $FrameCounterExe = Join-Path $OutDir 'frame_counter_tests.exe'
 $FrameLimiterExe = Join-Path $OutDir 'frame_limiter_tests.exe'
 $PlacementExe = Join-Path $OutDir 'launcher_placement_tests.exe'
 $UserDataExe = Join-Path $OutDir 'user_data_tests.exe'
-$CheatsExe = Join-Path $OutDir 'cheats_tests.exe'
 $OnlineExe = Join-Path $OutDir 'online_tests.exe'
 $OnlineBoardExe = Join-Path $OutDir 'online_board_tests.exe'
 $ProfileNameExe = Join-Path $OutDir 'profile_name_tests.exe'
@@ -126,9 +124,6 @@ try {
         (Join-Path $Root 'tests\user_data_tests.cpp') (Join-Path $Root 'src\user_data.cpp') -o $UserDataExe
     if ($LASTEXITCODE) { throw "Test build failed ($LASTEXITCODE)" }
     & $ClangXX -std=c++23 -O1 -Wall -Wextra -I (Join-Path $Root 'src') `
-        (Join-Path $Root 'tests\cheats_tests.cpp') -o $CheatsExe
-    if ($LASTEXITCODE) { throw "Test build failed ($LASTEXITCODE)" }
-    & $ClangXX -std=c++23 -O1 -Wall -Wextra -I (Join-Path $Root 'src') `
         (Join-Path $Root 'tests\online_tests.cpp') (Join-Path $Root 'src\online_client.cpp') -o $OnlineExe
     if ($LASTEXITCODE) { throw "Test build failed ($LASTEXITCODE)" }
     & $ClangXX -std=c++23 -O1 -Wall -Wextra -I (Join-Path $Root 'src') `
@@ -197,8 +192,6 @@ if ($LASTEXITCODE) { throw "Launcher placement tests failed ($LASTEXITCODE)" }
 if ($LASTEXITCODE) { throw "Launcher settings tests failed ($LASTEXITCODE)" }
 & $UserDataExe
 if ($LASTEXITCODE) { throw "User data tests failed ($LASTEXITCODE)" }
-& $CheatsExe
-if ($LASTEXITCODE) { throw "Cheats tests failed ($LASTEXITCODE)" }
 & $OnlineExe
 if ($LASTEXITCODE) { throw "Online tests failed ($LASTEXITCODE)" }
 & $OnlineBoardExe

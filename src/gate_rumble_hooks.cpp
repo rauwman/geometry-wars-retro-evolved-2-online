@@ -52,7 +52,7 @@ uint32_t FindLocalPlayer(const uint8_t* base) {
   uint32_t found = 0;
   ForEachListObject(base, gw2::players::kListSentinelAddress, [&](uint32_t player) {
     const bool removed = (gw2::LoadBE32(base, player + gw2::players::kFlagsOffset) & gw2::players::kRemovedBit) != 0;
-    if (found == 0 && !removed && gw2::LoadBE32(base, player + gw2::cheats::kPlayerIndexOffset) == 0) {
+    if (found == 0 && !removed && gw2::LoadBE32(base, player + gw2::players::kPlayerIndexOffset) == 0) {
       found = player;
     }
   });

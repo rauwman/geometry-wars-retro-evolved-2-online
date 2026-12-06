@@ -19,7 +19,6 @@
 
 #include "achievements_overlay.h"
 #include "active_log.h"
-#include "cheat_menu.h"
 #include "diagnostics.h"
 #include "frame_counter.h"
 #include "game_files.h"
@@ -257,7 +256,6 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
       input->Shutdown();
     }
     gw2::DetachOptionsMenu();
-    gw2::DetachCheatMenu();
     gw2::DetachWindowHost();
     CloseAchievements();
     REXLOG_INFO("Execution complete: clean exit, uptime {}", gw2::ProcessUptimeText());
@@ -307,7 +305,6 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
     }
   }
 
-  // The cheat menu exists only once the game starts, so F10 does nothing over the launcher or the installer.
   void StartGame() {
     const int monitor = std::atoi(rex::cvar::GetFlagByName(gw2::kMonitorKey).c_str());
     gw2::StartupWindowInfo startup_window;
@@ -326,7 +323,7 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
     gw2::live::ConfigureOnline({settings_->Get(gw2::kOnlineUrlKey, gw2::kDefaultOnlineUrl), settings_->Get(gw2::kOnlineTokenKey),
                                 settings_->Get(gw2::kOnlineNameKey)});
     ShowOnlineNameInGame();
-    InstallCheatMenu();
+    InstallOptionsMenu();
     ReXApp::LaunchModule();
   }
 
@@ -358,17 +355,16 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
     rex::cvar::SetFlagByName("local_player_1_name", name);
   }
 
-  void InstallCheatMenu() {
+  void InstallOptionsMenu() {
     if (!window() || !imgui_drawer()) {
       return;
     }
-    gw2::AttachCheatMenu(window(), imgui_drawer(), [this] { return !achievements_ && !gw2::OptionsMenuOpen(); });
     gw2::SetOptionsMenuPoster(
         [this](std::function<void()> work) { app_context().CallInUIThreadDeferred(std::move(work)); });
     gw2::AttachOptionsMenu(
         window(), imgui_drawer(),
         {.settings = settings_.get(),
-         .can_open = [this] { return !achievements_ && !gw2::CheatMenuOpen(); },
+         .can_open = [this] { return !achievements_; },
          .set_system_ui = [this](bool open) {
            if (auto* kernel = runtime() ? runtime()->kernel_state() : nullptr) {
              kernel->BroadcastNotification(kXNotificationSystemUI, open ? 1 : 0);
@@ -388,7 +384,7 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
   }
 
   bool CursorUiActive() const {
-    return launcher_open_ || gw2::CheatMenuOpen() || gw2::OptionsMenuOpen() || achievements_ != nullptr;
+    return launcher_open_ || gw2::OptionsMenuOpen() || achievements_ != nullptr;
   }
 
   // Quit, and the end of the old process after a self-update. On Linux the full teardown from the launcher made the
@@ -434,7 +430,7 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
   }
 
   void OpenAchievements() {
-    if (achievements_ || gw2::CheatMenuOpen() || gw2::OptionsMenuOpen() || !runtime() || !runtime()->kernel_state() ||
+    if (achievements_ || gw2::OptionsMenuOpen() || !runtime() || !runtime()->kernel_state() ||
         !imgui_drawer() || !immediate_drawer()) return;
     achievements_ = std::make_unique<gw2::AchievementsOverlay>(
         imgui_drawer(), immediate_drawer(), runtime(), &achievements(),

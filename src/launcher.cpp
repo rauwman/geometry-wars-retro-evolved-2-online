@@ -33,7 +33,6 @@
 #include "trg/launcher.h"
 #include "trg/platform.h"
 
-#include "cheats.h"
 #include "diagnostics.h"
 #include "dpi.h"
 #include "frame_limiter.h"
@@ -79,8 +78,6 @@ constexpr char kShowResolutionHelp[] = "Shows the game's render resolution in th
 constexpr char kFrameRateHelp[] =
     "Auto follows your screen's refresh rate. Gameplay always runs at 60 Hz; faster screens get in-between frames.";
 constexpr char kFrameCounterHelp[] = "Shows the game's frame rate in the corner. F2 toggles it while playing.";
-constexpr char kCheatsHelp[] =
-    "Press F10 while playing to open the Cheats menu. Changes made there apply only to the current session.";
 
 trg::Theme LauncherTheme() {
   return trg::Theme::Midnight().WithAccent(kAccent);
@@ -508,8 +505,6 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
                 [this](trg::Ui& ui) { PageGameplay(ui); }, nullptr};
       case PageId::kControls:
         return {name, "Controller and keyboard.", [this](trg::Ui& ui) { PageControls(ui); }, nullptr};
-      case PageId::kCheats:
-        return {name, "Optional gameplay modifiers", [this](trg::Ui& ui) { PageCheats(ui); }, nullptr};
       case PageId::kOnline:
         return {name, "Your name on the global leaderboard.", [this](trg::Ui& ui) { online_.Draw(ui); }, nullptr};
       case PageId::kAchievements:
@@ -781,20 +776,6 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
       return;
     }
     ui.settings().Set(action.key, binding);
-  }
-
-  void PageCheats(trg::Ui& ui) {
-    ui.Help(kCheatsHelp);
-    ui.Spacer(8);
-    for (const cheats::CheatInfo& cheat : cheats::kCheats) {
-      ui.Toggle(cheat.label, cheat.description, cheat.key, cheats::kCheatDefault, "Off", "On");
-    }
-    std::vector<trg::Option> speeds;
-    for (const cheats::MovementSpeedChoice& speed : cheats::kMovementSpeeds) {
-      speeds.push_back({std::to_string(speed.value), speed.label});
-    }
-    ui.Choice(cheats::kMovementSpeedLabel, cheats::kMovementSpeedDescription, cheats::kMovementSpeedKey,
-              std::to_string(cheats::kMovementSpeedDefault).c_str(), speeds);
   }
 
   void PageAchievements(trg::Ui& ui) {

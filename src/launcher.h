@@ -29,7 +29,7 @@ void LoadLauncherFonts(ImFontAtlas* atlas, float density);
 // Re-rasterizes the launcher fonts in place when the window moves to a display with another scale.
 void UpdateLauncherFonts(rex::ui::ImGuiDrawer* drawer, rex::ui::ImmediateDrawer* immediate_drawer, float density);
 
-// The launcher's UI fonts and accent, also used by the in-game cheat menu. The fonts are null when the system has none.
+// The launcher's UI fonts and accent, also used by the in-game options menu. The fonts are null when the system has none.
 ImFont* LauncherRegularFont();
 ImFont* LauncherSemiboldFont();
 ImVec4 LauncherAccent();

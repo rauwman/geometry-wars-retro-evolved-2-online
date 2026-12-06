@@ -42,10 +42,6 @@ your name, and your best scores upload again the next time you finish a game.
 Lost the key? Ask the person who runs the server: the admin API's `rotate-token` call gives you a new key (the old one
 stops working), which you paste the same way.
 
-### Scores earned with cheats
-
-A game in which a cheat was in effect at any point is not uploaded; the score still counts on this PC.
-
 ### Only games played online count
 
 Only games you finish while signed in are uploaded, and they are uploaded right away. Scores from offline play, from

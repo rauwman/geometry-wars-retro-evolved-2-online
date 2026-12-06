@@ -16,11 +16,11 @@ struct SettingChoice {
   std::string label;
 };
 
-enum class PageId { kPlay, kDisplay, kGraphics, kGameplay, kCheats, kControls, kOnline, kAchievements, kAbout };
+enum class PageId { kPlay, kDisplay, kGraphics, kGameplay, kControls, kOnline, kAchievements, kAbout };
 
-inline constexpr PageId kPageOrder[] = {PageId::kPlay,   PageId::kDisplay,  PageId::kGraphics,     PageId::kGameplay,
-                                        PageId::kCheats, PageId::kControls, PageId::kOnline,       PageId::kAchievements,
-                                        PageId::kAbout};
+inline constexpr PageId kPageOrder[] = {PageId::kPlay,     PageId::kDisplay,      PageId::kGraphics,
+                                        PageId::kGameplay, PageId::kControls,     PageId::kOnline,
+                                        PageId::kAchievements, PageId::kAbout};
 
 std::string_view PageName(PageId page);
 

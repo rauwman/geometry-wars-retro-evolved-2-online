@@ -1,0 +1,60 @@
+#include <bit>
+#include <cstdint>
+
+#include <rex/hook.h>
+
+#include "guest_memory.h"
+#include "player_records.h"
+#include "rumble.h"
+
+namespace {
+
+float LoadFloat(const uint8_t* base, uint32_t addr) {
+  return std::bit_cast<float>(gw2::LoadBE32(base, addr));
+}
+
+using gw2::players::IsPlayer;
+
+}  // namespace
+
+// Player::Update, once per frame per player. Only reads: the local player's position feeds the controller vibration.
+REX_EXTERN(__imp__sub_8204FF00);
+REX_HOOK_RAW(sub_8204FF00) {
+  const uint32_t player = ctx.r3.u32;
+  const bool is_player = IsPlayer(base, player);
+  __imp__sub_8204FF00(ctx, base);
+  if (is_player && gw2::LoadBE32(base, player + gw2::players::kPlayerIndexOffset) == 0) {
+    gw2::rumble::ObserveLocalPlayer(LoadFloat(base, player + gw2::players::kCenterXOffset),
+                                    LoadFloat(base, player + gw2::players::kCenterYOffset),
+                                    LoadFloat(base, player + gw2::players::kRadiusOffset));
+  }
+}
+
+// Player::OnHit, reached by every enemy, hazard and collision that can hit a player. A hit the shield absorbs raises
+// the shield hit counter, which gives the vibration pulse.
+REX_EXTERN(__imp__sub_8204EEA8);
+REX_HOOK_RAW(sub_8204EEA8) {
+  const uint32_t player = ctx.r3.u32;
+  const bool is_player = IsPlayer(base, player);
+  const uint32_t index = is_player ? gw2::LoadBE32(base, player + gw2::players::kPlayerIndexOffset) : 0;
+  const uint32_t counter = is_player ? gw2::players::ShieldHitCountAddress(index) : 0;
+  const uint32_t before = counter != 0 ? gw2::LoadBE32(base, counter) : 0;
+  __imp__sub_8204EEA8(ctx, base);
+  if (counter != 0 && gw2::LoadBE32(base, counter) == before + 1) {
+    gw2::rumble::RequestShieldHitPulse(index);
+  }
+}
+
+// Player bomb input, called by Player::Update. A bomb that fires takes one from the count at the player's record.
+REX_EXTERN(__imp__sub_8204F288);
+REX_HOOK_RAW(sub_8204F288) {
+  const uint32_t player = ctx.r3.u32;
+  const bool is_player = IsPlayer(base, player);
+  const uint32_t index = is_player ? gw2::LoadBE32(base, player + gw2::players::kPlayerIndexOffset) : 0;
+  const uint32_t counter = is_player ? gw2::players::BombsAddress(index) : 0;
+  const uint32_t before = counter != 0 ? gw2::LoadBE32(base, counter) : 0;
+  __imp__sub_8204F288(ctx, base);
+  if (counter != 0 && gw2::players::BombWasConsumed(before, gw2::LoadBE32(base, counter))) {
+    gw2::rumble::RequestBombPulse(index);
+  }
+}

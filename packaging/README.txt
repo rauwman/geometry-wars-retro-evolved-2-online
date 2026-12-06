@@ -72,8 +72,7 @@ GLOBAL LEADERBOARD AND FRIENDS (OPTIONAL)
 -----------------------------------------
 Open the Online page in the launcher, pick a name and press "Create online name".
 Your best scores are then uploaded when a game ends, and the game's leaderboard
-screens show the global board and, under "Friends", you and your friends. Cheated
-games are never uploaded.
+screens show the global board and, under "Friends", you and your friends.
 Friends: enter a player's name on the Online page and press
 "Send request". They have to accept before you see each other. "Delete account" removes your name, scores and friendships from the server.
 Before you delete or reinstall the game, press "Copy account key" on the Online
@@ -98,13 +97,11 @@ PLAYING
   activity hides it. Mouse-driven overlays and the launcher always show it.
 - Xbox controllers work without setup.
 - The keyboard works too; the Controls page lists the keys.
-- Frame rate: the Gameplay page offers 30, 60, 90, 120, 144, 165, 240 and
-  Unlimited. 60 is the original game. Game speed stays the same at every rate.
+- Frame rate: the Display page's Frame rate follows your screen (Auto) or can be set to
+  60 - Original, a faster rate your screen offers, or Unlimited. The game itself always
+  runs at 60 Hz; faster rates add in-between frames.
 - F2 shows or hides a frame counter in the corner of the window.
 - F7 opens the achievements list.
-- F10 opens the Cheats menu (Invincible, Infinite Shield, Infinite Bombs,
-  Movement Speed). All are Off by default. Choices made in the menu last for the current session;
-  the launcher's Cheats page saves them.
 - F1, or L3 + R3 (both sticks pressed in), opens the Options menu: the launcher's
   own settings, changed while playing. A setting the game reads while running
   applies at once; the others save and offer a restart (Y or R).

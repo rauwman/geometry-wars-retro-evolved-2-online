@@ -32,6 +32,25 @@ int main() {
   using gw2::WrapIndex;
 
   {
+    gw2::CloseGate idle;
+    Check(!idle.requested(), "close gate starts idle");
+    Check(!idle.Step(false, 0.0), "idle close gate never opens");
+
+    gw2::CloseGate gate;
+    gate.Request();
+    Check(gate.requested(), "close gate remembers the request");
+    Check(!gate.Step(true, 10.0), "close gate waits while a button is held");
+    Check(!gate.Step(true, 10.5), "close gate keeps waiting before the timeout");
+    Check(gate.Step(false, 10.6), "close gate opens once everything is released");
+
+    gw2::CloseGate stuck;
+    stuck.Request();
+    Check(!stuck.Step(true, 5.0), "stuck close gate starts waiting");
+    Check(!stuck.Step(true, 5.0 + gw2::kReleaseTimeoutSeconds * 0.9), "stuck close gate waits before the timeout");
+    Check(stuck.Step(true, 5.0 + gw2::kReleaseTimeoutSeconds), "stuck close gate opens at the timeout");
+  }
+
+  {
     OptionsComboDetector combo;
     Check(!combo.Poll(0), "neither button down does not press");
     Check(!combo.Poll(kXinputButtonLeftThumb), "only L3 down does not press");
