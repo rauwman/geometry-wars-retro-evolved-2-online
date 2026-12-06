@@ -14,6 +14,7 @@
 
 #include <rex/logging.h>
 
+#include "account_key_file.h"
 #include "aspect_ratio.h"
 #include "crash_report.h"
 #include "diagnostics.h"
@@ -46,7 +47,6 @@ REXCVAR_DEFINE_BOOL(gw2_msaa_compatibility, false, "Geometry Wars",
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 REXCVAR_DEFINE_STRING(gw2_online_url, "", "Online",
                       "Address of the leaderboard server, https://host; empty uses the one that comes with the game");
-REXCVAR_DEFINE_STRING(gw2_online_invite, "", "Online", "No longer used: signing up is open");
 REXCVAR_DEFINE_STRING(gw2_online_name, "", "Online", "Your online name, shown on the leaderboard (set by the launcher)");
 REXCVAR_DEFINE_STRING(gw2_online_token, "", "Online", "Secret that proves the name is yours (set by the launcher)");
 REXCVAR_DEFINE_STRING(gw2_graphics_adapter, "auto", "Geometry Wars",
@@ -157,11 +157,21 @@ std::string GameStateName(GameFileState state) {
   return "unknown";
 }
 
+// The account key comes from its own file; the cvar only holds it while the game runs.
+void ApplyAccountKey(const std::filesystem::path& key_file) {
+  const std::string key = ReadAccountKey(key_file);
+  if (!key.empty()) {
+    rex::cvar::SetFlagByName(kOnlineTokenKey, key);
+  }
+}
+
 }  // namespace
 
 void LoadPlayerSettings(const std::filesystem::path& player_file) {
   std::error_code ec;
+  const std::filesystem::path key_file = AccountKeyPath(player_file);
   if (!std::filesystem::exists(player_file, ec)) {
+    ApplyAccountKey(key_file);
     return;
   }
   // The retired Letterbox/Stretch line goes whatever its value: the picture always keeps the chosen format.
@@ -181,7 +191,22 @@ void LoadPlayerSettings(const std::filesystem::path& player_file) {
       REXLOG_WARN("Could not remove the retired {} setting from {}", key, settings_name);
     }
   }
+  if (RemoveRetiredSetting(player_file, kRetiredInviteKey) == RetiredSettingResult::kFailed) {
+    REXLOG_WARN("Could not remove the retired {} setting from {}", kRetiredInviteKey, settings_name);
+  }
+  // Version 1.2.2 and older kept the account key in the player file; it moves to its own file first.
+  switch (MoveAccountKeyOutOfSettings(player_file, ReadSettingsValues(player_file)[kOnlineTokenKey], kOnlineTokenKey)) {
+    case AccountKeyMove::kMoved:
+      REXLOG_INFO("Moved the online account key from {} to {}", settings_name, kAccountKeyFileName);
+      break;
+    case AccountKeyMove::kFailed:
+      REXLOG_WARN("Could not move the online account key out of {}", settings_name);
+      break;
+    case AccountKeyMove::kNothing:
+      break;
+  }
   rex::cvar::LoadConfig(player_file);
+  ApplyAccountKey(key_file);
   REXLOG_INFO("Player settings: {}", settings_name);
 }
 

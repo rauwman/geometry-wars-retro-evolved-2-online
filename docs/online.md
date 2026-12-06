@@ -7,14 +7,14 @@ and among your friends. It is optional: without an online name the game stays fu
 
 1. Open the launcher's **Online** page.
 2. Type the name you want. The launcher asks the server while you type and tells you if the name is taken.
-3. Press **Create online name**. The name and a private account key are stored in `user_data\launcher\settings.toml`.
+3. Press **Create online name**. The name is stored in `user_data\launcher\settings.toml`; the private account key is stored in its own file, `user_data\launcher\online_account.key`.
 
 There is no invite and no server address to enter: the server comes with the game. From then on, every new best score
 is uploaded in the background when a game ends. If the server cannot be reached, the upload is retried with growing
 pauses; nothing slows the game down. **Change name** renames your account; **Sign out** stops uploading on this PC (the
 name stays reserved on the server).
 
-Keep `settings.toml` private: the account key in it is the key to your account. Reset to defaults leaves the account alone.
+Keep `online_account.key` private: it is the key to your account. Older versions kept the key in `settings.toml`; the first start of this version moves it into its own file. Reset to defaults leaves the account alone.
 
 ### Friends
 
@@ -34,7 +34,7 @@ stay. If you only want to stop uploading, use **Sign out**.
 
 ### Getting your name back after a reinstall
 
-Your name belongs to a private account key that lives in the game's settings. Before you delete or reinstall the game,
+Your name belongs to a private account key that lives in `online_account.key`, next to the game's settings. Before you delete or reinstall the game,
 open the Online page and press **Copy account key**; keep the key somewhere private (a password manager). In the new
 installation, paste the key under **Restore** and press **Restore account**. You keep
 your name, and your best scores upload again the next time you finish a game.
@@ -59,7 +59,7 @@ a D1 database; the free plan is enough). Its address, `https://gw2.rauwman.org`,
 and private network addresses, for testing.
 
 Version 1.0.0 talked to a private server and needed an invite code. Its accounts were copied to the new server, so those
-players keep their name, their scores and their account key.
+players keep their name, their scores and their account key. The old `gw2_online_invite` line in `settings.toml` is removed at the start.
 
 ## On Linux and Steam Deck
 

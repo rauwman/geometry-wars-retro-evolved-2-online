@@ -13,6 +13,7 @@
 
 #include <toml++/toml.hpp>
 
+#include "account_key_file.h"
 #include "internal_render_scale.h"
 #include "keybinds.h"
 #include "launcher_platform.h"
@@ -54,7 +55,6 @@ std::vector<ManagedSetting> BuildManagedSettings() {
       {kShowFrameCounterKey, ValueKind::kBool},
       {kDetailedLoggingKey, ValueKind::kBool},
       {kOnlineUrlKey, ValueKind::kString},
-      {kOnlineInviteKey, ValueKind::kString},
       {kOnlineNameKey, ValueKind::kString},
       {kOnlineTokenKey, ValueKind::kString},
       {kLauncherXKey, ValueKind::kInt},
@@ -82,7 +82,7 @@ constexpr std::string_view kWindowKeys[] = {kWindowWidthKey, kWindowHeightKey, k
 constexpr std::string_view kPlacementKeys[] = {kLauncherXKey, kLauncherYKey, kLauncherWidthKey, kLauncherHeightKey,
                                                 kLauncherMaximizedKey, kLauncherFullscreenKey};
 
-constexpr std::string_view kOnlineKeys[] = {kOnlineUrlKey, kOnlineInviteKey, kOnlineNameKey, kOnlineTokenKey};
+constexpr std::string_view kOnlineKeys[] = {kOnlineUrlKey, kOnlineNameKey, kOnlineTokenKey};
 
 constexpr char kPlayerFileHeader[] =
     "# Geometry Wars: Retro Evolved 2 player settings, written by the launcher.\n"
@@ -372,7 +372,18 @@ bool GameSettings::SaveNow(const Values& values) {
   return true;
 }
 
-bool GameSettings::WriteFile(const Values& changes) {
+bool GameSettings::WriteFile(const Values& all_changes) {
+  // The account key has its own file; everything else goes to the player settings.
+  Values changes = all_changes;
+  if (const auto token = changes.find(kOnlineTokenKey); token != changes.end()) {
+    if (!WriteAccountKey(AccountKeyPath(player_file_), token->second)) {
+      return false;
+    }
+    changes.erase(token);
+    if (changes.empty()) {
+      return true;
+    }
+  }
   std::error_code ec;
   std::filesystem::create_directories(player_file_.parent_path(), ec);
   if (!std::filesystem::exists(player_file_, ec)) {
