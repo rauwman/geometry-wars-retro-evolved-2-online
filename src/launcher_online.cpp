@@ -482,8 +482,7 @@ void OnlinePage::Draw(trg::Ui& ui) {
 
   ui.Help(signed_in ? "You are on the global leaderboard. Your best scores are uploaded when a game ends. Friends are "
                       "players you and they both agreed on."
-                    : "Pick a name for the global leaderboard. It is shown in the game and on the website. "
-                      "Scores earned with cheats are never uploaded.");
+                    : "Pick a name for the global leaderboard. It is shown in the game and on the website.");
   ui.Spacer(8);
 
   if (signed_in) {
