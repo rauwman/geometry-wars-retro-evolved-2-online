@@ -314,6 +314,9 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
       if (updater_->Busy()) {
         // Do not join a network call on the UI thread when the launcher leaves.
         updater_.release();
+      } else {
+        // Removes the download folder now: a Linux quit ends the process without destructors.
+        updater_.reset();
       }
     }
     if (!skip_finish_save_) {

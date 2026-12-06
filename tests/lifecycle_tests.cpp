@@ -60,6 +60,25 @@ void TestHostWindowCloseHardExits() {
   CHECK(!Has(body, "DetachWindowHost"));
 }
 
+void TestLauncherQuitHardExitsOnLinux() {
+  std::printf("a Linux launcher quit hard-exits before anything is released\n");
+  const std::string app = ReadSource("geometry_wars_retro_evolved_2_app.h");
+  const std::string body = FunctionBody(app, "void QuitFromLauncher() {");
+  const size_t linux_branch = body.find("#if defined(__linux__)");
+  const size_t other_branch = body.find("#else");
+  CHECK(linux_branch != std::string::npos);
+  CHECK(other_branch != std::string::npos);
+  if (linux_branch == std::string::npos || other_branch == std::string::npos) {
+    return;
+  }
+  const std::string hard_exit = body.substr(linux_branch, other_branch - linux_branch);
+  CHECK(Has(hard_exit, "gw2::DiscardSessionLogBeforeHardExit();"));
+  CHECK(Has(hard_exit, "rex::FlushLogging();"));
+  CHECK(Has(hard_exit, "std::_Exit(0);"));
+  CHECK(!Has(hard_exit, "CallInUIThreadDeferred"));
+  CHECK(Has(body.substr(other_branch), "app_context().QuitFromUIThread();"));
+}
+
 void TestNormalExitKeepsTeardown() {
   std::printf("normal guest exit keeps the graceful teardown\n");
   const std::string app = ReadSource("geometry_wars_retro_evolved_2_app.h");
@@ -123,6 +142,7 @@ void TestCrashReportIsSingleLog() {
 
 int main() {
   TestHostWindowCloseHardExits();
+  TestLauncherQuitHardExitsOnLinux();
   TestNormalExitKeepsTeardown();
   TestLoggingWiring();
   TestCrashReportIsSingleLog();
