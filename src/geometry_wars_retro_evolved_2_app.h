@@ -200,7 +200,7 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
                        .restart = [this] { return RestartInNewWindow(); },
                        .quit = [this] {
                          launcher_open_ = false;
-                         app_context().CallInUIThreadDeferred([this] { app_context().QuitFromUIThread(); });
+                         QuitFromLauncher();
                        },
                        .window_handle = [this] { return window() ? window()->GetNativeWindowHandle() : nullptr; },
                        .window_fullscreen = [this] { return window() && window()->IsFullscreen(); },
@@ -227,7 +227,7 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
                        .restart = [this] { return RestartInNewWindow(); },
                        .quit = [this] {
                          launcher_open_ = false;
-                         app_context().CallInUIThreadDeferred([this] { app_context().QuitFromUIThread(); });
+                         QuitFromLauncher();
                        },
                        .window_handle = [this] { return window() ? window()->GetNativeWindowHandle() : nullptr; },
                        .window_fullscreen = [this] { return window() && window()->IsFullscreen(); },
@@ -389,6 +389,20 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
 
   bool CursorUiActive() const {
     return launcher_open_ || gw2::CheatMenuOpen() || gw2::OptionsMenuOpen() || achievements_ != nullptr;
+  }
+
+  // Quit, and the end of the old process after a self-update. On Linux the full teardown from the launcher made the
+  // GPU read unmapped memory on the Steam Deck, and the driver's reset restarted the whole desktop. So this
+  // hard-exits like OnClosing, at once: nothing is released and the current frame is never submitted.
+  void QuitFromLauncher() {
+#if defined(__linux__)
+    REXLOG_INFO("Leaving from the launcher, hard-exiting process.");
+    gw2::DiscardSessionLogBeforeHardExit();
+    rex::FlushLogging();
+    std::_Exit(0);
+#else
+    app_context().CallInUIThreadDeferred([this] { app_context().QuitFromUIThread(); });
+#endif
   }
 
   // The new process owns the game, so this one hard-exits like OnClosing, without the subsystem teardown.
