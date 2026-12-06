@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "account_key_file.h"
 #include "aspect_ratio.h"
 #include "bloom_rules.h"
 #include "frame_limiter.h"
@@ -141,7 +142,6 @@ void RegisterGameDefaults(FakeCvars& cvars) {
   cvars.Register(kLauncherMaximizedKey, "false");
   cvars.Register(kLauncherFullscreenKey, "false");
   cvars.Register(kOnlineUrlKey, "");
-  cvars.Register(kOnlineInviteKey, "");
   cvars.Register(kOnlineNameKey, "");
   cvars.Register(kOnlineTokenKey, "");
   cvars.Register(kShowFpsKey, kShowFpsDefault ? "true" : "false");
@@ -332,28 +332,80 @@ void TestResetKeepsOnlineAccount() {
   GameSettings settings(cvars, file, dir / "shipped.toml");
   settings.Capture();
   CHECK(settings.SaveNow({{kOnlineUrlKey, "https://mine.example"},
-                          {kOnlineInviteKey, "code \"1\""},
-                          {kOnlineNameKey, "Yann R"},
+                          {kOnlineNameKey, "Zed Tester"},
                           {kOnlineTokenKey, "tok-123"}}));
   settings.Set(kFullscreenKey, "true");
   settings.ResetToDefaults();
   CHECK(settings.Get(kFullscreenKey) == "false");
   CHECK(settings.Get(kOnlineUrlKey) == "https://mine.example");
-  CHECK(settings.Get(kOnlineInviteKey) == "code \"1\"");
-  CHECK(settings.Get(kOnlineNameKey) == "Yann R");
+  CHECK(settings.Get(kOnlineNameKey) == "Zed Tester");
   CHECK(settings.Get(kOnlineTokenKey) == "tok-123");
   CHECK(settings.Save());
 
   const Values written = ReadSettingsValues(file);
-  CHECK(written.at(kOnlineNameKey) == "Yann R");
-  CHECK(written.at(kOnlineTokenKey) == "tok-123");
-  CHECK(written.at(kOnlineInviteKey) == "code \"1\"");
+  CHECK(written.at(kOnlineNameKey) == "Zed Tester");
+  CHECK(written.find(kOnlineTokenKey) == written.end());
+  CHECK(ReadAccountKey(AccountKeyPath(file)) == "tok-123");
   CHECK(IsOnlineIdentitySetting(kOnlineTokenKey) && !IsOnlineIdentitySetting(kFullscreenKey));
 
   // Signing out blanks the account without touching other settings.
   CHECK(settings.SaveNow({{kOnlineNameKey, ""}, {kOnlineTokenKey, ""}}));
   CHECK(settings.Get(kOnlineTokenKey).empty() && settings.Get(kOnlineNameKey).empty());
-  CHECK(ReadSettingsValues(file).at(kOnlineTokenKey).empty());
+  CHECK(ReadSettingsValues(file).count(kOnlineTokenKey) == 0);
+  CHECK(!fs::exists(AccountKeyPath(file)));
+}
+
+void TestAccountKeyFile() {
+  Section("account key file");
+  const fs::path dir = FreshDir("account_key");
+  const fs::path file = LauncherSettingsPath(dir);
+  const fs::path key_file = AccountKeyPath(file);
+  CHECK(key_file.parent_path() == file.parent_path() && key_file.filename() == "online_account.key");
+  CHECK(ReadAccountKey(key_file).empty());
+
+  CHECK(WriteAccountKey(key_file, "secret-1"));
+  CHECK(ReadAccountKey(key_file) == "secret-1");
+  CHECK(WriteAccountKey(key_file, "secret-2"));
+  CHECK(ReadAccountKey(key_file) == "secret-2");
+  CHECK(!fs::exists(fs::path(key_file) += ".tmp"));
+#if defined(__linux__)
+  const fs::perms mode = fs::status(key_file).permissions();
+  CHECK((mode & (fs::perms::group_all | fs::perms::others_all)) == fs::perms::none);
+#endif
+  CHECK(WriteAccountKey(key_file, ""));
+  CHECK(!fs::exists(key_file));
+  CHECK(WriteAccountKey(key_file, ""));
+  CHECK(TrimAccountKey("  abc \r\n") == "abc" && TrimAccountKey(" \n").empty());
+
+  // An account key in settings.toml moves to its own file; the other settings stay as they are.
+  const fs::path moved_dir = FreshDir("account_key_move");
+  const fs::path moved_file = LauncherSettingsPath(moved_dir);
+  WriteText(moved_file, "gw2_online_name = \"Zed Tester\"\ngw2_online_token = \"tok-old\"\nfullscreen = true\n");
+  CHECK(MoveAccountKeyOutOfSettings(moved_file, ReadSettingsValues(moved_file)[kOnlineTokenKey], kOnlineTokenKey) ==
+        AccountKeyMove::kMoved);
+  CHECK(ReadAccountKey(AccountKeyPath(moved_file)) == "tok-old");
+  Values after = ReadSettingsValues(moved_file);
+  CHECK(after.find(kOnlineTokenKey) == after.end());
+  CHECK(after.at(kOnlineNameKey) == "Zed Tester" && after.at("fullscreen") == "true");
+  CHECK(MoveAccountKeyOutOfSettings(moved_file, ReadSettingsValues(moved_file)[kOnlineTokenKey], kOnlineTokenKey) ==
+        AccountKeyMove::kNothing);
+
+  // A key already in its own file wins; the old line is dropped.
+  const fs::path wins_dir = FreshDir("account_key_wins");
+  const fs::path wins_file = LauncherSettingsPath(wins_dir);
+  WriteText(wins_file, "gw2_online_token = \"tok-stale\"\n");
+  CHECK(WriteAccountKey(AccountKeyPath(wins_file), "tok-current"));
+  CHECK(MoveAccountKeyOutOfSettings(wins_file, "tok-stale", kOnlineTokenKey) == AccountKeyMove::kMoved);
+  CHECK(ReadAccountKey(AccountKeyPath(wins_file)) == "tok-current");
+  CHECK(ReadSettingsValues(wins_file).count(kOnlineTokenKey) == 0);
+
+  // The loader reads the key file after the settings and applies the move first.
+  const std::string cvar_source = ReadText(kSrcDir / "launcher_cvars.cpp");
+  const size_t move = cvar_source.find("MoveAccountKeyOutOfSettings(player_file");
+  const size_t load = cvar_source.find("rex::cvar::LoadConfig(player_file)");
+  const size_t apply = cvar_source.find("ApplyAccountKey(key_file);", load);
+  CHECK(move != std::string::npos && load != std::string::npos && apply != std::string::npos && move < load &&
+        load < apply);
 }
 
 void TestSaveNowKeepsOtherPendingEdits() {
@@ -1115,6 +1167,21 @@ void TestRetiredCheatSettings() {
   }
 }
 
+void TestRetiredInviteSetting() {
+  Section("retired invite setting");
+  const fs::path dir = FreshDir("invite_retired");
+  const fs::path file = LauncherSettingsPath(dir);
+  WriteText(file, "gw2_online_invite = \"code\"\nresolution_scale = 2\n");
+  CHECK(RemoveRetiredSetting(file, kRetiredInviteKey) == RetiredSettingResult::kRemoved);
+  CHECK(RemoveRetiredSetting(file, kRetiredInviteKey) == RetiredSettingResult::kAbsent);
+  const Values values = ReadSettingsValues(file);
+  CHECK(values.size() == 1 && values.at("resolution_scale") == "2");
+  for (const ManagedSetting& setting : ManagedSettings()) {
+    CHECK(setting.key != kRetiredInviteKey);
+  }
+  CHECK(!IsOnlineIdentitySetting(kRetiredInviteKey));
+}
+
 void TestUnregisteredSettingIsRejected() {
   Section("unregistered setting key");
   const fs::path dir = FreshDir("unregistered");
@@ -1262,6 +1329,8 @@ int main() {
   TestResetToDefaults();
   TestResetKeepsOnlineAccount();
   TestSaveNowKeepsOtherPendingEdits();
+  TestAccountKeyFile();
+  TestRetiredInviteSetting();
   TestPlayGate();
   TestLauncherPolicy();
   TestWindowSizeOptions();
