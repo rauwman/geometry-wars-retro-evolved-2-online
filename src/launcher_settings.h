@@ -24,6 +24,8 @@ inline constexpr char kVSyncKey[] = "vulkan_allow_present_mode_immediate";
 #endif
 inline constexpr char kAspectKey[] = "gw2_aspect_ratio";
 inline constexpr char kRetiredAspectKey[] = "present_letterbox";
+// Version 1.0.0 needed an invite code; sign-up has been open since, and the line is removed at startup.
+inline constexpr char kRetiredInviteKey[] = "gw2_online_invite";
 // The cheats are gone; their saved values are removed from an old player file.
 inline constexpr const char* kRetiredCheatKeys[] = {"gw2_cheat_invincible", "gw2_cheat_infinite_shield",
                                                     "gw2_cheat_infinite_bombs", "gw2_cheat_movement_speed"};
@@ -71,12 +73,10 @@ inline constexpr bool kShowFrameCounterDefault = false;
 inline constexpr char kDetailedLoggingKey[] = "detailed_logging";
 
 // The global leaderboard account. The server comes with the game (kDefaultOnlineUrl); gw2_online_url overrides it,
-// for testing. The name and the account key are made by the launcher's Online page. gw2_online_invite is no longer
-// used (sign-up is open); it stays so that settings files written by version 1.0.0 remain valid. Reset to defaults
-// leaves all four alone.
+// for testing. The name and the account key are made by the launcher's Online page; the key is kept in its own file
+// (account_key_file.h), not in the player settings. Reset to defaults leaves all three alone.
 inline constexpr char kDefaultOnlineUrl[] = "https://gw2.rauwman.org";
 inline constexpr char kOnlineUrlKey[] = "gw2_online_url";
-inline constexpr char kOnlineInviteKey[] = "gw2_online_invite";
 inline constexpr char kOnlineNameKey[] = "gw2_online_name";
 inline constexpr char kOnlineTokenKey[] = "gw2_online_token";
 

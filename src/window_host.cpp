@@ -27,6 +27,7 @@
 #include <rex/hook.h>
 #include <rex/ppc.h>
 #include <rex/ui/imgui_dialog.h>
+#include <rex/ui/imgui_drawer.h>
 #include <rex/ui/ui_event.h>
 #include <rex/ui/virtual_key.h>
 #include <rex/ui/window.h>
@@ -173,8 +174,47 @@ bool IsMeaningfulKey(const rex::ui::KeyEvent& e) {
          key != rex::ui::VirtualKey::kPacket && key != rex::ui::VirtualKey::kProcessKey;
 }
 
+// The drawer that receives the modifier keys; set when the game's overlays are created.
+std::atomic<rex::ui::ImGuiDrawer*> g_modifier_drawer{nullptr};
+
+// Dear ImGui 1.92 derives Ctrl, Shift, Alt and Super (io.KeyMods) only from its ImGuiMod_ keys. The runtime's ImGui
+// drawer passes the left Ctrl key and sets the old io.KeyCtrl flags, which ImGui overwrites every frame, so Ctrl+C,
+// Ctrl+V and Ctrl+X never worked in a text field. This window host runs before the drawer, so the modifier is queued
+// ahead of the key that follows it.
+void ForwardModifier(const rex::ui::KeyEvent& e, bool down) {
+  rex::ui::ImGuiDrawer* drawer = g_modifier_drawer.load(std::memory_order_acquire);
+  if (drawer == nullptr) {
+    return;
+  }
+  ImGuiKey modifier;
+  switch (e.virtual_key()) {
+    case rex::ui::VirtualKey::kControl:
+      modifier = ImGuiMod_Ctrl;
+      break;
+    case rex::ui::VirtualKey::kShift:
+      modifier = ImGuiMod_Shift;
+      break;
+    case rex::ui::VirtualKey::kMenu:
+      modifier = ImGuiMod_Alt;
+      break;
+    case rex::ui::VirtualKey::kLWin:
+    case rex::ui::VirtualKey::kRWin:
+      modifier = ImGuiMod_Super;
+      break;
+    default:
+      return;
+  }
+  drawer->GetIO().AddKeyEvent(modifier, down);
+}
+
 class WindowHost final : public rex::ui::WindowInputListener, public rex::ui::WindowListener {
  public:
+  void OnKeyUp(rex::ui::KeyEvent& e) override {
+    if (e.target() == CurrentWindow()) {
+      ForwardModifier(e, false);
+    }
+  }
+
   void OnKeyDown(rex::ui::KeyEvent& e) override {
     rex::ui::Window* window = nullptr;
     std::function<void()> toggle;
@@ -186,6 +226,7 @@ class WindowHost final : public rex::ui::WindowInputListener, public rex::ui::Wi
     if (e.target() != window) {
       return;
     }
+    ForwardModifier(e, true);
     if (IsMeaningfulKey(e)) {
       g_cursor.KeyboardInput();
       UpdateCursor();
@@ -301,6 +342,7 @@ void AttachWindowHost(rex::ui::Window* window, rex::ui::WindowedAppContext& app_
 }
 
 void CreateCursorSync(rex::ui::ImGuiDrawer* drawer) {
+  g_modifier_drawer.store(drawer, std::memory_order_release);
   new CursorSync(drawer);  // retained by the drawer for the session
 }
 

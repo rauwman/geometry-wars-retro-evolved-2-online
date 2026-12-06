@@ -8,8 +8,7 @@ A release is a ZIP built on your PC and attached to a GitHub release by hand. No
    is based on stays in `project(... VERSION a.b.c ...)`; take it over when you merge upstream, and say it in the release
    notes ("based on upstream va.b.c"). Write `.github/release-notes-vx.y.z.md`. Commit both.
 2. Make sure the build output holds the default configuration. The leaderboard server is built into the program, so the
-   configuration file names no server address and no invite code; `package-release.ps1` refuses to package a build that
-   does:
+   configuration file names no server address; `package-release.ps1` refuses to package a build that does:
 
    ```powershell
    Copy-Item config\geometry_wars_retro_evolved_2.toml build-release\ -Force
@@ -18,8 +17,7 @@ A release is a ZIP built on your PC and attached to a GitHub release by hand. No
    ```
 
    This builds `build-release\` and writes `dist\GeometryWarsRetroEvolved2-vx.y.z-windows-x64.zip` and its `.sha256` file.
-   Open the ZIP once and check that `geometry_wars_retro_evolved_2.toml` has empty `gw2_online_url` and
-   `gw2_online_invite` values.
+   Open the ZIP once and check that `geometry_wars_retro_evolved_2.toml` has an empty `gw2_online_url` value.
 3. Tag and publish:
 
    ```powershell

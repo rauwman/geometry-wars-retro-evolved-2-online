@@ -188,8 +188,7 @@ folder and the AppDir, checks that the AppDir holds no game files, packages, sav
 name that holds the AppImage as `GeometryWarsRetroEvolved2Recompiled/GeometryWarsRetroEvolved2Recompiled.AppImage`, without a version in the names (unpacking it keeps the executable bit; the launcher's self-update keeps the installed file name, so a versioned name would go stale), each with its `.sha256`, in `dist/` (`--out-dir DIR`
 writes them to DIR instead). The version is the `project()` VERSION in `CMakeLists.txt`, the mod version its
 `GW2_MOD_VERSION`. The script publishes nothing, and the game's `default.xex` only enters the temporary build folder as
-input for code generation, never the AppImage. It stops if the bundled settings file names a leaderboard server or an
-invite code.
+input for code generation, never the AppImage. It stops if the bundled settings file names a leaderboard server.
 
 ### The AppImage runtime
 

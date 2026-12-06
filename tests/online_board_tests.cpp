@@ -72,16 +72,16 @@ static HttpResponse Answer(int status, std::string body = {}, std::string etag =
 
 static const char kBoards[] = R"({
   "revision": 7, "me": "E000000000000002",
-  "friends": [{"xuid": "E000000000000001", "name": "Anna"}, {"xuid": "E000000000000002", "name": "Yann R"},
+  "friends": [{"xuid": "E000000000000001", "name": "Anna"}, {"xuid": "E000000000000002", "name": "Zed Tester"},
               {"xuid": "E000000000000004", "name": "Cy"}],
   "views": {
     "0": {"total": 3, "rows": [
       {"rank": 1, "xuid": "E000000000000001", "name": "Anna", "score": 900},
-      {"rank": 2, "xuid": "E000000000000002", "name": "Yann R", "score": 500},
+      {"rank": 2, "xuid": "E000000000000002", "name": "Zed Tester", "score": 500},
       {"rank": 3, "xuid": "E000000000000003", "name": "Ben ä", "score": 100}],
       "friends": [
       {"rank": 1, "xuid": "E000000000000001", "name": "Anna", "score": 900},
-      {"rank": 2, "xuid": "E000000000000002", "name": "Yann R", "score": 500}]},
+      {"rank": 2, "xuid": "E000000000000002", "name": "Zed Tester", "score": 500}]},
     "1": {"total": 0, "rows": []},
     "9": {"total": 1, "rows": [{"rank": 1, "xuid": "E000000000000001", "name": "Anna", "score": 5}]}
   }})";
@@ -100,12 +100,12 @@ static const char kBoardsDeep[] = R"({
       "around": [
         {"rank": 118, "xuid": "E000000000000020", "name": "P118", "score": 60},
         {"rank": 119, "xuid": "E000000000000021", "name": "P119", "score": 55},
-        {"rank": 120, "xuid": "E000000000000002", "name": "Yann R", "score": 50},
+        {"rank": 120, "xuid": "E000000000000002", "name": "Zed Tester", "score": 50},
         {"rank": 121, "xuid": "E000000000000022", "name": "P121", "score": 45},
         {"rank": 122, "xuid": "E000000000000023", "name": "P122", "score": 40}],
       "friends": [
         {"rank": 1, "xuid": "E000000000000001", "name": "Anna", "score": 900},
-        {"rank": 2, "xuid": "E000000000000002", "name": "Yann R", "score": 50}]}
+        {"rank": 2, "xuid": "E000000000000002", "name": "Zed Tester", "score": 50}]}
   }})";
 
 static void TestJson() {
@@ -151,35 +151,35 @@ static void TestParseBoards() {
 static void TestCombined() {
   Section("merge with the player's own score");
   const auto b = ParseBoards(kBoards);
-  OwnPlayer own{"E000000000000002", 0xB13EBABEBABEBABEull, "Yann R", std::nullopt};
+  OwnPlayer own{"E000000000000002", 0xB13EBABEBABEBABEull, "Zed Tester", std::nullopt};
 
   auto all = CombinedView(0, &b->views.at(0), own);
   Check(all.rows.size() == 3 && all.total_rows == 3 && all.rows[0].rank == 1 && all.rows[2].rank == 3,
         "the server's rows keep their ranks");
-  Check(all.rows[1].xuid == own.local_xuid && all.rows[1].gamertag == "Yann R",
+  Check(all.rows[1].xuid == own.local_xuid && all.rows[1].gamertag == "Zed Tester",
         "the player's own row carries the game's own id");
   Check(all.rows[0].xuid == 0xE000000000000001ull && all.rows[0].rating == 900 && all.rows[0].gamertag == "Anna",
         "others carry the server's id");
 
   own.best = 1500;
   all = CombinedView(0, &b->views.at(0), own);
-  Check(all.rows[0].gamertag == "Yann R" && all.rows[0].rating == 1500 && all.rows[1].gamertag == "Anna" &&
+  Check(all.rows[0].gamertag == "Zed Tester" && all.rows[0].rating == 1500 && all.rows[1].gamertag == "Anna" &&
             all.rows.size() == 3,
         "a better score on this PC moves the player up without a duplicate row");
   own.best = 50;
   all = CombinedView(0, &b->views.at(0), own);
-  Check(all.rows[1].gamertag == "Yann R" && all.rows[1].rating == 500, "a worse local score changes nothing");
+  Check(all.rows[1].gamertag == "Zed Tester" && all.rows[1].rating == 500, "a worse local score changes nothing");
 
   // The player is not on the server's board for this view yet.
   own.best = 400;
   all = CombinedView(1, &b->views.at(1), own);
-  Check(all.rows.size() == 1 && all.rows[0].gamertag == "Yann R" && all.rows[0].rank == 1 && all.total_rows == 1,
+  Check(all.rows.size() == 1 && all.rows[0].gamertag == "Zed Tester" && all.rows[0].rank == 1 && all.total_rows == 1,
         "a score the server does not know yet is shown");
   own.best = 100;
-  all = CombinedView(0, &ParseBoards(kBoards)->views.at(0), OwnPlayer{"", own.local_xuid, "Yann R", 100});
-  Check(all.rows.size() == 4 && all.rows[3].gamertag == "Yann R" && all.rows[2].gamertag == "Ben \xC3\xA4",
+  all = CombinedView(0, &ParseBoards(kBoards)->views.at(0), OwnPlayer{"", own.local_xuid, "Zed Tester", 100});
+  Check(all.rows.size() == 4 && all.rows[3].gamertag == "Zed Tester" && all.rows[2].gamertag == "Ben \xC3\xA4",
         "a tie is ranked behind the earlier score");
-  all = CombinedView(3, nullptr, OwnPlayer{"E1", own.local_xuid, "Yann R", std::nullopt});
+  all = CombinedView(3, nullptr, OwnPlayer{"E1", own.local_xuid, "Zed Tester", std::nullopt});
   Check(all.rows.empty() && all.total_rows == 0, "no board and no score: nothing");
 }
 
@@ -198,11 +198,11 @@ static void TestDeepAndFriends() {
   Check(bad && bad->views.at(0).around.empty() && bad->views.at(0).friends.empty(),
         "malformed extras are ignored, not fatal");
 
-  OwnPlayer own{"E000000000000002", 0xB13EBABEBABEBABEull, "Yann R", std::nullopt};
+  OwnPlayer own{"E000000000000002", 0xB13EBABEBABEBABEull, "Zed Tester", std::nullopt};
   auto all = CombinedView(0, &b->views.at(0), own);
   Check(all.rows.size() == 8 && all.total_rows == 250, "top rows plus the rows around the player");
   Check(all.rows[3].rank == 118 && all.rows[5].rank == 120 && all.rows[5].xuid == own.local_xuid &&
-            all.rows[5].gamertag == "Yann R" && all.rows[5].rating == 50,
+            all.rows[5].gamertag == "Zed Tester" && all.rows[5].rating == 50,
         "the player keeps the server's rank, under the game's own id");
   own.best = 70;
   all = CombinedView(0, &b->views.at(0), own);
@@ -224,9 +224,9 @@ static void TestDeepAndFriends() {
     "mine":{"rank":5,"score":500},
     "around":[{"rank":3,"xuid":"E000000000000011","name":"Cy","score":700},
               {"rank":4,"xuid":"E000000000000012","name":"Di","score":600},
-              {"rank":5,"xuid":"E000000000000002","name":"Yann R","score":500},
+              {"rank":5,"xuid":"E000000000000002","name":"Zed Tester","score":500},
               {"rank":6,"xuid":"E000000000000013","name":"Ed","score":400}]}}})");
-  const live::StatsView overlapped = CombinedView(0, &overlap->views.at(0), OwnPlayer{"E000000000000002", own.local_xuid, "Yann R", std::nullopt});
+  const live::StatsView overlapped = CombinedView(0, &overlap->views.at(0), OwnPlayer{"E000000000000002", own.local_xuid, "Zed Tester", std::nullopt});
   bool unique = overlapped.rows.size() == 6;
   for (size_t i = 0; i < overlapped.rows.size(); ++i) unique = unique && overlapped.rows[i].rank == i + 1;
   Check(unique && overlapped.rows[4].xuid == own.local_xuid, "overlapping rows are listed once, in rank order");
@@ -235,7 +235,7 @@ static void TestDeepAndFriends() {
   Check(friends.rows.size() == 2 && friends.total_rows == 2 && friends.rows[0].gamertag == "Anna" &&
             friends.rows[1].rank == 2 && friends.rows[1].xuid == own.local_xuid && friends.rows[1].rating == 70,
         "the friends board: the friends and the player, ranked among themselves");
-  const live::StatsView none = FriendsView(0, nullptr, OwnPlayer{"E1", own.local_xuid, "Yann R", 30});
+  const live::StatsView none = FriendsView(0, nullptr, OwnPlayer{"E1", own.local_xuid, "Zed Tester", 30});
   Check(none.rows.size() == 1 && none.rows[0].rank == 1 && none.rows[0].rating == 30,
         "without friends the player is alone on the friends board");
 }
@@ -386,7 +386,7 @@ static void TestLeaderboard() {
   auto transport = std::make_unique<FakeTransport>(
       [](const HttpRequest&, int) { return Answer(200, kBoards, "\"7-100\""); });
   BoardCache cache(config, std::move(transport), nullptr, {60000});
-  RemoteLeaderboard board(local, cache, "Yann R", [&](uint32_t view) { return stats.Best(kLocal, view); });
+  RemoteLeaderboard board(local, cache, "Zed Tester", [&](uint32_t view) { return stats.Best(kLocal, view); });
 
   // Before the first answer the offline board speaks.
   if (!cache.Snapshot()) {
@@ -397,12 +397,12 @@ static void TestLeaderboard() {
   Check(cache.WaitForFirstAnswer(10), "an answered cache does not make a caller wait");
 
   live::StatsView v = board.Ranked(0, 1, 10);
-  Check(v.rows.size() == 3 && v.rows[0].gamertag == "Anna" && v.rows[1].gamertag == "Yann R" && v.rows[1].rating == 500 &&
+  Check(v.rows.size() == 3 && v.rows[0].gamertag == "Anna" && v.rows[1].gamertag == "Zed Tester" && v.rows[1].rating == 500 &&
             v.rows[1].xuid == kLocal && v.total_rows == 3,
         "the global board, with the player's own row under the game's id");
   stats.Record(kLocal, 0, 2000);
   v = board.Ranked(0, 1, 10);
-  Check(v.rows[0].gamertag == "Yann R" && v.rows[0].rating == 2000, "a new local best shows at once, before the upload");
+  Check(v.rows[0].gamertag == "Zed Tester" && v.rows[0].rating == 2000, "a new local best shows at once, before the upload");
   v = board.Around(0, kLocal, 3);
   Check(v.rows.size() == 3 && v.rows[0].rank == 1, "around the player");
   v = board.Around(0, 12345, 3);
@@ -425,7 +425,7 @@ static void TestLeaderboard() {
 
   // A score from offline play stays out of the online boards: the player's row is unranked and zero.
   stats.Record(kLocal, 2, 777);
-  RemoteLeaderboard online_only(local, cache, "Yann R", [](uint32_t) { return std::optional<int64_t>(); });
+  RemoteLeaderboard online_only(local, cache, "Zed Tester", [](uint32_t) { return std::optional<int64_t>(); });
   v = online_only.Selected(2, {kLocal});
   Check(v.rows.size() == 1 && v.rows[0].xuid == kLocal && v.rows[0].rank == 0 && v.rows[0].rating == 0,
         "a score only on this PC is not on the friends board: unranked, zero");
@@ -451,7 +451,7 @@ static void TestEarlyFriends() {
       return Answer(200, kBoards, "\"7-100\"");
     });
     BoardCache cache(config, std::move(transport), nullptr, {60000});
-    RemoteLeaderboard board(local, cache, "Yann R", [](uint32_t) { return std::optional<int64_t>(); });
+    RemoteLeaderboard board(local, cache, "Zed Tester", [](uint32_t) { return std::optional<int64_t>(); });
     const auto start = std::chrono::steady_clock::now();
     const auto friends = board.Friends();
     Check(friends.size() == 2, "a slow first answer still gives the friends");
@@ -461,7 +461,7 @@ static void TestEarlyFriends() {
   {
     auto transport = std::make_unique<FakeTransport>([](const HttpRequest&, int) { return Answer(0); });
     BoardCache cache(config, std::move(transport), nullptr, {60000});
-    RemoteLeaderboard board(local, cache, "Yann R", [](uint32_t) { return std::optional<int64_t>(); });
+    RemoteLeaderboard board(local, cache, "Zed Tester", [](uint32_t) { return std::optional<int64_t>(); });
     const auto start = std::chrono::steady_clock::now();
     Check(board.Friends().empty(), "no connection: no friends");
     Check(std::chrono::steady_clock::now() - start < 2000ms, "a failed answer ends the wait early");
