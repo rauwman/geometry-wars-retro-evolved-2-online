@@ -18,7 +18,15 @@ A release is a ZIP built on your PC and attached to a GitHub release by hand. No
 
    This builds `build-release\` and writes `dist\GeometryWarsRetroEvolved2-vx.y.z-windows-x64.zip` and its `.sha256` file.
    Open the ZIP once and check that `geometry_wars_retro_evolved_2.toml` has an empty `gw2_online_url` value.
-3. Tag and publish:
+3. Scan the files with Defender and VirusTotal (it asks for the VirusTotal API key once and keeps it, encrypted, in `.dev\vt-api-key.dat`; `-ForgetKey` removes it):
+
+   ```powershell
+   .\tools\scan-release.ps1
+   ```
+
+   It takes the ZIP, the `.tar.gz` and the AppImage of the current version from `dist\` and prints the counts and the report
+   links. Defender's custom scan may need an elevated PowerShell; `-SkipDefender` leaves it out.
+4. Tag and publish:
 
    ```powershell
    git tag -a vx.y.z -m "vx.y.z"
