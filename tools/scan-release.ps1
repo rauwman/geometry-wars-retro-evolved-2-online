@@ -51,7 +51,9 @@ if ($Files.Count -eq 0) { throw 'No release files found in dist\. Run tools\pack
 Write-Host "Files to scan:"
 $Files | ForEach-Object { Write-Host "  $_" }
 
+$defenderClean = $null
 if (-not $SkipDefender) {
+    $defenderClean = $true
     Write-Host ''
     Write-Host '=== Microsoft Defender ===' -ForegroundColor Cyan
     foreach ($file in $Files) {
@@ -60,6 +62,7 @@ if (-not $SkipDefender) {
         $found = @(Get-MpThreatDetection | Where-Object { $_.InitialDetectionTime -ge $started })
         if ($found.Count -eq 0) { Write-Host "  clean: $(Split-Path $file -Leaf)" -ForegroundColor Green }
         else {
+            $defenderClean = $false
             Write-Host "  DETECTION: $(Split-Path $file -Leaf)" -ForegroundColor Red
             $found | ForEach-Object { Write-Host "    threat id $($_.ThreatID), resources: $($_.Resources -join ', ')" }
         }
@@ -91,14 +94,33 @@ if (-not $key) { throw 'No API key given.' }
 $Headers = @{ 'x-apikey' = $key }
 
 # Uploads with curl.exe (Windows 10 and later): multipart forms need it in Windows PowerShell 5.1. The key goes in on
-# standard input, so it does not show in the process list.
+# standard input, so it does not show in the process list. Returns $false when VirusTotal already has the file in its
+# queue, which is fine: the result is then fetched by the file's hash.
 function Send-ToVirusTotal([string]$path) {
     $config = 'header = "x-apikey: ' + $key + '"'
     $raw = $config | & curl.exe --silent --show-error --config - --form "file=@$path" "$Api/files"
     if ($LASTEXITCODE -ne 0) { throw "curl.exe failed ($LASTEXITCODE)" }
     $answer = $raw | ConvertFrom-Json
-    if ($answer.error) { throw "VirusTotal: $($answer.error.code): $($answer.error.message)" }
-    return $answer.data.id
+    if ($answer.error) {
+        if ($answer.error.code -eq 'AlreadySubmittedError') { return $false }
+        throw "VirusTotal: $($answer.error.code): $($answer.error.message)"
+    }
+    return $true
+}
+
+# The report VirusTotal holds for a file hash, or $null while there is none or it has no engine results yet.
+function Get-FileReport([string]$hash) {
+    try { $report = Invoke-RestMethod -Uri "$Api/files/$hash" -Headers $Headers }
+    catch {
+        if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) { return $null }
+        throw
+    }
+    $stats = $report.data.attributes.last_analysis_stats
+    if (-not $stats) { return $null }
+    $total = 0
+    foreach ($property in $stats.PSObject.Properties) { $total += [int]$property.Value }
+    if ($total -eq 0) { return $null }
+    return $report.data.attributes
 }
 
 Write-Host ''
@@ -109,29 +131,51 @@ foreach ($file in $Files) {
     $size = (Get-Item $file).Length
     if ($size -gt 32MB) { Write-Warning "$name is larger than 32 MB: the free upload path does not take it; upload it on the website."; continue }
     $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
-    Write-Host "  uploading $name ..."
-    $analysisId = Send-ToVirusTotal $file
-    $deadline = (Get-Date).AddMinutes($TimeoutMinutes)
-    $analysis = $null
-    do {
-        Start-Sleep -Seconds $PollSeconds
-        $analysis = Invoke-RestMethod -Uri "$Api/analyses/$analysisId" -Headers $Headers
-        Write-Host "    status: $($analysis.data.attributes.status)"
-    } while ($analysis.data.attributes.status -ne 'completed' -and (Get-Date) -lt $deadline)
-    if ($analysis.data.attributes.status -ne 'completed') {
-        Write-Warning "$name: no result after $TimeoutMinutes minutes. Open https://www.virustotal.com/gui/file/$hash later."
+    $report = Get-FileReport $hash
+    if ($report) {
+        Write-Host "  $name is already known to VirusTotal, using its report."
+    } else {
+        Write-Host "  uploading $name ..."
+        if (-not (Send-ToVirusTotal $file)) { Write-Host '    already in the queue, waiting for its result.' }
+        $deadline = (Get-Date).AddMinutes($TimeoutMinutes)
+        while (-not $report -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds $PollSeconds
+            $report = Get-FileReport $hash
+            if (-not $report) { Write-Host '    waiting ...' }
+        }
+    }
+    if (-not $report) {
+        Write-Warning "${name}: no result after $TimeoutMinutes minutes. Open https://www.virustotal.com/gui/file/$hash later."
         continue
     }
-    $stats = $analysis.data.attributes.stats
-    $flagged = @($analysis.data.attributes.results.PSObject.Properties |
+    $stats = $report.last_analysis_stats
+    $flagged = @($report.last_analysis_results.PSObject.Properties |
         Where-Object { $_.Value.category -in 'malicious', 'suspicious' } |
         ForEach-Object { "$($_.Value.engine_name): $($_.Value.result)" })
     $colour = if ($stats.malicious -gt 0) { 'Red' } elseif ($stats.suspicious -gt 0) { 'Yellow' } else { 'Green' }
     Write-Host ("  {0}: malicious {1}, suspicious {2}, undetected {3}, harmless {4}" -f $name, $stats.malicious, $stats.suspicious, $stats.undetected, $stats.harmless) -ForegroundColor $colour
     $flagged | ForEach-Object { Write-Host "    $_" }
     Write-Host "    https://www.virustotal.com/gui/file/$hash"
-    $summary += [pscustomobject]@{ File = $name; Malicious = $stats.malicious; Suspicious = $stats.suspicious }
+    $engines = [int]$stats.malicious + [int]$stats.suspicious + [int]$stats.undetected + [int]$stats.harmless
+    $summary += [pscustomobject]@{ File = $name; Malicious = $stats.malicious; Suspicious = $stats.suspicious; Engines = $engines; Hash = $hash }
 }
 Write-Host ''
-$summary | Format-Table -AutoSize
+$summary | Select-Object File, Malicious, Suspicious | Format-Table -AutoSize
 Write-Host 'A single hit from an unknown engine is common for unsigned builds. Several hits from well-known engines are not.'
+
+# A block for the release notes. Paste it only when every file was scanned and the counts are what you want to say.
+if ($summary.Count -gt 0) {
+    Write-Host ''
+    Write-Host '--- for the release notes ---' -ForegroundColor Cyan
+    Write-Host '### Virus scan'
+    Write-Host ''
+    $when = Get-Date -Format 'yyyy-MM-dd'
+    $defender = if ($defenderClean -eq $true) { 'Microsoft Defender found nothing, and ' } else { '' }
+    Write-Host ("{0}VirusTotal scanned the files on {1}. Each report is linked, the numbers are the engines that flagged the file." -f $defender, $when)
+    Write-Host ''
+    foreach ($row in $summary) {
+        Write-Host ("- [{0}](https://www.virustotal.com/gui/file/{1}): {2} of {3} engines" -f $row.File, $row.Hash, ([int]$row.Malicious + [int]$row.Suspicious), $row.Engines)
+    }
+    Write-Host ''
+    Write-Host '--- end ---'
+}
