@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <mutex>
 #include <optional>
 
@@ -70,6 +71,20 @@ double InterpolationInitialInterval(int fps) {
   return fps > kFrameRateDefault ? 1.0 / double(fps) : kVisualStep;
 }
 
+// Replay diagnostics: GW2_REPLAY_FIXED_STEP=1 keeps the game's own time step on every update of the 60 Hz paths, so
+// the simulation does not depend on how long the host took for a frame.
+bool ReplayFixedStep() {
+  static const bool enabled = [] {
+    const char* text = std::getenv("GW2_REPLAY_FIXED_STEP");
+    const bool on = text && *text && *text != '0';
+    if (on) {
+      REXLOG_INFO("Replay diagnostics: fixed simulation time step (GW2_REPLAY_FIXED_STEP)");
+    }
+    return on;
+  }();
+  return enabled;
+}
+
 bool CaptureOriginal(GameDeltaState& state, uint8_t* base) {
   if (state.original_bits) {
     return true;
@@ -115,6 +130,15 @@ void SyncGameDelta(uint8_t* base, LimiterClock::time_point now) {
   const int fps = ConfiguredFrameRate();
   SetGated(state, base, GatesSimulation(fps));
   if (state.gated) {
+    return;
+  }
+  if (ReplayFixedStep()) {
+    state.previous_frame = now;
+    state.clock.Reset();
+    if (state.modified) {
+      StoreBE32(base, kGameDeltaAddress, *state.original_bits);
+      state.modified = false;
+    }
     return;
   }
   const auto previous = state.previous_frame;
