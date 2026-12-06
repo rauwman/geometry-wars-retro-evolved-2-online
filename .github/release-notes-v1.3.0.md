@@ -23,6 +23,14 @@ The launcher offers the update itself (**UPDATE NOW**). Or extract the ZIP over 
 
 Each download has a matching `.sha256` file. Compare the SHA-256 of the file you downloaded with it.
 
+### Virus scan
+
+Microsoft Defender found nothing, and VirusTotal scanned the files on 2026-12-06. Each report is linked, the numbers are the engines that flagged the file.
+
+- [GeometryWarsRetroEvolved2-v1.3.0-windows-x64.zip](https://www.virustotal.com/gui/file/e0887155e64006c1e2d586b27e157169a0642f940f5320fdc6803f3a1938b2ca): 0 of 67 engines
+- [GeometryWarsRetroEvolved2Recompiled-v1.3.0-x86_64.AppImage](https://www.virustotal.com/gui/file/2e4ef27d17af7891353dc712880a434046556af32f0472e6b377cfcc33bda2e5): 0 of 63 engines
+- [GeometryWarsRetroEvolved2Recompiled-v1.3.0-x86_64.tar.gz](https://www.virustotal.com/gui/file/8898206c87532c68d996fb5de25d1d02bf0732fa4aeb443079813b6466121365): 0 of 62 engines
+
 ### Known limitations
 
 - Linux and Steam Deck remain experimental and are tested on one Steam Deck.
