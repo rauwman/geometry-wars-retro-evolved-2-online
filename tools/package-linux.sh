@@ -212,10 +212,10 @@ while IFS= read -r -d '' item; do
     *renderdoc* | *vklayer* | *.json | implicit_layer.d | explicit_layer.d) problem "RenderDoc or Vulkan layer file: $rel" ;;
   esac
   [ -L "$item" ] && problem "symbolic link: $rel"
-  # The bundled settings file must not carry a leaderboard server or invite code.
+  # The bundled settings file must not carry a leaderboard server address.
   if [ "$base" = geometry_wars_retro_evolved_2.toml ] &&
-    grep -qE '^[[:space:]]*gw2_online_(url|invite)[[:space:]]*=[[:space:]]*"[^"]+"' "$item"; then
-    problem "online server or invite code in $rel"
+    grep -qE '^[[:space:]]*gw2_online_url[[:space:]]*=[[:space:]]*"[^"]+"' "$item"; then
+    problem "online server address in $rel"
   fi
   if [ -f "$item" ]; then
     case "$(head -c 4 "$item" | tr -d '\0')" in LIVE | PIRS | "CON ") problem "Xbox 360 package: $rel" ;; esac

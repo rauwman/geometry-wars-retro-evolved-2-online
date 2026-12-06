@@ -377,6 +377,7 @@ void TestCursorWiring() {
   CHECK(Has(host, "SetInputActivityCallback(nullptr)"));
   CHECK(Has(host, "g_controller_filters"));
   CHECK(Has(host, "CallInUIThread"));
+  CHECK(Has(host, "ImGuiMod_Ctrl") && Has(host, "AddKeyEvent(modifier, down)") && Has(host, "g_modifier_drawer.store("));
   CHECK(Has(host, "ControllerActivityFilter"));
   CHECK(Has(header, "CreateCursorSync"));
   CHECK(Has(activity, "SetInputActivityCallback"));

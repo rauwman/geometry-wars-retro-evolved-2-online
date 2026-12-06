@@ -28,9 +28,8 @@ window_width = 1280
 window_height = 720
 
 # Global leaderboard (docs/online.md). Players pick their online name in the launcher's Online page; the server comes with
-# the game. gw2_online_url overrides it (testing only). gw2_online_invite is no longer used and stays empty.
+# the game. gw2_online_url overrides it (testing only).
 gw2_online_url = ""
-gw2_online_invite = ""
 
 # Audio frames queued ahead of playback (ReXGlue's default is 8). 16 keeps the sound in step through busy modes like
 # Evolved and Sequence, at about 43 ms more delay.

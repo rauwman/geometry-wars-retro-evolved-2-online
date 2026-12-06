@@ -71,17 +71,17 @@ static bool WaitFor(const std::function<bool()>& condition, std::chrono::millise
 
 static void TestNames() {
   Section("name rules");
-  for (const char* ok : {"Yann", "Yann_R", "Yann R", "a", "7up", "Max.Muster-1", "123456789012345"}) {
+  for (const char* ok : {"Zed", "Zed_R", "Zed R", "a", "7up", "Max.Muster-1", "123456789012345"}) {
     Check(NameProblem(ok).empty(), std::string("accepted: ") + ok);
   }
   // The same cases the server's tests reject.
-  for (const std::string& bad : {std::string(), std::string(" Yann"), std::string("Yann "), std::string(16, 'x'),
+  for (const std::string& bad : {std::string(), std::string(" Zed"), std::string("Zed "), std::string(16, 'x'),
                                 std::string("\xC3\x9C" "nal"), std::string("a/b"), std::string("ab\n"),
                                 std::string(".x"), std::string("-x"), std::string("_x")}) {
     Check(!NameProblem(bad).empty(), "rejected: \"" + bad + "\"");
   }
   Check(NameProblem("").find("Enter") != std::string::npos, "an empty name asks for one");
-  Check(NameProblem("Yann ").find("end") != std::string::npos, "a trailing space is explained");
+  Check(NameProblem("Zed ").find("end") != std::string::npos, "a trailing space is explained");
 }
 
 static void TestBaseUrl() {
@@ -111,11 +111,11 @@ static void TestJson() {
   Section("json");
   Check(JsonEscape("a\"b\\c\n\t") == "a\\\"b\\\\c\\n\\t", "escapes quote, backslash and control characters");
   Check(JsonEscape(std::string("\x01")) == "\\u0001", "low control characters become \\u escapes");
-  Check(UrlEncode("Yann R") == "Yann%20R", "space is encoded");
+  Check(UrlEncode("Zed R") == "Zed%20R", "space is encoded");
   Check(UrlEncode("a-b_c.d~e") == "a-b_c.d~e", "unreserved characters stay");
 
-  auto j = ParseFlatJson(R"({"xuid":"E00014A12C71D845","name":"Yann R","token":"abc-_","ok":true,"n":42,"x":null})");
-  Check(j["xuid"] == "E00014A12C71D845" && j["name"] == "Yann R" && j["token"] == "abc-_", "strings");
+  auto j = ParseFlatJson(R"({"xuid":"E00014A12C71D845","name":"Zed R","token":"abc-_","ok":true,"n":42,"x":null})");
+  Check(j["xuid"] == "E00014A12C71D845" && j["name"] == "Zed R" && j["token"] == "abc-_", "strings");
   Check(j["ok"] == "true" && j["n"] == "42", "booleans and numbers come as text");
   Check(j.count("x") == 0, "null is skipped");
 
@@ -138,49 +138,49 @@ static void TestCheckName() {
     ++calls;
     return Answer(200, R"({"available":true,"reason":null})");
   });
-  NameCheck r = CheckName(free_name, "https://s", "Yann R");
+  NameCheck r = CheckName(free_name, "https://s", "Zed R");
   Check(r.state == NameState::kAvailable, "a free name");
   const auto sent = free_name.Requests();
-  Check(sent.size() == 1 && sent[0].method == "GET" && sent[0].url == "https://s/v1/name-available?name=Yann%20R" &&
+  Check(sent.size() == 1 && sent[0].method == "GET" && sent[0].url == "https://s/v1/name-available?name=Zed%20R" &&
             sent[0].bearer.empty(),
         "GET with the encoded name and no token");
 
   r = CheckName(free_name, "https://s", "Ünal");
   Check(r.state == NameState::kInvalid && !r.message.empty() && calls == 1, "a bad name is rejected without a request");
-  r = CheckName(free_name, "", "Yann");
+  r = CheckName(free_name, "", "Zed");
   Check(r.state == NameState::kUnreachable && calls == 1, "no server address, no request");
 
   FakeTransport taken([](const HttpRequest&, int) { return Answer(200, R"({"available":false,"reason":"taken"})"); });
-  Check(CheckName(taken, "https://s", "Yann").state == NameState::kTaken, "a taken name");
+  Check(CheckName(taken, "https://s", "Zed").state == NameState::kTaken, "a taken name");
   FakeTransport invalid([](const HttpRequest&, int) {
     return Answer(200, R"({"available":false,"reason":"invalid","message":"Server says no"})");
   });
-  r = CheckName(invalid, "https://s", "Yann");
+  r = CheckName(invalid, "https://s", "Zed");
   Check(r.state == NameState::kInvalid && r.message == "Server says no", "the server's reason is passed on");
   FakeTransport limited([](const HttpRequest&, int) { return Answer(429); });
-  Check(CheckName(limited, "https://s", "Yann").state == NameState::kUnreachable, "rate limited");
+  Check(CheckName(limited, "https://s", "Zed").state == NameState::kUnreachable, "rate limited");
   FakeTransport down([](const HttpRequest&, int) { return Answer(0); });
-  Check(CheckName(down, "https://s", "Yann").state == NameState::kUnreachable, "no connection");
+  Check(CheckName(down, "https://s", "Zed").state == NameState::kUnreachable, "no connection");
   FakeTransport odd([](const HttpRequest&, int) { return Answer(200, "<html>proxy page</html>"); });
-  Check(CheckName(odd, "https://s", "Yann").state == NameState::kUnreachable, "an answer that is not the API");
+  Check(CheckName(odd, "https://s", "Zed").state == NameState::kUnreachable, "an answer that is not the API");
 }
 
 static void TestRegister() {
   Section("register");
   FakeTransport ok([](const HttpRequest&, int) {
-    return Answer(201, R"({"xuid":"E00014A12C71D845","name":"Yann R","token":"tok-123"})");
+    return Answer(201, R"({"xuid":"E00014A12C71D845","name":"Zed R","token":"tok-123"})");
   });
-  RegisterResult r = Register(ok, "https://s", "Yann R");
-  Check(r.ok() && r.account.token == "tok-123" && r.account.name == "Yann R" && r.account.xuid == "E00014A12C71D845",
+  RegisterResult r = Register(ok, "https://s", "Zed R");
+  Check(r.ok() && r.account.token == "tok-123" && r.account.name == "Zed R" && r.account.xuid == "E00014A12C71D845",
         "success returns the account");
   const auto sent = ok.Requests();
   Check(sent.size() == 1 && sent[0].method == "POST" && sent[0].url == "https://s/v1/register" &&
-            sent[0].body == R"({"name":"Yann R"})" && sent[0].bearer.empty(),
+            sent[0].body == R"({"name":"Zed R"})" && sent[0].bearer.empty(),
         "POST with the name only: no invite code, no token");
 
   const auto fails = [](int status, std::string body = {}) {
     FakeTransport t([=](const HttpRequest&, int) { return Answer(status, body); });
-    return Register(t, "https://s", "Yann");
+    return Register(t, "https://s", "Zed");
   };
   Check(fails(403, R"({"detail":"Registration is closed"})").error == AccountError::kClosed, "registration closed");
   Check(fails(409).error == AccountError::kNameTaken, "name taken");
@@ -221,7 +221,7 @@ static void TestFriends() {
   r = SendFriendRequest(by_name, "https://s", "tok", "  Ben \"B\"  ");
   Check(r.ok() && r.person.name == "Ben \"B\"" && by_name.Requests()[0].body == R"({"to":"Ben \"B\""})",
         "a name is trimmed and escaped");
-  Check(FriendTarget("  Yann R ") == "Yann R" && FriendTarget("   ").empty() && FriendTarget("").empty() &&
+  Check(FriendTarget("  Zed R ") == "Zed R" && FriendTarget("   ").empty() && FriendTarget("").empty() &&
             FriendTarget(std::string(41, 'a')).empty() && !FriendTarget(std::string(40, 'a')).empty(),
         "what the player typed: trimmed, not empty, not absurdly long");
   FakeTransport mutual([](const HttpRequest&, int) {
@@ -311,9 +311,9 @@ static void TestRename() {
 
 static void TestRestore() {
   Section("restore");
-  FakeTransport ok([](const HttpRequest&, int) { return Answer(200, R"({"xuid":"E00000000000002A","name":"Yann R"})"); });
+  FakeTransport ok([](const HttpRequest&, int) { return Answer(200, R"({"xuid":"E00000000000002A","name":"Zed R"})"); });
   const RegisterResult r = Restore(ok, "https://s", "secret-token");
-  Check(r.ok() && r.account.name == "Yann R" && r.account.token == "secret-token" && r.account.xuid == "E00000000000002A",
+  Check(r.ok() && r.account.name == "Zed R" && r.account.token == "secret-token" && r.account.xuid == "E00000000000002A",
         "the server's name and id, the same key");
   const auto sent = ok.Requests();
   Check(sent.size() == 1 && sent[0].method == "GET" && sent[0].url == "https://s/v1/me" && sent[0].bearer == "secret-token",

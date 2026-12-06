@@ -19,6 +19,10 @@
 
 #include <imgui.h>
 
+#if !defined(_WIN32)
+#include <SDL3/SDL.h>
+#endif
+
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
 #include <rex/logging.h>
@@ -54,6 +58,24 @@
 
 namespace gw2 {
 namespace {
+
+#if !defined(_WIN32)
+// Dear ImGui keeps its own clipboard unless the platform provides one (it only reaches the system clipboard by
+// default on Windows), so Ctrl+C and Ctrl+V in a text field never left the program on Linux.
+const char* SystemClipboardText(ImGuiContext*) {
+  static std::string text;
+  text.clear();
+  if (char* clip = SDL_GetClipboardText()) {
+    text = clip;
+    SDL_free(clip);
+  }
+  return text.c_str();
+}
+
+void SetSystemClipboardText(ImGuiContext*, const char* text) {
+  SDL_SetClipboardText(text ? text : "");
+}
+#endif
 
 // The violet of the Geometry Wars logo (#943CFF).
 const ImVec4 kAccent = ImVec4(0.580f, 0.235f, 1.0f, 1.0f);
@@ -255,6 +277,10 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
       saved_nav_flags_ = io.ConfigFlags & kNavFlags;
       saved_has_gamepad_ = io.BackendFlags & ImGuiBackendFlags_HasGamepad;
       io.ConfigFlags |= kNavFlags;
+#if !defined(_WIN32)
+      ImGui::GetPlatformIO().Platform_GetClipboardTextFn = SystemClipboardText;
+      ImGui::GetPlatformIO().Platform_SetClipboardTextFn = SetSystemClipboardText;
+#endif
       nav_taken_ = true;
     }
     gamepad_.Update(io);

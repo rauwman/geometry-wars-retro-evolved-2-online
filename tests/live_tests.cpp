@@ -455,9 +455,9 @@ static void TestBestAllAndName() {
   Check(all.size() == 2 && all.at(1) == 500 && all.at(3) == 20, "BestAll lists the best of every view for one user");
 
   LocalLeaderboard board(stats, {7, "User"});
-  board.SetUserName("Yann R");
+  board.SetUserName("Zed Tester");
   const StatsView view = board.Ranked(1, 1, 5);
-  Check(view.rows.size() == 1 && view.rows[0].gamertag == "Yann R", "rows carry the online name once it is set");
+  Check(view.rows.size() == 1 && view.rows[0].gamertag == "Zed Tester", "rows carry the online name once it is set");
 }
 
 // A board whose friends are fixed.
