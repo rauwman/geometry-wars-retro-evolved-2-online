@@ -44,7 +44,6 @@ The full list is in the [v0.4.0 release notes](https://github.com/saulob/geometr
 - Frame rate in the window title, and an in-game frame rate counter (**F2**)
 - Local profile and progression, local scores, offline leaderboards, and all 12 achievements (**F7** overlay), with no Xbox Live connection
 - Optional online leaderboard (this fork): pick an online name in the launcher, and your best scores show up in the game's Overall, My score and Friends boards. The server is hosted and built in; see [docs/online.md](online.md)
-- Cheats (Invincible, Infinite Shield, Infinite Bombs), set in the launcher or toggled in game with **F10**
 - Portable `user_data` folder next to the program, with automatic migration of v0.1.0 data
 - **F11** in the launcher and **F11** in the game are independent: the launcher's fullscreen never changes the game's Display mode
 - The mouse cursor hides after about 5 seconds without movement during fullscreen gameplay
@@ -130,13 +129,6 @@ Window size, monitor, VSync, Aspect Ratio and graphics card take effect when you
 - **Texture filtering**: Game, Off, 2x, 4x, 8x or 16x
 - **Bloom**: Original (the game's own glow), Reduced (lower glow) or Off (no glow). The bright geometry and colors are kept
 
-### Cheats
-- **Invincible**: the player cannot die. A shield or the short protection after a bomb still works as usual.
-- **Infinite Shield**: keeps the player's shield active.
-- **Infinite Bombs**: bombs are not used up when fired. It does not add bombs you do not have.
-
-All three are Off by default. The launcher's Cheats page saves them and they take effect when you press **PLAY**. Press **F10** while playing to open the Cheats menu: move with Up and Down (arrow keys, D-pad or left stick), toggle with Enter or **A**, close with **F10**, Escape or **B**. The game ignores input while the menu is open. Changes made in the menu last for the current session only; the launcher's saved values are not changed. Scores, leaderboards and achievements are not disabled by cheats.
-
 ### Controls
 - Xbox controllers work without setup
 - **Keyboard**: enabled or disabled. When enabled, the keyboard and mouse emulate the controller, and the keys are listed on the page.
@@ -196,7 +188,6 @@ How the launcher, settings and installer work is described in [docs/launcher.md]
 - [First boot](first-boot.md)
 - [Offline profile and save](offline-profile.md)
 - [Offline Xbox Live services](offline-live.md)
-- [Cheats](cheats.md)
 - [ReXGlue runtime patches](rexglue-runtime-patch.md)
 - [ReXGlue GPU plugin patch](rexglue-gpu-patch.md)
 - [Saves and settings: the portable user_data folder](user-data.md)

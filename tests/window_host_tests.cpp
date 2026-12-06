@@ -430,8 +430,8 @@ void TestCursorWiring() {
   CHECK(Has(app, "CursorUiActive"));
   CHECK(Has(app, "gw2::DetachWindowHost();"));
 
-  const std::string cheat = ReadSource("cheat_menu.cpp");
-  CHECK(Has(cheat, "GameInputActive()"));
+  const std::string options = ReadSource("options_menu.cpp");
+  CHECK(Has(options, "bool GameInputActive()"));
 
   const std::string launcher = ReadSource("launcher.cpp");
   CHECK(!Has(launcher, "AttachWindowHost"));

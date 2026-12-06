@@ -18,10 +18,8 @@
 #include <rex/ui/window.h>
 #include <rex/ui/window_listener.h>
 
-#include "add_lives.h"
+#include "achievements_overlay_rules.h"
 #include "aspect_ratio.h"
-#include "cheat_menu_rules.h"
-#include "cheats.h"
 #include "frame_limiter.h"
 #include "imgui_gamepad.h"
 #include "launcher.h"
@@ -29,12 +27,13 @@
 #include "launcher_platform.h"
 #include "launcher_options.h"
 #include "launcher_settings.h"
+#include "live_fix.h"
 #include "options_menu_rules.h"
 
 namespace gw2 {
 namespace {
 
-// Above the cheat menu (1000), so F1 and Escape are consumed before the cheat menu, the ImGui drawer or the game.
+// Above the ImGui drawer (64), so F1 and Escape are consumed before the drawer or the game.
 constexpr size_t kInputZOrder = 1001;
 
 const ImVec4 kPanel(0.03f, 0.04f, 0.09f, 0.94f);
@@ -90,13 +89,6 @@ Row ChoiceRow(const char* label, const char* help, std::string key, std::string 
   Row row{label, help, std::move(key)};
   row.def = std::move(def);
   row.choices = std::move(choices);
-  return row;
-}
-
-Row ActionRow(const char* label, const char* help, const char* state, std::function<void()> action) {
-  Row row{label, help, {}};
-  row.action = std::move(action);
-  row.action_state = state;
   return row;
 }
 
@@ -180,20 +172,6 @@ std::vector<Page> BuildPages(const GameSettings& settings) {
   controls.note = "Keyboard remapping is launcher-only.";
   pages.push_back(std::move(controls));
 
-  Page cheat_page{std::string(PageName(PageId::kCheats)), {}};
-  for (const cheats::CheatInfo& cheat : cheats::kCheats) {
-    cheat_page.rows.push_back(BoolRow(cheat.label, cheat.description, cheat.key, cheats::kCheatDefault, "Off", "On"));
-  }
-  std::vector<SettingChoice> speeds;
-  for (const cheats::MovementSpeedChoice& speed : cheats::kMovementSpeeds) {
-    speeds.push_back({std::to_string(speed.value), speed.label});
-  }
-  cheat_page.rows.push_back(ChoiceRow(cheats::kMovementSpeedLabel, cheats::kMovementSpeedDescription,
-                                      cheats::kMovementSpeedKey, std::to_string(cheats::kMovementSpeedDefault),
-                                      std::move(speeds)));
-  cheat_page.rows.push_back(ActionRow(kAddLivesLabel, "Adds 100 lives to the local player now.", kAddLivesState,
-                                      [] { add_lives::Request(); }));
-  pages.push_back(std::move(cheat_page));
   return pages;
 }
 
@@ -211,7 +189,7 @@ class OptionsMenuDialog;
 std::atomic<bool> g_open{false};
 OptionsMenuDialog* g_dialog = nullptr;
 rex::ui::Window* g_window = nullptr;
-rex::ui::ImGuiDrawer* g_drawer = nullptr;
+std::atomic<rex::ui::ImGuiDrawer*> g_drawer{nullptr};
 OptionsMenuHost g_host;
 std::function<void(std::function<void()>)> g_post;
 
@@ -766,6 +744,12 @@ void ToggleOptionsMenu() {
 
 bool OptionsMenuOpen() {
   return g_open.load(std::memory_order_acquire);
+}
+
+bool GameInputActive() {
+  rex::ui::ImGuiDrawer* drawer = g_drawer.load(std::memory_order_acquire);
+  const bool pointer_over_overlay = drawer && drawer->HasDialogs() && drawer->GetIO().WantCaptureMouse;
+  return GameInputAllowed(OptionsMenuOpen(), live::AchievementsHoldInput(), pointer_over_overlay);
 }
 
 }  // namespace gw2

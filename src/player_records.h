@@ -2,10 +2,13 @@
 
 #include <cstdint>
 
-#include "cheat_rules.h"
 #include "guest_memory.h"
 
 namespace gw2::players {
+
+// The Player class vtable, stored in every player object, and the player's index inside it.
+inline constexpr uint32_t kPlayerVtable = 0x82001EB8;
+inline constexpr uint32_t kPlayerIndexOffset = 0xA4;
 
 inline constexpr uint32_t kRecordCount = 4;
 inline constexpr uint32_t kPlayerCountAddress = 0x8219D064;
@@ -33,8 +36,13 @@ constexpr uint32_t ShieldHitCountAddress(uint32_t index) {
   return index < kRecordCount ? kFirstRecordAddress + index * kRecordStride + kShieldHitCountOffset : 0;
 }
 
+// The bomb function takes exactly one bomb when a bomb fires.
+constexpr bool BombWasConsumed(uint32_t before, uint32_t after) {
+  return before > 0 && after == before - 1;
+}
+
 inline bool IsPlayer(const uint8_t* base, uint32_t object) {
-  return object != 0 && gw2::LoadBE32(base, object) == cheats::kPlayerVtable;
+  return object != 0 && gw2::LoadBE32(base, object) == kPlayerVtable;
 }
 
 }  // namespace gw2::players

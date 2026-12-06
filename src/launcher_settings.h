@@ -24,6 +24,9 @@ inline constexpr char kVSyncKey[] = "vulkan_allow_present_mode_immediate";
 #endif
 inline constexpr char kAspectKey[] = "gw2_aspect_ratio";
 inline constexpr char kRetiredAspectKey[] = "present_letterbox";
+// The cheats are gone; their saved values are removed from an old player file.
+inline constexpr const char* kRetiredCheatKeys[] = {"gw2_cheat_invincible", "gw2_cheat_infinite_shield",
+                                                    "gw2_cheat_infinite_bombs", "gw2_cheat_movement_speed"};
 inline constexpr char kGraphicsAdapterKey[] = "gw2_graphics_adapter";
 inline constexpr char kD3D12AdapterKey[] = "d3d12_adapter";
 inline constexpr char kRenderScaleKey[] = "resolution_scale";

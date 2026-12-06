@@ -176,6 +176,11 @@ void LoadPlayerSettings(const std::filesystem::path& player_file) {
     case RetiredSettingResult::kAbsent:
       break;
   }
+  for (const char* key : kRetiredCheatKeys) {
+    if (RemoveRetiredSetting(player_file, key) == RetiredSettingResult::kFailed) {
+      REXLOG_WARN("Could not remove the retired {} setting from {}", key, settings_name);
+    }
+  }
   rex::cvar::LoadConfig(player_file);
   REXLOG_INFO("Player settings: {}", settings_name);
 }

@@ -11,7 +11,6 @@
 #include <rex/logging.h>
 
 #include "achievements_overlay_rules.h"
-#include "cheats.h"
 #include "guest_memory.h"
 #include "online_board.h"
 #include "online_client.h"
@@ -34,7 +33,7 @@ struct Services {
   Services(std::filesystem::path file, LocalUser user) : stats(std::move(file)), board(stats, std::move(user)) {}
 
   LocalStats stats;
-  // The scores the server may see: only games finished in this run while signed in, none with a cheat in effect. It
+  // The scores the server may see: only games finished in this run while signed in. It
   // lives in memory and starts empty, so nothing from before the account, from offline play or from an edited save
   // reaches the server.
   LocalStats clean;
@@ -210,19 +209,16 @@ REX_HOOK_RAW(sub_820E88F8) {
   if (!services || !Succeeded(ctx, base, overlapped)) return;
   if (xuid != services->board.user().xuid) return;
 
-  // Asked once per finished game, so a cheat used in this game keeps this score off the server.
-  const bool cheated = cheats::TakeUsed();
   online::OnlineClient* client = services->client.load(std::memory_order_acquire);
   bool clean_changed = false;
   for (const ScoreWrite& write : ParseScoreWrites(base, views, view_count)) {
     if (services->stats.Record(xuid, write.view, write.score) == RecordResult::kNotSaved) {
       REXLOG_WARN("New best score in view {} kept in memory: the stats file could not be written", write.view);
     }
-    if (client && !cheated && services->clean.Record(xuid, write.view, write.score) != RecordResult::kUnchanged) {
+    if (client && services->clean.Record(xuid, write.view, write.score) != RecordResult::kUnchanged) {
       clean_changed = true;
     }
   }
-  if (client && cheated) REXLOG_INFO("Online: a cheat was in use, this score stays on this PC");
   if (clean_changed) client->ScoresChanged();
 }
 

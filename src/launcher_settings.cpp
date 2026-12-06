@@ -13,7 +13,6 @@
 
 #include <toml++/toml.hpp>
 
-#include "cheats.h"
 #include "internal_render_scale.h"
 #include "keybinds.h"
 #include "launcher_platform.h"
@@ -54,14 +53,10 @@ std::vector<ManagedSetting> BuildManagedSettings() {
       {kShowResolutionKey, ValueKind::kBool},
       {kShowFrameCounterKey, ValueKind::kBool},
       {kDetailedLoggingKey, ValueKind::kBool},
-      {cheats::kInvincibleKey, ValueKind::kBool},
-      {cheats::kInfiniteShieldKey, ValueKind::kBool},
-      {cheats::kInfiniteBombsKey, ValueKind::kBool},
       {kOnlineUrlKey, ValueKind::kString},
       {kOnlineInviteKey, ValueKind::kString},
       {kOnlineNameKey, ValueKind::kString},
       {kOnlineTokenKey, ValueKind::kString},
-      {cheats::kMovementSpeedKey, ValueKind::kInt},
       {kLauncherXKey, ValueKind::kInt},
       {kLauncherYKey, ValueKind::kInt},
       {kLauncherWidthKey, ValueKind::kInt},

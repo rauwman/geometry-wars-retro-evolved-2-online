@@ -13,10 +13,10 @@ constexpr uint16_t kXinputButtonB = 0x2000;
 constexpr int kXinputThumbDeadzone = 8000;
 constexpr int kXinputThumbMax = 32767;
 
-// The game may read input unless the cheat menu is open. A pointer over an overlay keeps its clicks from the game,
+// The game may read input unless the options menu is open. A pointer over an overlay keeps its clicks from the game,
 // except while the achievements gate holds the input: it has to read the real B to close and to swallow that press.
-constexpr bool GameInputAllowed(bool cheat_menu_open, bool achievements_holds_input, bool pointer_over_overlay) {
-  return !cheat_menu_open && (achievements_holds_input || !pointer_over_overlay);
+constexpr bool GameInputAllowed(bool menu_open, bool achievements_holds_input, bool pointer_over_overlay) {
+  return !menu_open && (achievements_holds_input || !pointer_over_overlay);
 }
 
 constexpr float kOverlayViewportFraction = 0.7f;

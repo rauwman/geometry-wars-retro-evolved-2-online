@@ -148,8 +148,8 @@ int main() {
   Check(!gw2::GameInputAllowed(false, false, true), "a pointer over an overlay keeps clicks from the game");
   Check(gw2::GameInputAllowed(false, true, true), "B reaches the achievements gate with the pointer over the overlay");
   Check(gw2::GameInputAllowed(false, true, false), "B reaches the achievements gate with the pointer elsewhere");
-  Check(!gw2::GameInputAllowed(true, false, false), "the cheat menu blocks the game");
-  Check(!gw2::GameInputAllowed(true, true, true), "the cheat menu blocks the game over the achievements overlay");
+  Check(!gw2::GameInputAllowed(true, false, false), "the options menu blocks the game");
+  Check(!gw2::GameInputAllowed(true, true, true), "the options menu blocks the game over the achievements overlay");
 
   if (failures) {
     std::printf("ACHIEVEMENTS OVERLAY RULES: %d failure(s)\n", failures);

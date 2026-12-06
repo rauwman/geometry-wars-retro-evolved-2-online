@@ -193,12 +193,8 @@ set(GW2_SOURCES
     src/live_fix.cpp
     src/achievements_overlay.cpp
     src/aspect_render.cpp
-    src/cheat_menu.cpp
     src/options_menu.cpp
-    src/cheat_hooks.cpp
-    src/cheats.cpp
-    src/debug_bomb.cpp
-    src/add_lives.cpp
+    src/player_hooks.cpp
     src/bloom_fix.cpp
     src/crash_report.cpp
     src/rumble.cpp
@@ -421,8 +417,6 @@ gw2_add_test(frame_limiter_tests src/frame_wait.cpp)
 gw2_add_test(visual_interpolation_tests src/visual_interpolation.cpp)
 gw2_add_test(launcher_placement_tests)
 gw2_add_test(user_data_tests src/user_data.cpp)
-gw2_add_test(cheats_tests)
-target_compile_definitions(cheats_tests PRIVATE GW2_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/src")
 gw2_add_test(log_path_tests src/log_path.cpp)
 gw2_add_test(dpi_tests)
 gw2_add_test(keyboard_tests)

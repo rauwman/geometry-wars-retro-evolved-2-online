@@ -273,10 +273,9 @@ void TestSources() {
 void TestHotkeySeparation() {
   std::printf("port hotkeys do not depend on mnk_mode\n");
   CHECK(Has(ReadSource("frame_counter.cpp"), "rex::ui::RegisterBind(\"bind_gw2_frame_counter\", \"F2\""));
-  CHECK(Has(ReadSource("cheat_menu.cpp"), "rex::ui::VirtualKey::kF10"));
   CHECK(Has(ReadSource("window_host.cpp"), "rex::ui::VirtualKey::kF11"));
   CHECK(Has(ReadSource("geometry_wars_retro_evolved_2_app.h"), "CreateAchievementsOverlay"));
-  for (const char* file : {"frame_counter.cpp", "cheat_menu.cpp", "window_host.cpp", "achievements_overlay.cpp"}) {
+  for (const char* file : {"frame_counter.cpp", "options_menu.cpp", "window_host.cpp", "achievements_overlay.cpp"}) {
     CHECK(!Has(ReadSource(file), "mnk_mode"));
   }
 }

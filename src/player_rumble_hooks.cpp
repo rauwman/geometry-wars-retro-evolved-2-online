@@ -9,7 +9,7 @@ REX_EXTERN(__imp__sub_8204E988);
 REX_HOOK_RAW(sub_8204E988) {
   const uint32_t player = ctx.r3.u32;
   const uint32_t index = gw2::players::IsPlayer(base, player)
-                             ? gw2::LoadBE32(base, player + gw2::cheats::kPlayerIndexOffset)
+                             ? gw2::LoadBE32(base, player + gw2::players::kPlayerIndexOffset)
                              : gw2::players::kRecordCount;
   if (index >= gw2::players::kRecordCount) {
     __imp__sub_8204E988(ctx, base);
@@ -28,7 +28,7 @@ REX_HOOK_RAW(sub_820408D0) {
   const uint32_t event = ctx.r3.u32;
   const uint32_t player = event != 0 ? gw2::LoadBE32(base, event + 4) : 0;
   const uint32_t index = gw2::players::IsPlayer(base, player)
-                             ? gw2::LoadBE32(base, player + gw2::cheats::kPlayerIndexOffset)
+                             ? gw2::LoadBE32(base, player + gw2::players::kPlayerIndexOffset)
                              : gw2::players::kRecordCount;
   if (index >= gw2::players::kRecordCount) {
     __imp__sub_820408D0(ctx, base);

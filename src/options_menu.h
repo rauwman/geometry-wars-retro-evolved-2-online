@@ -36,4 +36,8 @@ void SetOptionsMenuPoster(std::function<void(std::function<void()>)> post_to_ui_
 
 bool OptionsMenuOpen();
 
+// Whether the game may read the keyboard and controller. It may not while the menu is open or the keys and buttons
+// that were pressed in it are still held.
+bool GameInputActive();
+
 }  // namespace gw2
