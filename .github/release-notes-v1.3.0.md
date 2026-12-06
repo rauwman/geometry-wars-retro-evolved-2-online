@@ -1,4 +1,4 @@
-## Geometry Wars: Retro Evolved 2 v1.3.0 - The game as it was: no cheats, a safer account key
+## Geometry Wars: Retro Evolved 2 v1.3.0 - Cheats removed, account key in its own file
 
 This is an unofficial fork of [saulob/geometry-wars-retro-evolved-2-recompiled](https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled), based on **upstream v0.6.1**.
 
