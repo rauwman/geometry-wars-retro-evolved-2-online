@@ -10,6 +10,10 @@
 //                                   be recorded; the replay of it can then start in a fresh run with skip 0.
 //   GW2_REPLAY_PERTURB_RAND=<n>     test only: the C runtime rand() always returns n during the round.
 //
+//   GW2_REPLAY_DIRECTSTART=<mode>  test only (spike): like AUTOSTART through intro and title, then start the mode
+//                                   with the calls the single player menu handler sub_8208D410 makes, without the
+//                                   menu: deadline, evolved, king, mode2, mode3, mode4 (value of 0x8219D254).
+//
 //   GW2_REPLAY_EXIT=<end|n>         test only: end the process when the handled round ends, or after its first n reads.
 //
 //   GW2_REPLAY_AUTOSTART=<mode>     test only: press through intro and title, then pick the mode in the single player
@@ -330,6 +334,14 @@ class RoundDiag {
   std::atomic<uint64_t> rand_calls_{0};
 };
 
+}  // namespace
+
+REX_EXTERN(sub_8208FFF0);
+REX_EXTERN(sub_82032F90);
+REX_EXTERN(sub_820334F8);
+
+namespace {
+
 // Starts a round without touching the pad (test only): drives pad 0 through the game's own menus. While no pad is the
 // active player (0x821993DC is -1: intro and title screen) it taps A about once a second, which skips the intro and
 // answers "Press Start". Once a pad is active it waits, walks the 2x3 single player menu (left column Deadline, King,
@@ -338,6 +350,25 @@ class RoundDiag {
 class Autostart {
  public:
   Autostart() {
+    if (const char* direct = std::getenv("GW2_REPLAY_DIRECTSTART"); direct && *direct) {
+      std::string mode(direct);
+      for (char& c : mode) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      // Setup callbacks of sub_8208D410's jump table; each writes the mode value to 0x8219D254.
+      static const struct {
+        const char* name;
+        uint32_t setup;
+      } kSetups[] = {{"deadline", 0x82034EA0}, {"evolved", 0x82034F38}, {"king", 0x82035130},
+                     {"mode2", 0x82034FA8},    {"mode3", 0x82035030},   {"mode4", 0x820350B0}};
+      for (const auto& m : kSetups) {
+        if (mode != m.name) continue;
+        direct_setup_ = m.setup;
+        armed_ = true;
+        REXLOG_INFO("Directstart: {} (setup 0x{:08X})", m.name, m.setup);
+        return;
+      }
+      REXLOG_ERROR("Directstart: unknown mode '{}' (deadline, evolved, king, mode2, mode3, mode4)", direct);
+      return;
+    }
     const char* text = std::getenv("GW2_REPLAY_AUTOSTART");
     if (!text || !*text) return;
     std::string mode(text);
@@ -378,7 +409,14 @@ class Autostart {
     } else {
       if (menu_reads_ == 0) REXLOG_INFO("Autostart: pad {} is active after {} reads", active, reads_);
       menu_reads_++;
-      if (menu_reads_ > kMenuWait) {
+      if (direct_setup_ && menu_reads_ == kMenuWait + 1) {
+        DirectStart(ctx, base, static_cast<uint32_t>(active));
+      } else if (direct_setup_) {
+        if (menu_reads_ > kMenuWait + 600) {
+          REXLOG_ERROR("Directstart: no round after 600 reads, giving up");
+          armed_ = false;
+        }
+      } else if (menu_reads_ > kMenuWait) {
         const uint32_t step = (menu_reads_ - kMenuWait) / (2 * kHold);
         const bool pressed = (menu_reads_ - kMenuWait) % (2 * kHold) < kHold;
         if (step < moves_.size()) {
@@ -399,6 +437,29 @@ class Autostart {
   }
 
  private:
+  // What sub_8208D410 does once a single player mode is chosen: close the menu screens (sub_8208FFF0 with the
+  // handler's arguments), set the mode's setup callback (sub_82032F90 writes 0x821993CC) and request the start for
+  // the pad (sub_820334F8 sets flow state 1 and 0x821993EC).
+  void DirectStart(PPCContext& ctx, uint8_t* base, uint32_t pad) {
+    REXLOG_INFO("Directstart: calling the menu handler's start sequence for pad {}", pad);
+    PPCContext local = ctx;
+    local.r3.u64 = 0;
+    local.r4.u64 = 0;
+    local.r5.u64 = 0x8207CA48;
+    local.r6.u64 = 0;
+    local.r7.u64 = 0;
+    local.r8.u64 = 0;
+    sub_8208FFF0(local, base);
+    local = ctx;
+    local.r3.u64 = direct_setup_;
+    sub_82032F90(local, base);
+    local = ctx;
+    local.r3.u64 = pad;
+    sub_820334F8(local, base);
+    REXLOG_INFO("Directstart: flow state now {}, start callback 0x{:08X}", gw2::LoadBE32(base, kFlowState),
+                gw2::LoadBE32(base, 0x821993CC));
+  }
+
   static constexpr uint32_t kFlowState = 0x821993F0;
   static constexpr uint32_t kActivePad = 0x821993DC;
   static constexpr uint32_t kModeVariable = 0x8219D254;
@@ -409,6 +470,7 @@ class Autostart {
   static constexpr uint32_t kMenuWait = 90;   // reads in the main menu before the first tap
 
   bool armed_ = false;
+  uint32_t direct_setup_ = 0;
   std::vector<uint16_t> moves_;
   uint64_t reads_ = 0;
   uint32_t menu_reads_ = 0;
