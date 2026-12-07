@@ -6,6 +6,7 @@
 
 [![Latest release](https://img.shields.io/github/v/release/rauwman/geometry-wars-retro-evolved-2-online?style=for-the-badge&label=release&color=943cff&labelColor=07101f&cacheSeconds=300)](https://github.com/rauwman/geometry-wars-retro-evolved-2-online/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/rauwman/geometry-wars-retro-evolved-2-online/total?style=for-the-badge&color=943cff&labelColor=07101f&cacheSeconds=300)](https://github.com/rauwman/geometry-wars-retro-evolved-2-online/releases)
+[![Platform](https://img.shields.io/badge/PLATFORM-WINDOWS%20%C2%B7%20LINUX%20%C2%B7%20STEAM%20DECK-943cff?style=for-the-badge&labelColor=07101f)](#download)
 
 </div>
 
