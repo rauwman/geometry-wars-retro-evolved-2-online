@@ -15,6 +15,7 @@
   .\tools\build.ps1 -Run         # build, then launch the game
   .\tools\build.ps1 -Clean -Run
   .\tools\build.ps1 -Config Release -BuildDir build-release   # separate tree, used by package-release.ps1
+  .\tools\build.ps1 -Run -ExtraArgs '--gw2_skip_launcher=true','--gw2_frame_rate=-60'   # extra game arguments
 #>
 param(
     [switch]$Clean,
@@ -22,7 +23,8 @@ param(
     [ValidateSet('Debug', 'RelWithDebInfo', 'Release')]
     [string]$Config = 'RelWithDebInfo',
     [int]$Jobs = 0,
-    [string]$BuildDir  # relative to the repository root; default: build
+    [string]$BuildDir,  # relative to the repository root; default: build
+    [string[]]$ExtraArgs  # extra arguments for the game with -Run, e.g. --gw2_skip_launcher=true
 )
 $ErrorActionPreference = 'Stop'
 
@@ -140,6 +142,7 @@ if ($running) {
 }
 
 $gameArgs = @("--game_data_root=`"$GameData`"", "--user_data_root=`"$UserData`"")
+if ($ExtraArgs) { $gameArgs += $ExtraArgs }
 Write-Host 'Launching:'
 Write-Host "  $Exe $($gameArgs -join ' ')"
 Write-Host "  working directory: $BuildDir"

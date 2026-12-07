@@ -10,6 +10,10 @@
 //                                   be recorded; the replay of it can then start in a fresh run with skip 0.
 //   GW2_REPLAY_PERTURB_RAND=<n>     test only: the C runtime rand() always returns n during the round.
 //
+//   GW2_REPLAY_AUTOSTART=<mode>     test only: press through intro and title, then pick the mode in the single player
+//                                   menu (deadline, king, evolved, pacifism, waves, sequence) with the D-pad and A,
+//                                   so a round starts without touching the pad.
+//
 // The game has a second random generator besides the Mersenne Twister: the C runtime rand() (sub_8212FBB8), which the
 // spawn director in sub_8203ECC0 uses to pick one of four spawn points for enemy type 6. Its state lives in the
 // thread data and is not reset between rounds. During a handled round rand() is answered from our own generator
@@ -19,6 +23,7 @@
 #include "replay_round.h"
 
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -32,6 +37,7 @@
 
 #include <rex/hook.h>
 #include <rex/logging.h>
+#include <rex/ppc/func.h>
 
 #include "guest_memory.h"
 
@@ -291,6 +297,97 @@ class RoundDiag {
   std::atomic<uint64_t> rand_calls_{0};
 };
 
+// Starts a round without touching the pad (test only): drives pad 0 through the game's own menus. While no pad is the
+// active player (0x821993DC is -1: intro and title screen) it taps A about once a second, which skips the intro and
+// answers "Press Start". Once a pad is active it waits, walks the 2x3 single player menu (left column Deadline, King,
+// Evolved; right column Pacifism, Waves, Sequence; the cursor starts on Deadline) and taps A. It stops as soon
+// as the flow state (0x821993F0) leaves 0, so the round itself only sees the real pad or the replay.
+class Autostart {
+ public:
+  Autostart() {
+    const char* text = std::getenv("GW2_REPLAY_AUTOSTART");
+    if (!text || !*text) return;
+    std::string mode(text);
+    for (char& c : mode) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    static const struct {
+      const char* name;
+      uint32_t right;
+      uint32_t down;
+    } kModes[] = {{"deadline", 0, 0}, {"king", 0, 1},  {"evolved", 0, 2},
+                  {"pacifism", 1, 0}, {"waves", 1, 1}, {"sequence", 1, 2}};
+    for (const auto& m : kModes) {
+      if (mode != m.name) continue;
+      for (uint32_t i = 0; i < m.right; i++) moves_.push_back(kButtonRight);
+      for (uint32_t i = 0; i < m.down; i++) moves_.push_back(kButtonDown);
+      moves_.push_back(kButtonA);
+      armed_ = true;
+      REXLOG_INFO("Autostart: {} ({} right, {} down, then A)", m.name, m.right, m.down);
+      return;
+    }
+    REXLOG_ERROR("Autostart: unknown mode '{}' (deadline, king, evolved, pacifism, waves, sequence)", text);
+  }
+
+  void Poll(PPCContext& ctx, uint8_t* base, uint32_t user, uint32_t state) {
+    if (!armed_ || user != 0 || !state) return;
+    const uint32_t flow = gw2::LoadBE32(base, kFlowState);
+    if (flow != 0) {
+      armed_ = false;
+      REXLOG_INFO("Autostart: flow state {} after {} reads, pad handed back; mode variable 0x8219D254 = {}", flow,
+                  reads_, gw2::LoadBE32(base, kModeVariable));
+      return;
+    }
+    reads_++;
+    const int32_t active = static_cast<int32_t>(gw2::LoadBE32(base, kActivePad));
+    uint16_t buttons = 0;
+    if (active < 0 || active > 3) {
+      menu_reads_ = 0;
+      if (reads_ % 60 < kHold) buttons = kButtonA;  // intro and title screen
+    } else {
+      if (menu_reads_ == 0) REXLOG_INFO("Autostart: pad {} is active after {} reads", active, reads_);
+      menu_reads_++;
+      if (menu_reads_ > kMenuWait) {
+        const uint32_t step = (menu_reads_ - kMenuWait) / (2 * kHold);
+        const bool pressed = (menu_reads_ - kMenuWait) % (2 * kHold) < kHold;
+        if (step < moves_.size()) {
+          if (pressed) buttons = moves_[step];
+        } else if (step > moves_.size() + 30) {
+          REXLOG_ERROR("Autostart: no round started after pressing A, giving up");
+          armed_ = false;
+        }
+      }
+    }
+    // Answer as a connected pad with only these buttons; a new packet number whenever the state changes.
+    if (buttons != last_) packet_++;
+    last_ = buttons;
+    ctx.r3.u64 = 0;
+    gw2::StoreBE32(base, state, packet_);
+    gw2::StoreBE<uint16_t>(base, state + 4, buttons);
+    for (uint32_t i = 6; i < 16; i++) base[state + i] = 0;
+  }
+
+ private:
+  static constexpr uint32_t kFlowState = 0x821993F0;
+  static constexpr uint32_t kActivePad = 0x821993DC;
+  static constexpr uint32_t kModeVariable = 0x8219D254;
+  static constexpr uint16_t kButtonDown = 0x0002;
+  static constexpr uint16_t kButtonRight = 0x0008;
+  static constexpr uint16_t kButtonA = 0x1000;
+  static constexpr uint32_t kHold = 8;        // reads a tap is held and then released
+  static constexpr uint32_t kMenuWait = 90;   // reads in the main menu before the first tap
+
+  bool armed_ = false;
+  std::vector<uint16_t> moves_;
+  uint64_t reads_ = 0;
+  uint32_t menu_reads_ = 0;
+  uint32_t packet_ = 0x10000;
+  uint16_t last_ = 0;
+};
+
+Autostart& AutoStart() {
+  static Autostart autostart;
+  return autostart;
+}
+
 RoundDiag& Diag() {
   static RoundDiag diag;
   return diag;
@@ -328,6 +425,7 @@ REX_HOOK_RAW(sub_8212FBB8) {
 namespace gw2::replay {
 
 void ObserveGuestInput(PPCContext& ctx, uint8_t* base, uint32_t user, uint32_t state) {
+  AutoStart().Poll(ctx, base, user, state);
   if (Diag().enabled()) Diag().Input(ctx, base, user, state);
 }
 
