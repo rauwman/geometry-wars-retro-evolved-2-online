@@ -14,6 +14,7 @@
 #include "guest_memory.h"
 #include "online_board.h"
 #include "online_client.h"
+#include "replay_round.h"
 #include "options_menu_rules.h"
 
 REXCVAR_DEFINE_BOOL(gw2_local_live, true, "Geometry Wars",
@@ -310,5 +311,6 @@ REX_HOOK_RAW(sub_82094B60) {
   const uint32_t user = ctx.r3.u32;
   const uint32_t state = ctx.r4.u32;
   __imp__sub_82094B60(ctx, base);
+  gw2::replay::ObserveGuestInput(ctx, base, user, state);
   FilterGuestInput(ctx, base, user, state);
 }

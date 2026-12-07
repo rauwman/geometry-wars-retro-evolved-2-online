@@ -230,6 +230,7 @@ set(GW2_SOURCES
     src/frame_limiter.cpp
     src/frame_wait.cpp
     src/replay_seed.cpp
+    src/replay_round.cpp
     src/launcher.cpp
     src/launcher_achievements.cpp
     src/launcher_cvars.cpp
