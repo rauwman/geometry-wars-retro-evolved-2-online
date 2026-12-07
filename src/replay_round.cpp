@@ -8,6 +8,12 @@
 //   GW2_REPLAY_SEED=<number>        the seed the random number generator gets at XSessionStart (default 12345 here).
 //   GW2_REPLAY_ROUND_SKIP=<n>       let the first n rounds of the run pass untouched (default 0), so a later round can
 //                                   be recorded; the replay of it can then start in a fresh run with skip 0.
+//   GW2_REPLAY_PERTURB_RAND=<n>     test only: the C runtime rand() always returns n during the round.
+//
+// The game has a second random generator besides the Mersenne Twister: the C runtime rand() (sub_8212FBB8), which the
+// spawn director in sub_8203ECC0 uses to pick one of four spawn points for enemy type 6. Its state lives in the
+// thread data and is not reset between rounds. During a handled round rand() is answered from our own generator
+// (the same linear congruential formula) that starts from the seed, so every round draws the same numbers.
 //
 // Only one round of a run is handled. The file format is the one tools/replay-compare.py reads.
 #include "replay_round.h"
@@ -62,6 +68,11 @@ class RoundDiag {
     if (seed && *seed) seed_ = static_cast<uint32_t>(std::strtoull(seed, nullptr, 0));
     const char* skip = std::getenv("GW2_REPLAY_ROUND_SKIP");
     if (skip && *skip) skip_ = static_cast<uint32_t>(std::strtoul(skip, nullptr, 0));
+    const char* perturb = std::getenv("GW2_REPLAY_PERTURB_RAND");
+    if (perturb && *perturb) {
+      perturb_value_ = static_cast<uint32_t>(std::strtoul(perturb, nullptr, 0)) & 0x7FFF;
+      perturb_ = true;
+    }
     if (trace && *trace) ParseWindows(trace);
     if (record && *record && play && *play) {
       REXLOG_ERROR("Round replay: GW2_REPLAY_ROUND_RECORD and GW2_REPLAY_ROUND_PLAY are both set, using neither.");
@@ -78,6 +89,19 @@ class RoundDiag {
   }
 
   bool enabled() const { return mode_ != Mode::kOff; }
+
+  // The game's rand(): during a handled round it is answered here. Returns false when the original should run.
+  bool RoundRand(PPCContext& ctx) {
+    if (!own_rand_.load(std::memory_order_relaxed)) return false;
+    uint32_t old = rand_state_.load(std::memory_order_relaxed);
+    uint32_t next;
+    do {
+      next = old * 214013u + 2531011u;  // the formula of the C runtime
+    } while (!rand_state_.compare_exchange_weak(old, next, std::memory_order_relaxed));
+    ctx.r3.u64 = perturb_ ? perturb_value_ : ((next >> 16) & 0x7FFF);
+    rand_calls_.fetch_add(1, std::memory_order_relaxed);
+    return true;
+  }
 
   // XSessionStart: the round begins. Reseed first, so the whole round draws the same numbers.
   void Start(PPCContext& ctx, uint8_t* base, void (*reseed)(PPCContext&, uint8_t*)) {
@@ -103,6 +127,10 @@ class RoundDiag {
     reseed(local, base);
     Header();
     active_ = true;
+    rand_calls_ = 0;
+    rand_state_ = seed_;
+    own_rand_ = true;
+    if (perturb_) REXLOG_INFO("Round replay: rand() answers {} for this round (GW2_REPLAY_PERTURB_RAND)", perturb_value_);
     next_ = 0;
     REXLOG_INFO("Round replay: {} started, random generator reseeded with {}",
                 mode_ == Mode::kRecord ? "recording" : "playback", seed_);
@@ -113,6 +141,9 @@ class RoundDiag {
     std::lock_guard lock(mutex_);
     if (!active_) return;
     active_ = false;
+    if (own_rand_.exchange(false)) {
+      REXLOG_INFO("Round replay: the C runtime rand() was called {} times in this round", rand_calls_.load());
+    }
     if (out_) {
       std::fclose(out_);
       out_ = nullptr;
@@ -253,6 +284,11 @@ class RoundDiag {
   bool started_ = false;
   bool active_ = false;
   bool ended_ = false;
+  bool perturb_ = false;
+  uint32_t perturb_value_ = 0;
+  std::atomic<bool> own_rand_{false};
+  std::atomic<uint32_t> rand_state_{1};
+  std::atomic<uint64_t> rand_calls_{0};
 };
 
 RoundDiag& Diag() {
@@ -265,6 +301,7 @@ RoundDiag& Diag() {
 REX_EXTERN(__imp__sub_82030010);
 REX_EXTERN(__imp__sub_820E87B0);
 REX_EXTERN(__imp__sub_820E8848);
+REX_EXTERN(__imp__sub_8212FBB8);
 
 namespace {
 void Reseed(PPCContext& ctx, uint8_t* base) { __imp__sub_82030010(ctx, base); }
@@ -280,6 +317,12 @@ REX_HOOK_RAW(sub_820E87B0) {
 REX_HOOK_RAW(sub_820E8848) {
   __imp__sub_820E8848(ctx, base);
   Diag().End();
+}
+
+// rand() of the C runtime: answered from the round's own generator while a round is handled.
+REX_HOOK_RAW(sub_8212FBB8) {
+  if (Diag().RoundRand(ctx)) return;
+  __imp__sub_8212FBB8(ctx, base);
 }
 
 namespace gw2::replay {
