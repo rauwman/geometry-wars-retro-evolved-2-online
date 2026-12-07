@@ -43,6 +43,10 @@ struct GameDeltaState {
 GameDeltaState g_delta;
 std::mutex g_delta_mutex;
 
+std::atomic<bool> g_replay_round{false};
+std::atomic<uint64_t> g_simulation_ticks{0};
+thread_local bool t_in_simulation = false;
+
 struct VisualClockState {
   std::optional<LimiterClock::time_point> previous;
   FixedStepGate gate;
@@ -114,8 +118,42 @@ void SetGated(GameDeltaState& state, uint8_t* base, bool gated) {
 
 }  // namespace
 
+void SetReplayRoundActive(bool active) {
+  if (g_replay_round.exchange(active) != active) {
+    REXLOG_INFO("Replay: frame rate {}", active ? "held at the original 60 Hz" : "back to the configured rate");
+  }
+}
+
+uint64_t SimulationTicks() {
+  return g_simulation_ticks.load(std::memory_order_relaxed);
+}
+
+bool InSimulationTick() {
+  return t_in_simulation;
+}
+
+// Replay diagnostics: a run that records or replays a round holds 60 Hz from its first frame, menus included. Holding
+// it only from XSessionStart, or from flow state 1 (start requested), still started the round two simulation steps late
+// at 144 (measured 07.12.): something before the round depends on the frame rate.
+bool ReplayRun() {
+  static const bool enabled = [] {
+    const char* record = std::getenv("GW2_REPLAY_ROUND_RECORD");
+    const char* play = std::getenv("GW2_REPLAY_ROUND_PLAY");
+    const bool on = (record && *record) || (play && *play);
+    if (on) {
+      REXLOG_INFO("Replay: the whole run holds the original 60 Hz");
+    }
+    return on;
+  }();
+  return enabled;
+}
+
+int RunningFrameRate() {
+  return ReplayRun() || g_replay_round.load(std::memory_order_relaxed) ? kFrameRateDefault : ConfiguredFrameRate();
+}
+
 void PaceGuestFrame() {
-  const int rate = ProjectLimiterRate(ConfiguredFrameRate());
+  const int rate = ProjectLimiterRate(RunningFrameRate());
   if (const auto deadline = g_limiter.Next(ExactLimiterRate(rate, HostPresentRate()), LimiterClock::now())) {
     WaitUntil(*deadline);
   }
@@ -127,12 +165,12 @@ void SyncGameDelta(uint8_t* base, LimiterClock::time_point now) {
   if (!CaptureOriginal(state, base)) {
     return;
   }
-  const int fps = ConfiguredFrameRate();
+  const int fps = RunningFrameRate();
   SetGated(state, base, GatesSimulation(fps));
   if (state.gated) {
     return;
   }
-  if (ReplayFixedStep()) {
+  if (ReplayFixedStep() || ReplayRun() || g_replay_round.load(std::memory_order_relaxed)) {
     state.previous_frame = now;
     state.clock.Reset();
     if (state.modified) {
@@ -171,7 +209,7 @@ bool BeginSimulationTick(uint8_t* base, LimiterClock::time_point now) {
   if (!CaptureOriginal(state, base)) {
     return true;
   }
-  const int fps = ConfiguredFrameRate();
+  const int fps = RunningFrameRate();
   SetGated(state, base, GatesSimulation(fps));
   if (!state.gated) {
     return true;
@@ -201,7 +239,7 @@ double SimulationRemainder() {
 }
 
 bool BeginVisualClockTick(LimiterClock::time_point now) {
-  if (!GatesSimulation(ConfiguredFrameRate())) {
+  if (!GatesSimulation(RunningFrameRate())) {
     g_visual_clock.previous.reset();
     g_visual_clock.gate.Reset();
     return true;
@@ -233,7 +271,7 @@ void RestoreVisualClock(uint8_t* base, const VisualClockSnapshot& snapshot) {
 // at the next guest vblank, so higher rates do not need a faster vblank.
 REX_EXTERN(__imp__sub_820A1FA0);
 REX_HOOK_RAW(sub_820A1FA0) {
-  if (gw2::PresentModeFor(gw2::ConfiguredFrameRate()) == gw2::PresentMode::kImmediate) {
+  if (gw2::PresentModeFor(gw2::RunningFrameRate()) == gw2::PresentMode::kImmediate) {
     ctx.r3.u32 &= ~gw2::kPresentIntervalMask;
   }
   __imp__sub_820A1FA0(ctx, base);
@@ -243,7 +281,10 @@ REX_HOOK_RAW(sub_820A1FA0) {
 REX_EXTERN(__imp__sub_820366A0);
 REX_HOOK_RAW(sub_820366A0) {
   if (gw2::BeginSimulationTick(base, gw2::LimiterClock::now())) {
+    gw2::g_simulation_ticks.fetch_add(1, std::memory_order_relaxed);
+    gw2::t_in_simulation = true;
     __imp__sub_820366A0(ctx, base);
+    gw2::t_in_simulation = false;
     gw2::VisualInterpolationSimulationTick(gw2::SecondsSinceEpoch(gw2::LimiterClock::now()),
                                            gw2::SimulationRemainder());
   }
@@ -252,7 +293,7 @@ REX_HOOK_RAW(sub_820366A0) {
 // The scene renderer rebuilds its vertex batches from object transforms every frame.
 REX_EXTERN(__imp__sub_82065E38);
 REX_HOOK_RAW(sub_82065E38) {
-  const int fps = gw2::ConfiguredFrameRate();
+  const int fps = gw2::RunningFrameRate();
   const gw2::InterpolationScheduler::Frame interpolation =
       gw2::VisualInterpolationBeginFrame(gw2::SecondsSinceEpoch(gw2::LimiterClock::now()),
                                          gw2::InterpolationPolicyFor(fps), gw2::InterpolationStep(),

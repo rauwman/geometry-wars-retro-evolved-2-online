@@ -10,6 +10,8 @@
 //                                   be recorded; the replay of it can then start in a fresh run with skip 0.
 //   GW2_REPLAY_PERTURB_RAND=<n>     test only: the C runtime rand() always returns n during the round.
 //
+//   GW2_REPLAY_EXIT=<end|n>         test only: end the process when the handled round ends, or after its first n reads.
+//
 //   GW2_REPLAY_AUTOSTART=<mode>     test only: press through intro and title, then pick the mode in the single player
 //                                   menu (deadline, king, evolved, pacifism, waves, sequence) with the D-pad and A,
 //                                   so a round starts without touching the pad.
@@ -39,6 +41,7 @@
 #include <rex/logging.h>
 #include <rex/ppc/func.h>
 
+#include "frame_limiter.h"
 #include "guest_memory.h"
 
 namespace {
@@ -72,6 +75,11 @@ class RoundDiag {
     const char* trace = std::getenv("GW2_REPLAY_TRACE");
     const char* seed = std::getenv("GW2_REPLAY_SEED");
     if (seed && *seed) seed_ = static_cast<uint32_t>(std::strtoull(seed, nullptr, 0));
+    const char* exit_after = std::getenv("GW2_REPLAY_EXIT");
+    if (exit_after && *exit_after) {
+      exit_ = true;
+      exit_reads_ = std::string(exit_after) == "end" ? 0 : std::strtoull(exit_after, nullptr, 0);
+    }
     const char* skip = std::getenv("GW2_REPLAY_ROUND_SKIP");
     if (skip && *skip) skip_ = static_cast<uint32_t>(std::strtoul(skip, nullptr, 0));
     const char* perturb = std::getenv("GW2_REPLAY_PERTURB_RAND");
@@ -133,11 +141,15 @@ class RoundDiag {
     reseed(local, base);
     Header();
     active_ = true;
+    gw2::SetReplayRoundActive(true);
     rand_calls_ = 0;
     rand_state_ = seed_;
     own_rand_ = true;
     if (perturb_) REXLOG_INFO("Round replay: rand() answers {} for this round (GW2_REPLAY_PERTURB_RAND)", perturb_value_);
     next_ = 0;
+    start_ticks_ = gw2::SimulationTicks();
+    REXLOG_INFO("Round replay: XSessionStart {} the simulation update, at simulation tick {}",
+                gw2::InSimulationTick() ? "inside" : "outside", start_ticks_);
     REXLOG_INFO("Round replay: {} started, random generator reseeded with {}",
                 mode_ == Mode::kRecord ? "recording" : "playback", seed_);
   }
@@ -147,6 +159,7 @@ class RoundDiag {
     std::lock_guard lock(mutex_);
     if (!active_) return;
     active_ = false;
+    gw2::SetReplayRoundActive(false);
     if (own_rand_.exchange(false)) {
       REXLOG_INFO("Round replay: the C runtime rand() was called {} times in this round", rand_calls_.load());
     }
@@ -156,11 +169,16 @@ class RoundDiag {
     }
     REXLOG_INFO("Round replay: round ended after {} reads", next_);
     mode_ = Mode::kOff;  // one round per run
+    if (exit_) QuitForTest("the round ended");
   }
 
   void Input(PPCContext& ctx, uint8_t* base, uint32_t user, uint32_t state) {
     std::lock_guard lock(mutex_);
     if (!active_ || !state || user != 0) return;
+    if (next_ < 30) {
+      REXLOG_INFO("Round replay: read {} after {} simulation ticks of the round", next_,
+                  gw2::SimulationTicks() - start_ticks_);
+    }
     Row row;
     if (mode_ == Mode::kPlay) {
       if (next_ < rows_.size()) {
@@ -202,10 +220,22 @@ class RoundDiag {
     }
     Write(base, row);
     next_++;
+    if (exit_ && exit_reads_ && next_ >= exit_reads_) {
+      if (out_) std::fclose(out_);
+      out_ = nullptr;
+      QuitForTest("GW2_REPLAY_EXIT reads reached");
+    }
   }
 
  private:
   enum class Mode { kOff, kRecord, kPlay };
+
+  // Test only (GW2_REPLAY_EXIT): a hard exit like closing the window, after the trace file is closed.
+  [[noreturn]] void QuitForTest(const char* why) {
+    REXLOG_INFO("Round replay: exiting after {} reads ({})", next_, why);
+    rex::FlushLogging();
+    std::_Exit(0);
+  }
 
   void ParseWindows(const std::string& text) {
     std::stringstream list(text);
@@ -287,6 +317,9 @@ class RoundDiag {
   uint32_t skip_ = 0;
   uint32_t seen_ = 0;
   uint64_t next_ = 0;
+  uint64_t start_ticks_ = 0;
+  bool exit_ = false;
+  uint64_t exit_reads_ = 0;
   bool started_ = false;
   bool active_ = false;
   bool ended_ = false;
