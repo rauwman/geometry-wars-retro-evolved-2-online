@@ -246,6 +246,36 @@ bool RowHasReplay(uint64_t game_xuid, uint32_t view) {
   return false;
 }
 
+bool IsOwnPlayer(uint64_t game_xuid) {
+  Services* services = Active();
+  return services && game_xuid == services->board.user().xuid;
+}
+
+bool ReportReplay(uint64_t game_xuid, uint32_t view, int64_t score, std::string* why) {
+  Services* services = Active();
+  online::BoardCache* cache = services ? services->cache.load(std::memory_order_acquire) : nullptr;
+  if (!services || !cache || g_replay_url.empty()) {
+    *why = "offline";
+    return false;
+  }
+  std::string xuid;
+  if (game_xuid == services->board.user().xuid) {
+    *why = "own replay";
+    return false;
+  }
+  char text[20];
+  std::snprintf(text, sizeof(text), "%016llX", static_cast<unsigned long long>(game_xuid));
+  xuid = text;
+  const auto transport = online::MakeSystemTransport();
+  switch (online::ReportReplay(*transport, g_replay_url, g_replay_token, xuid, view, score)) {
+    case online::ReportResult::kOk: return true;
+    case online::ReportResult::kStale: *why = "the replay was replaced or removed"; return false;
+    case online::ReportResult::kRetry: *why = "no connection or the server is busy"; return false;
+    case online::ReportResult::kRejected: *why = "the server refuses this account"; return false;
+  }
+  return false;
+}
+
 void SetAchievementsModal(bool modal) {
   {
     std::lock_guard lock(g_gate_mutex);

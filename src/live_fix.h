@@ -42,6 +42,11 @@ void ConfigureOnline(const OnlineParams& params);
 bool FetchReplay(uint64_t game_xuid, uint32_t view, std::string* file, std::string* why);
 // True when the server's boards say the player has a replay of their best run in this mode (view = mode number).
 bool RowHasReplay(uint64_t game_xuid, uint32_t view);
+// True when this row is the signed-in player's own (the server refuses reports on one's own replay).
+bool IsOwnPlayer(uint64_t game_xuid);
+// Reports the replay of a player's run in a mode; `score` is the score of the replay that was watched. True when the server
+// noted the report (or had it already); *why says what went wrong otherwise.
+bool ReportReplay(uint64_t game_xuid, uint32_t view, int64_t score, std::string* why);
 
 // Set while the achievements overlay is up: the game's controller input stays neutral, and B closes
 // the overlay without the game seeing that press.

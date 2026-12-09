@@ -237,6 +237,47 @@ std::string HexId(uint64_t id) {
   return text;
 }
 
+// R3 reports a replay, but only one that was watched to its end, only once, and never one's own. Set when a playback ends
+// without an abort; the bar then offers "R3 Report" on that player's row of that mode's board.
+struct ReportTarget {
+  uint64_t id = 0;  // the game's id of the player whose replay was watched
+  uint32_t mode = 0;
+  uint32_t score = 0;  // the score in the replay's header
+  bool open = false;
+};
+std::mutex g_report_mutex;
+ReportTarget g_report;
+std::set<std::pair<uint64_t, uint32_t>> g_reported;  // this session: the replays already reported
+uint64_t g_watch_id = 0;                            // the row of the last Y (guest input thread)
+uint32_t g_watch_mode = 0;
+bool g_r3_down = false;
+constexpr uint16_t kButtonR3 = 0x0080;
+// Test only (GW2_LB_TEST_REPORT=1): every row counts as one with a replay that is not one's own, so the report flow can be
+// run offline with GW2_LB_FAKE_REPLAY.
+bool TestReport() {
+  static const bool on = [] { const char* v = std::getenv("GW2_LB_TEST_REPORT"); return v && *v == '1'; }();
+  return on;
+}
+
+// The selected row of the board that is up: the player's game id and the mode number of the board.
+bool SelectedRow(const uint8_t* base, uint64_t* id, uint32_t* mode) {
+  const uint32_t rows = gw2::LoadBE32(base, kRowCount);
+  const uint32_t selected = gw2::LoadBE32(base, kSelectedRow);
+  const uint32_t view = gw2::LoadBE32(base, kBoardView);
+  if (rows == 0 || rows > 100 || selected >= rows || view >= 6) return false;
+  *id = gw2::LoadBE64(base, kRows + selected * kRowSize);
+  *mode = kModeOfBoardView[view];
+  return *id != 0;
+}
+
+bool ReportOffered(const uint8_t* base) {
+  uint64_t id = 0;
+  uint32_t mode = 0;
+  if (!SelectedRow(base, &id, &mode)) return false;
+  std::lock_guard lock(g_report_mutex);
+  return g_report.open && g_report.id == id && g_report.mode == mode;
+}
+
 }  // namespace
 
 // sub_82089BF0(list r3) fills the board's bottom bar: for each entry a piece with the button symbol (sub_82076E40(list, colour,
@@ -271,15 +312,32 @@ REX_HOOK_RAW(sub_82089BF0) {
       id = 0xFFFFFFFFu;
     }
   }
+  // The label "Report" goes into id 149 ("Play 5 additional game modes ...", another trial-version text), the symbol string
+  // " R3 " into the unused tail of the entry of id 148.
+  static uint32_t report_id = 0;
+  if (!report_id && id != 0 && id != 0xFFFFFFFFu) {
+    constexpr uint32_t kSpare = 149;
+    const uint32_t entry = kTextTable + 513u * kSpare;
+    if (std::memcmp(base + entry, "Play 5 additional", 17) == 0) {
+      static const char kReport[] = "Report";
+      std::memset(base + entry, 0, 32);
+      std::memcpy(base + entry, kReport, sizeof(kReport));
+      static const char kSymbol[] = " R3 ";
+      std::memcpy(base + kTextTable + 513u * 148u + 32u, kSymbol, sizeof(kSymbol));
+      report_id = kSpare;
+    } else {
+      REXLOG_WARN("Leaderboard: text id {} is not the expected spare text, no report hint", kSpare);
+      report_id = 0xFFFFFFFFu;
+    }
+  }
   if (id == 0 || id == 0xFFFFFFFFu || !list) return;
   // Only for a row the server has a replay for (BoardRow.replay): the bar is rebuilt every frame, so it follows the cursor.
-  const uint32_t rows = gw2::LoadBE32(base, kRowCount);
-  const uint32_t selected = gw2::LoadBE32(base, kSelectedRow);
-  const uint32_t board_view = gw2::LoadBE32(base, kBoardView);
-  if (rows == 0 || rows > 100 || selected >= rows || board_view >= 6) return;
-  if (!gw2::live::RowHasReplay(gw2::LoadBE64(base, kRows + selected * kRowSize), kModeOfBoardView[board_view])) return;
+  uint64_t row_id = 0;
+  uint32_t row_mode = 0;
+  if (!SelectedRow(base, &row_id, &row_mode)) return;
+  if (!gw2::live::RowHasReplay(row_id, row_mode) && !TestReport()) return;
   const uint32_t count = gw2::LoadBE32(base, list + 1476);
-  if (count + 2 > 24) return;
+  if (count + 4 > 24) return;
   PPCContext call = ctx;
   call.r3.u64 = list;
   call.r4.u64 = kColours + 64;
@@ -292,6 +350,18 @@ REX_HOOK_RAW(sub_82089BF0) {
   sub_82076F40(call, base);
   static int logged = 0;
   if (logged++ < 3) REXLOG_INFO("Leaderboard: bar list {:08X} had {} pieces, \"Y Watch Replay\" added", list, count);
+  // "R3 Report": after a replay was watched to its end, on that player's row, once.
+  if (!ReportOffered(base) || report_id == 0xFFFFFFFFu) return;
+  call = ctx;
+  call.r3.u64 = list;
+  call.r4.u64 = kColours + 64;
+  call.r5.u64 = kTextTable + 513u * 148u + 32u;  // " R3 " inside the entry of id 148, written below
+  sub_82076E40(call, base);
+  call = ctx;
+  call.r3.u64 = list;
+  call.r4.u64 = kColours + 32;
+  call.r5.u64 = report_id;
+  sub_82076F40(call, base);
 }
 
 REX_EXTERN(__imp__sub_8208AB80);
@@ -342,6 +412,32 @@ void OnPad(PPCContext& ctx, uint8_t* base, uint32_t user, uint32_t state) {
     gw2::StoreBE<uint16_t>(base, state + 4, static_cast<uint16_t>(buttons & ~kButtonY));
   }
 
+  bool r3_edge = (buttons & kButtonR3) && !g_r3_down;
+  if (TestReport() && NowMs() - g_update_ms.load(std::memory_order_relaxed) <= kOpenWindow.count() && ReportOffered(base)) {
+    static int offered_reads = 0;  // test only: press R3 by itself about two seconds after the hint appears
+    if (++offered_reads == 120) r3_edge = true;
+  }
+  g_r3_down = (buttons & kButtonR3) != 0;
+  if (r3_edge && g_stage == Stage::kIdle && NowMs() - g_update_ms.load(std::memory_order_relaxed) <= kOpenWindow.count() &&
+      ReportOffered(base)) {
+    ReportTarget target;
+    {
+      std::lock_guard lock(g_report_mutex);
+      target = g_report;
+      g_report.open = false;  // one report per watched replay, whatever the server answers
+      g_reported.insert({target.id, target.mode});
+    }
+    REXLOG_INFO("Leaderboard: R3, reporting the replay of player {} in mode {} (score {})", HexId(target.id), target.mode, target.score);
+    std::thread([target] {
+      std::string why;
+      if (live::ReportReplay(target.id, target.mode, target.score, &why)) {
+        REXLOG_INFO("Leaderboard: the report was noted by the server");
+      } else {
+        REXLOG_INFO("Leaderboard: the report was not sent ({})", why);
+      }
+    }).detach();
+  }
+
   switch (g_stage) {
     case Stage::kIdle: {
       if (!y_edge || replay::ViewerBusy()) return;
@@ -353,6 +449,8 @@ void OnPad(PPCContext& ctx, uint8_t* base, uint32_t user, uint32_t state) {
       const uint32_t view = gw2::LoadBE32(base, kBoardView);
       if (id == 0 || view >= 6) return;
       g_return_view = view;
+      g_watch_id = id;
+      g_watch_mode = kModeOfBoardView[view];
       g_return_filter = base[kBoardFilter];
       g_return_pad = gw2::LoadBE32(base, kActivePad);
       {
@@ -417,6 +515,18 @@ void OnPad(PPCContext& ctx, uint8_t* base, uint32_t user, uint32_t state) {
     }
     case Stage::kPlaying:
       if (replay::ViewerBusy()) return;
+      {
+        replay::ViewerResult result;
+        if (replay::TakeViewerResult(&result)) {
+          const bool whole = !result.aborted && result.reached_score >= 0 && result.mode == g_watch_mode;
+          REXLOG_INFO("Leaderboard: playback over, watched to the end: {} (reached {}, header {})", whole, result.reached_score,
+                      result.header_score);
+          if (whole && (!live::IsOwnPlayer(g_watch_id) || TestReport())) {
+            std::lock_guard lock(g_report_mutex);
+            if (!g_reported.count({g_watch_id, g_watch_mode})) g_report = {g_watch_id, g_watch_mode, result.header_score, true};
+          }
+        }
+      }
       g_stage = Stage::kReturnWait;
       g_wait_reads = 0;
       return;
