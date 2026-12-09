@@ -104,6 +104,7 @@ class RoundDiag {
     if (const char* jitter = std::getenv("GW2_REPLAY_JITTER"); jitter && *jitter >= '1') { jitter_ = true; jitter_control_ = *jitter == '2'; }
     if (const char* save = std::getenv("GW2_REPLAY_SAVE"); save && *save == '1') save_enabled_ = true;
     if (const char* synth = std::getenv("GW2_REPLAY_SYNTH"); synth && *synth) synth_ = std::atoi(synth);
+    if (const char* extra = std::getenv("GW2_REPLAY_EXTRA_PAD"); extra && *extra >= '1') extra_pad_ = *extra - '0';
     const char* skip = std::getenv("GW2_REPLAY_ROUND_SKIP");
     if (skip && *skip) skip_ = static_cast<uint32_t>(std::strtoul(skip, nullptr, 0));
     const char* perturb = std::getenv("GW2_REPLAY_PERTURB_RAND");
@@ -273,9 +274,9 @@ class RoundDiag {
       }
     }
     if (user != 0) {
-      if (mode_ == Mode::kRecord && active_ && ctx.r3.u32 == 0 && !tainted_) {
-        tainted_ = true;  // a second pad plays: this round is not saved until several pads are supported and tested
-        REXLOG_INFO("Replay: pad {} is connected during the round, this round gets no replay", user);
+      if (extra_pad_ && user == 1 && mode_ == Mode::kRecord) {
+        if (extra_pad_ == 1) Apply(ctx, base, state, Row{});  // test: an idle second pad
+        else Scramble(ctx, base, state, user);                // test: a second pad that presses everything
       }
       return;
     }
@@ -345,10 +346,14 @@ class RoundDiag {
     if (!active_) return;
     const Row row = mode_ == Mode::kPlay ? PlayRow(next_) : pending_;
     if (next_ < 8) {
-      REXLOG_INFO("Round replay: simulation step {} of the round (total ticks {})", next_,
-                  gw2::SimulationTicks() - start_ticks_);
+      REXLOG_INFO("Round replay: simulation step {} of the round (total ticks {}, players {})", next_,
+                  gw2::SimulationTicks() - start_ticks_, gw2::LoadBE32(base, 0x8219D064));
     }
     if (out_) Write(base, row);
+    if (prod_ && mode_ == Mode::kRecord && !tainted_ && gw2::LoadBE32(base, 0x8219D064) > 1) {
+      tainted_ = true;  // several players: the extra pads are not recorded, so the round is not replayable
+      REXLOG_INFO("Replay: {} players in this round, it gets no replay", gw2::LoadBE32(base, 0x8219D064));
+    }
     if (prod_ && mode_ == Mode::kRecord && !tainted_) {
       if (mem_rows_.size() >= gw2::replay_file::kMaxSteps) {
         tainted_ = true;  // longer than the format allows
@@ -698,6 +703,7 @@ class RoundDiag {
   // in memory and written when the game reports a new best for its mode.
   bool save_enabled_ = false;
   bool prod_ = false;
+  int extra_pad_ = 0;  // test only (GW2_REPLAY_EXTRA_PAD): 1 = pad 2 connected and idle, 2 = connected, presses everything
   bool tainted_ = false;  // the round cannot be replayed (a second pad, ...): no file
   bool rate_logged_ = false;
   const uint8_t* base_ = nullptr;
