@@ -5,17 +5,25 @@
 // Neither has a direct caller in the recompiled code, so the screen that owns the reader is reached through a virtual
 // table. With GW2_LB_DIAG=1 every start of such a read logs the reader object and the chain of guest return addresses
 // above it, which names the screen's functions without having to guess at the object layout.
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
+#include <span>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <rex/hook.h>
 #include <rex/logging.h>
 
 #include "guest_memory.h"
+#include "leaderboard_screen.h"
+#include "live_fix.h"
+#include "replay_round.h"
 
 namespace {
 
@@ -145,3 +153,204 @@ REX_HOOK_RAW(sub_8208AAB8) {
   }
   __imp__sub_8208AAB8(ctx, base);
 }
+
+// A on a leaderboard row calls this wrapper around XamShowGamerCardUIForXUID(user r3, xuid r4): the xuid is the selected
+// row's player, i.e. the game itself tells which row is chosen. Logged with GW2_LB_DIAG=1.
+REX_EXTERN(__imp__sub_82094DF0);
+REX_HOOK_RAW(sub_82094DF0) {
+  if (DiagEnabled()) {
+    REXLOG_INFO("LBDIAG gamer card: r3 {:X} r4 {:016X} r5 {:X} lr {:08X} chain{}", ctx.r3.u64, ctx.r4.u64, ctx.r5.u64,
+                static_cast<uint32_t>(ctx.lr), ReturnChain(base, ctx.r1.u32, 6));
+  }
+  __imp__sub_82094DF0(ctx, base);
+}
+
+// ---- Y on a leaderboard row: watch the replay.
+//
+// What the game keeps about its leaderboard screen (found 09.12.2026 from the handlers sub_8208AAB8 (open) and
+// sub_8208AB80 (the screen's update, run every frame while the board is open), and from A calling the gamer card with
+// the selected row's player):
+//   0x821EB534 view the board shows          0x821EB548 byte: the filter flag the open handler got as r5
+//   0x821EB5C4 number of rows                0x821EB5C0 selected row
+//   0x821EA128 rows, 40 bytes each, the player's 64-bit id first (the server's 16 hex digits as a number)
+namespace {
+
+constexpr uint32_t kBoardView = 0x821EB534;
+constexpr uint32_t kBoardFilter = 0x821EB548;
+constexpr uint32_t kRowCount = 0x821EB5C4;
+constexpr uint32_t kSelectedRow = 0x821EB5C0;
+constexpr uint32_t kRows = 0x821EA128;
+constexpr uint32_t kRowSize = 40;
+constexpr uint16_t kButtonY = 0x8000;
+constexpr auto kOpenWindow = std::chrono::milliseconds(300);  // the update ran this recently: the board is open
+
+std::atomic<int64_t> g_update_ms{0};  // time of the last run of the board's update, ms since the clock's start
+
+int64_t NowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+enum class Stage { kIdle, kFetching, kReady, kPlaying, kReturnWait };
+
+struct Fetch {
+  std::mutex mutex;
+  std::string file;
+  bool done = false;
+  bool ok = false;
+};
+
+Fetch g_fetch;
+Stage g_stage = Stage::kIdle;  // guest input thread only
+bool g_y_down = false;
+uint32_t g_return_view = 0;
+uint8_t g_return_filter = 0;
+uint32_t g_wait_reads = 0;
+
+std::string HexId(uint64_t id) {
+  char text[20];
+  std::snprintf(text, sizeof(text), "%016llX", static_cast<unsigned long long>(id));
+  return text;
+}
+
+}  // namespace
+
+REX_EXTERN(__imp__sub_8208AB80);
+REX_HOOK_RAW(sub_8208AB80) {
+  g_update_ms.store(NowMs(), std::memory_order_relaxed);
+  if (const char* find = std::getenv("GW2_LB_FIND"); find && *find) {
+    // Test only: once, a few frames after the board opens, log where this text is in guest memory (ASCII and UTF-16BE).
+    static int frames = 0;
+    if (++frames == 20) {
+      const size_t length = std::strlen(find);
+      static const uint32_t kRanges[][2] = {{0x82000000u, 0x82210000u}};
+      for (const auto& range : kRanges)
+      for (uint32_t address = range[0]; address < range[1]; address += 1) {
+        bool ascii = true, wide = true;
+        for (size_t i = 0; i < length && (ascii || wide); ++i) {
+          if (base[address + i] != static_cast<uint8_t>(find[i])) ascii = false;
+          if (base[address + i * 2] != 0 || base[address + i * 2 + 1] != static_cast<uint8_t>(find[i])) wide = false;
+        }
+        if (ascii || wide) {
+          std::string around;
+          for (uint32_t i = address - 48; i < address + 64; ++i) around += (base[i] >= 32 && base[i] < 127) ? static_cast<char>(base[i]) : '.';
+          REXLOG_INFO("LBFIND {:08X} {} [{}]", address, ascii ? "ascii" : "utf16be", around);
+          std::string hex;
+          char piece[8];
+          for (uint32_t i = address - 96; i < address + 48; ++i) {
+            std::snprintf(piece, sizeof(piece), "%02X ", base[i]);
+            hex += piece;
+          }
+          REXLOG_INFO("LBFIND hex from {:08X}: {}", address - 96, hex);
+        }
+      }
+      REXLOG_INFO("LBFIND scan done");
+    }
+  }
+  __imp__sub_8208AB80(ctx, base);
+}
+
+namespace gw2::leaderboard {
+
+void OnPad(PPCContext& ctx, uint8_t* base, uint32_t user, uint32_t state) {
+  if (user != 0 || !state || ctx.r3.u32 != 0) return;
+  const uint16_t buttons = gw2::LoadBE16(base, state + 4);
+  const bool y_edge = (buttons & kButtonY) && !g_y_down;
+  g_y_down = (buttons & kButtonY) != 0;
+  // On the open board the game itself takes Y as "back to the mode selection" (the same button opens the board there), so it
+  // never gets to see this Y: it is only ours.
+  if ((buttons & kButtonY) && NowMs() - g_update_ms.load(std::memory_order_relaxed) <= kOpenWindow.count()) {
+    gw2::StoreBE<uint16_t>(base, state + 4, static_cast<uint16_t>(buttons & ~kButtonY));
+  }
+
+  switch (g_stage) {
+    case Stage::kIdle: {
+      if (!y_edge || replay::ViewerBusy()) return;
+      if (NowMs() - g_update_ms.load(std::memory_order_relaxed) > kOpenWindow.count()) return;
+      const uint32_t rows = gw2::LoadBE32(base, kRowCount);
+      const uint32_t selected = gw2::LoadBE32(base, kSelectedRow);
+      if (rows == 0 || rows > 100 || selected >= rows) return;
+      const uint64_t id = gw2::LoadBE64(base, kRows + selected * kRowSize);
+      const uint32_t view = gw2::LoadBE32(base, kBoardView);
+      if (id == 0 || view >= 6) return;
+      g_return_view = view;
+      g_return_filter = base[kBoardFilter];
+      {
+        std::lock_guard lock(g_fetch.mutex);
+        g_fetch.done = false;
+        g_fetch.ok = false;
+        g_fetch.file.clear();
+      }
+      g_stage = Stage::kFetching;
+      REXLOG_INFO("Leaderboard: Y on row {} of {}, player {} view {}: fetching the replay", selected, rows, HexId(id), view);
+      std::thread([id, view] {
+        std::string file, why;
+        // GW2_LB_FAKE_REPLAY=<file.gw2r>: play this file for every row (test only, no server needed).
+        const char* fake = std::getenv("GW2_LB_FAKE_REPLAY");
+        bool ok = false;
+        if (fake && *fake) {
+          if (std::FILE* in = std::fopen(fake, "rb")) {
+            char chunk[4096];
+            size_t got;
+            while ((got = std::fread(chunk, 1, sizeof(chunk), in)) > 0) file.append(chunk, got);
+            std::fclose(in);
+            ok = !file.empty();
+          }
+        } else {
+          ok = live::FetchReplay(id, view, &file, &why);
+        }
+        if (!ok) REXLOG_INFO("Leaderboard: no replay to play ({})", why);
+        std::lock_guard lock(g_fetch.mutex);
+        g_fetch.file = std::move(file);
+        g_fetch.ok = ok;
+        g_fetch.done = true;
+      }).detach();
+      return;
+    }
+    case Stage::kFetching: {
+      std::string file;
+      bool ok;
+      {
+        std::lock_guard lock(g_fetch.mutex);
+        if (!g_fetch.done) return;
+        ok = g_fetch.ok;
+        file = std::move(g_fetch.file);
+      }
+      if (!ok) {
+        g_stage = Stage::kIdle;
+        return;
+      }
+      std::string why;
+      const replay::ViewStart start = replay::StartPlayback(
+          std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(file.data()), file.size()), &why);
+      if (start != replay::ViewStart::kOk) {
+        REXLOG_INFO("Leaderboard: the replay does not play ({})", why);
+        g_stage = Stage::kIdle;
+        return;
+      }
+      g_stage = Stage::kPlaying;
+      return;
+    }
+    case Stage::kPlaying:
+      if (replay::ViewerBusy()) return;
+      g_stage = Stage::kReturnWait;
+      g_wait_reads = 0;
+      return;
+    case Stage::kReturnWait: {
+      // The round is over and the menu is back: open the board of that mode again, as the game's own handler does.
+      if (++g_wait_reads < 30 || gw2::LoadBE32(base, 0x821993F0) != 0) return;
+      g_stage = Stage::kIdle;
+      PPCContext call = ctx;
+      call.r3.u64 = g_return_view;
+      call.r4.u64 = 0x8208D408;
+      call.r5.u64 = g_return_filter;
+      __imp__sub_8208AAB8(call, base);
+      REXLOG_INFO("Leaderboard: back on the board of view {}", g_return_view);
+      return;
+    }
+    case Stage::kReady:
+      g_stage = Stage::kIdle;
+      return;
+  }
+}
+
+}  // namespace gw2::leaderboard
