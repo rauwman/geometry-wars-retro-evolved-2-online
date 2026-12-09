@@ -15,6 +15,7 @@
 #include "online_board.h"
 #include "online_client.h"
 #include "replay_round.h"
+#include "replay_upload.h"
 #include "options_menu_rules.h"
 
 REXCVAR_DEFINE_BOOL(gw2_local_live, true, "Geometry Wars",
@@ -161,9 +162,15 @@ void ConfigureOnline(const OnlineParams& params) {
   auto* cache = new online::BoardCache({url, params.token}, online::MakeSystemTransport(), log);
   auto* remote = new online::RemoteLeaderboard(
       services->board, *cache, params.name, [services, xuid](uint32_t view) { return services->clean.Best(xuid, view); });
+  online::ReplayHooks replay_hooks;
+  if (!params.replay_dir.empty()) {
+    const std::filesystem::path dir = params.replay_dir;
+    replay_hooks.pending = [dir] { return gw2::replay_upload::ListPending(dir); };
+    replay_hooks.sent = [dir](uint32_t view, int64_t score) { gw2::replay_upload::MarkSent(dir, view, score); };
+  }
   auto* client = new online::OnlineClient(
       {url, params.token}, online::MakeSystemTransport(), [services, xuid] { return services->clean.BestAll(xuid); }, log,
-      {}, [cache] { cache->Refresh(); });
+      {}, [cache] { cache->Refresh(); }, std::move(replay_hooks));
   services->cache.store(cache, std::memory_order_release);
   services->source.store(remote, std::memory_order_release);
   services->client.store(client, std::memory_order_release);

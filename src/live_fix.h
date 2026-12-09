@@ -32,6 +32,7 @@ struct OnlineParams {
   std::string url;
   std::string token;
   std::string name;
+  std::filesystem::path replay_dir;  // where this account's saved replays are; empty: none are uploaded
 };
 void ConfigureOnline(const OnlineParams& params);
 

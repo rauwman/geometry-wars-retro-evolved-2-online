@@ -534,14 +534,37 @@ UploadResult PostScores(HttpTransport& transport, const std::string& base_url, c
   return UploadResult::kRejected;  // 401 (unknown token), 422 (the request itself), anything else in 4xx
 }
 
+ReplayUploadResult PutReplay(HttpTransport& transport, const std::string& base_url, const std::string& token,
+                             uint32_t view, int64_t score, const std::string& file, std::string* message) {
+  HttpRequest request;
+  request.method = "PUT";
+  request.url = base_url + "/v1/replay/" + std::to_string(view);
+  request.bearer = token;
+  request.body = file;
+  request.content_type = "application/octet-stream";
+  request.headers.emplace_back("X-Score", std::to_string(score));
+  request.timeout_ms = 30000;
+  const HttpResponse response = transport.Send(request);
+
+  if (response.status == 200) return ReplayUploadResult::kOk;
+  if (message) {
+    *message = response.status == 0 ? (response.error.empty() ? "no connection" : response.error)
+                                    : "server answered " + std::to_string(response.status);
+  }
+  if (response.status == 0 || response.status == 429 || response.status >= 500) return ReplayUploadResult::kRetry;
+  if (response.status == 401) return ReplayUploadResult::kRejected;
+  return ReplayUploadResult::kSkip;  // 409 (another score on the board), 422 (not a usable replay), 404, ...
+}
+
 OnlineClient::OnlineClient(ClientConfig config, std::unique_ptr<HttpTransport> transport, Snapshot snapshot, Log log,
-                           ClientTiming timing, std::function<void()> on_uploaded)
+                           ClientTiming timing, std::function<void()> on_uploaded, ReplayHooks replays)
     : config_(std::move(config)),
       transport_(std::move(transport)),
       snapshot_(std::move(snapshot)),
       log_(std::move(log)),
       timing_(timing),
-      on_uploaded_(std::move(on_uploaded)) {
+      on_uploaded_(std::move(on_uploaded)),
+      replays_(std::move(replays)) {
   worker_ = std::thread([this] { Run(); });
 }
 
@@ -574,6 +597,11 @@ int OnlineClient::Uploads() const {
   return uploads_;
 }
 
+int OnlineClient::ReplayUploads() const {
+  std::lock_guard lock(mutex_);
+  return replay_uploads_;
+}
+
 void OnlineClient::Run() {
   std::unique_lock lock(mutex_);
   int failures = 0;
@@ -586,11 +614,32 @@ void OnlineClient::Run() {
 
     const std::map<uint32_t, int64_t> scores = snapshot_ ? snapshot_() : std::map<uint32_t, int64_t>{};
     std::string why;
-    const UploadResult result =
+    UploadResult result =
         scores.empty() ? UploadResult::kOk : PostScores(*transport_, config_.url, config_.token, scores, &why);
     if (result == UploadResult::kOk && !scores.empty() && on_uploaded_) on_uploaded_();
 
+    // The replays follow the scores: the server takes a replay only for the score it holds.
+    int replays_sent = 0;
+    if (result == UploadResult::kOk && replays_.pending) {
+      for (const PendingReplay& replay : replays_.pending()) {
+        const ReplayUploadResult sent =
+            PutReplay(*transport_, config_.url, config_.token, replay.view, replay.score, replay.file, &why);
+        if (sent == ReplayUploadResult::kOk) {
+          ++replays_sent;
+          if (replays_.sent) replays_.sent(replay.view, replay.score);
+          if (log_) log_("Replay of mode " + std::to_string(replay.view) + " uploaded");
+        } else if (sent == ReplayUploadResult::kSkip) {
+          if (log_) log_("Replay of mode " + std::to_string(replay.view) + " not taken by the server (" + why + ")");
+        } else {
+          result = sent == ReplayUploadResult::kRejected ? UploadResult::kRejected : UploadResult::kRetry;
+          break;
+        }
+      }
+      if (replays_sent && on_uploaded_) on_uploaded_();
+    }
+
     lock.lock();
+    replay_uploads_ += replays_sent;
     if (result == UploadResult::kOk) {
       if (!scores.empty()) ++uploads_;
       failures = 0;

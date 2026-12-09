@@ -326,8 +326,12 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
     startup_window.output_height = drawable.height;
     startup_window.controller = gw2::ControllerSummary();
     gw2::LogStartupDiagnostics(gw2::MonitorForSetting(monitor), monitor, game_data_root(), startup_window);
+    std::filesystem::path replay_dir;
+    if (const std::string account = ActiveAccount(); !account.empty() && runtime() && runtime()->kernel_state()) {
+      replay_dir = gw2::AccountReplayDir(LiveDir(runtime()->kernel_state()), account);
+    }
     gw2::live::ConfigureOnline({settings_->Get(gw2::kOnlineUrlKey, gw2::kDefaultOnlineUrl), settings_->Get(gw2::kOnlineTokenKey),
-                                settings_->Get(gw2::kOnlineNameKey)});
+                                settings_->Get(gw2::kOnlineNameKey), replay_dir});
     ShowOnlineNameInGame();
     InstallOptionsMenu();
     ReXApp::LaunchModule();

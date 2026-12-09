@@ -89,8 +89,9 @@ class WinHttpTransport final : public HttpTransport {
                                    secure ? WINHTTP_FLAG_SECURE : 0));
     if (!http) return Fail(out);
 
-    std::wstring headers = L"Accept: application/json\r\n";
-    if (!request.body.empty()) headers += L"Content-Type: application/json\r\n";
+    std::wstring headers = L"Accept: " + Widen(request.accept) + L"\r\n";
+    if (!request.body.empty()) headers += L"Content-Type: " + Widen(request.content_type) + L"\r\n";
+    for (const auto& [name, value] : request.headers) headers += Widen(name) + L": " + Widen(value) + L"\r\n";
     if (!request.bearer.empty()) headers += L"Authorization: Bearer " + Widen(request.bearer) + L"\r\n";
     if (!request.if_none_match.empty()) headers += L"If-None-Match: " + Widen(request.if_none_match) + L"\r\n";
 
@@ -279,8 +280,9 @@ class CurlTransport final : public HttpTransport {
       return out;
     }
 
-    CurlSlist* headers = api.slist_append(nullptr, "Accept: application/json");
-    if (!request.body.empty()) headers = api.slist_append(headers, "Content-Type: application/json");
+    CurlSlist* headers = api.slist_append(nullptr, ("Accept: " + request.accept).c_str());
+    if (!request.body.empty()) headers = api.slist_append(headers, ("Content-Type: " + request.content_type).c_str());
+    for (const auto& [name, value] : request.headers) headers = api.slist_append(headers, (name + ": " + value).c_str());
     if (!request.bearer.empty()) headers = api.slist_append(headers, ("Authorization: Bearer " + request.bearer).c_str());
     if (!request.if_none_match.empty()) {
       headers = api.slist_append(headers, ("If-None-Match: " + request.if_none_match).c_str());

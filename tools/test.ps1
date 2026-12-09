@@ -44,6 +44,7 @@ $ProfileNameExe = Join-Path $OutDir 'profile_name_tests.exe'
 $ProfileSyncExe = Join-Path $OutDir 'profile_sync_tests.exe'
 $AccountDataExe = Join-Path $OutDir 'account_data_tests.exe'
 $ReplayFileExe = Join-Path $OutDir 'replay_file_tests.exe'
+$ReplayUploadExe = Join-Path $OutDir 'replay_upload_tests.exe'
 $AdapterExe = Join-Path $OutDir 'graphics_adapter_tests.exe'
 $AspectExe = Join-Path $OutDir 'aspect_ratio_tests.exe'
 $UpdateExe = Join-Path $OutDir 'update_tests.exe'
@@ -155,6 +156,10 @@ try {
         (Join-Path $Root 'tests\replay_file_tests.cpp') (Join-Path $Root 'src\replay_file.cpp') (Join-Path $OutDir 'miniz.obj') -o $ReplayFileExe
     if ($LASTEXITCODE) { throw "Test build failed ($LASTEXITCODE)" }
     & $ClangXX -std=c++23 -O1 -Wall -Wextra -I (Join-Path $Root 'src') `
+        (Join-Path $Root 'tests\replay_upload_tests.cpp') (Join-Path $Root 'src\replay_upload.cpp') (Join-Path $Root 'src\replay_file.cpp') `
+        (Join-Path $Root 'src\online_client.cpp') (Join-Path $OutDir 'miniz.obj') -o $ReplayUploadExe
+    if ($LASTEXITCODE) { throw "Test build failed ($LASTEXITCODE)" }
+    & $ClangXX -std=c++23 -O1 -Wall -Wextra -I (Join-Path $Root 'src') `
         $SrcDirDefine `
         (Join-Path $Root 'tests\update_tests.cpp') `
         (Join-Path $Root 'src\updater\github_release.cpp') (Join-Path $Root 'src\updater\install_transaction.cpp') `
@@ -212,6 +217,8 @@ if ($LASTEXITCODE) { throw "Profile sync tests failed ($LASTEXITCODE)" }
 if ($LASTEXITCODE) { throw "Account data tests failed ($LASTEXITCODE)" }
 & $ReplayFileExe
 if ($LASTEXITCODE) { throw "Replay file tests failed ($LASTEXITCODE)" }
+& $ReplayUploadExe
+if ($LASTEXITCODE) { throw "Replay upload tests failed ($LASTEXITCODE)" }
 & $AdapterExe
 if ($LASTEXITCODE) { throw "Graphics card tests failed ($LASTEXITCODE)" }
 & $AspectExe

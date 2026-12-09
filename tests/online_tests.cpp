@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -464,6 +465,145 @@ static void TestClient() {
   }
 }
 
+static void TestPutReplay() {
+  Section("replay upload");
+  const std::string file("GW2R\x01\x00\xFF payload", 14);
+  {
+    FakeTransport ok([](const HttpRequest&, int) { return Answer(200); });
+    std::string why;
+    Check(PutReplay(ok, "https://s", "tok", 2, 4711, file, &why) == ReplayUploadResult::kOk, "accepted");
+    const auto sent = ok.Requests();
+    Check(sent.size() == 1 && sent[0].method == "PUT" && sent[0].url == "https://s/v1/replay/2" &&
+              sent[0].bearer == "tok" && sent[0].body == file && sent[0].content_type == "application/octet-stream",
+          "PUT of the raw bytes to /v1/replay/<view> with the account key");
+    bool has_score = false;
+    for (const auto& [name, value] : sent[0].headers) has_score |= name == "X-Score" && value == "4711";
+    Check(has_score, "the score travels in X-Score");
+  }
+  auto result = [&](int status) {
+    FakeTransport t([status](const HttpRequest&, int) { return Answer(status); });
+    return PutReplay(t, "https://s", "tok", 0, 1, "x");
+  };
+  Check(result(0) == ReplayUploadResult::kRetry, "no connection: retry");
+  Check(result(429) == ReplayUploadResult::kRetry, "rate limited: retry");
+  Check(result(500) == ReplayUploadResult::kRetry && result(503) == ReplayUploadResult::kRetry, "server trouble: retry");
+  Check(result(401) == ReplayUploadResult::kRejected, "unknown key: rejected for good");
+  Check(result(409) == ReplayUploadResult::kSkip, "the server holds another score: skip this file");
+  Check(result(422) == ReplayUploadResult::kSkip, "not a usable replay: skip this file");
+  Check(result(404) == ReplayUploadResult::kSkip, "anything else in 4xx: skip this file");
+}
+
+static void TestReplayClient() {
+  Section("replays in the background upload");
+  const ClientConfig config{"https://s", "tok"};
+  const OnlineClient::Snapshot no_scores = [] { return std::map<uint32_t, int64_t>{}; };
+  const OnlineClient::Log quiet = [](const std::string&) {};
+
+  struct Shelf {
+    std::mutex mutex;
+    std::vector<PendingReplay> pending;
+    std::vector<std::pair<uint32_t, int64_t>> sent;
+  };
+
+  auto hooks_for = [](Shelf& shelf) {
+    ReplayHooks hooks;
+    hooks.pending = [&shelf] {
+      std::lock_guard lock(shelf.mutex);
+      return shelf.pending;
+    };
+    hooks.sent = [&shelf](uint32_t view, int64_t score) {
+      std::lock_guard lock(shelf.mutex);
+      shelf.sent.emplace_back(view, score);
+      std::erase_if(shelf.pending, [&](const PendingReplay& r) { return r.view == view && r.score == score; });
+    };
+    return hooks;
+  };
+
+  {
+    // A replay saved earlier goes up at start, though no score changed in this run.
+    Shelf shelf;
+    shelf.pending = {{1, 900, "aaa"}, {4, 50, "bbb"}};
+    auto transport = std::make_unique<FakeTransport>([](const HttpRequest&, int) { return Answer(200); });
+    FakeTransport* seen = transport.get();
+    OnlineClient client(config, std::move(transport), no_scores, quiet, {}, {}, hooks_for(shelf));
+    Check(WaitFor([&] { return client.ReplayUploads() == 2; }), "both saved replays are uploaded at start");
+    const auto sent = seen->Requests();
+    Check(sent.size() == 2 && sent[0].url == "https://s/v1/replay/1" && sent[1].url == "https://s/v1/replay/4",
+          "one PUT per replay, no score POST when there is no score");
+    std::lock_guard lock(shelf.mutex);
+    Check(shelf.sent.size() == 2 && shelf.sent[0] == std::make_pair(1u, int64_t(900)), "each upload is reported as sent");
+  }
+
+  {
+    // The score goes first, then the replay of that score.
+    Shelf shelf;
+    shelf.pending = {{2, 77, "ccc"}};
+    std::map<uint32_t, int64_t> scores{{2, 77}};
+    auto transport = std::make_unique<FakeTransport>([](const HttpRequest&, int) { return Answer(200); });
+    FakeTransport* seen = transport.get();
+    OnlineClient client(config, std::move(transport), [&] { return scores; }, quiet, {}, {}, hooks_for(shelf));
+    Check(WaitFor([&] { return client.ReplayUploads() == 1; }), "replay uploaded");
+    const auto sent = seen->Requests();
+    Check(sent.size() == 2 && sent[0].method == "POST" && sent[0].url == "https://s/v1/scores" && sent[1].method == "PUT",
+          "the score is posted before its replay");
+  }
+
+  {
+    // A failed score upload holds the replays back.
+    Shelf shelf;
+    shelf.pending = {{2, 77, "ccc"}};
+    std::map<uint32_t, int64_t> scores{{2, 77}};
+    auto transport = std::make_unique<FakeTransport>(
+        [](const HttpRequest& r, int) { return r.method == "POST" ? Answer(0) : Answer(200); });
+    FakeTransport* seen = transport.get();
+    OnlineClient client(config, std::move(transport), [&] { return scores; }, quiet, {60000, 60000}, {}, hooks_for(shelf));
+    Check(WaitFor([&] { return seen->Requests().size() == 1; }), "the score fails");
+    std::this_thread::sleep_for(50ms);
+    Check(seen->Requests().size() == 1 && client.ReplayUploads() == 0, "no replay is sent after a failed score upload");
+  }
+
+  {
+    // 409 skips the file but the next one still goes, and the skipped one is not marked as sent.
+    Shelf shelf;
+    shelf.pending = {{0, 10, "x"}, {1, 20, "y"}};
+    auto transport = std::make_unique<FakeTransport>(
+        [](const HttpRequest& r, int) { return r.url.back() == '0' ? Answer(409) : Answer(200); });
+    OnlineClient client(config, std::move(transport), no_scores, quiet, {}, {}, hooks_for(shelf));
+    Check(WaitFor([&] { return client.ReplayUploads() == 1; }), "the second replay still goes up");
+    std::lock_guard lock(shelf.mutex);
+    Check(shelf.sent.size() == 1 && shelf.sent[0].first == 1 && shelf.pending.size() == 1 && shelf.pending[0].view == 0,
+          "the skipped replay stays pending");
+    Check(!client.Rejected(), "a skipped replay does not end the uploads");
+  }
+
+  {
+    // A broken connection is retried with the usual pause.
+    Shelf shelf;
+    shelf.pending = {{3, 5, "z"}};
+    auto transport = std::make_unique<FakeTransport>([](const HttpRequest&, int call) { return call == 1 ? Answer(0) : Answer(200); });
+    OnlineClient client(config, std::move(transport), no_scores, quiet, {20, 20}, {}, hooks_for(shelf));
+    Check(WaitFor([&] { return client.ReplayUploads() == 1; }), "a replay that failed on the network is retried");
+  }
+
+  {
+    // A refused key ends the uploads for this run.
+    Shelf shelf;
+    shelf.pending = {{3, 5, "z"}};
+    auto transport = std::make_unique<FakeTransport>([](const HttpRequest&, int) { return Answer(401); });
+    OnlineClient client(config, std::move(transport), no_scores, quiet, {}, {}, hooks_for(shelf));
+    Check(WaitFor([&] { return client.Rejected(); }), "401 on a replay stops the uploads");
+  }
+
+  {
+    // A client without hooks behaves as before.
+    auto transport = std::make_unique<FakeTransport>([](const HttpRequest&, int) { return Answer(200); });
+    FakeTransport* seen = transport.get();
+    OnlineClient client(config, std::move(transport), no_scores, quiet);
+    std::this_thread::sleep_for(50ms);
+    Check(seen->Requests().empty() && client.ReplayUploads() == 0, "no hooks, no replay traffic");
+  }
+}
+
 int main() {
   TestNames();
   TestBaseUrl();
@@ -477,6 +617,8 @@ int main() {
   TestPostScores();
   TestRetryDelay();
   TestClient();
+  TestPutReplay();
+  TestReplayClient();
   std::printf("\n%s: %d failure(s)\n", g_failures ? "ONLINE TESTS FAILED" : "ONLINE TESTS OK", g_failures);
   return g_failures ? 1 : 0;
 }

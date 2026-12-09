@@ -10,6 +10,8 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
+#include <vector>
 
 // The friends leaderboard: a small HTTPS API (see the server's README). Nothing here touches the runtime, so the
 // whole file is covered by tests\online_tests.cpp with a fake transport.
@@ -34,7 +36,10 @@ std::map<std::string, std::string> ParseFlatJson(std::string_view json);
 struct HttpRequest {
   std::string method;  // GET, POST, PUT
   std::string url;
-  std::string body;  // JSON, empty for none
+  std::string body;  // JSON unless content_type says otherwise, empty for none
+  std::string content_type = "application/json";  // of the body
+  std::string accept = "application/json";
+  std::vector<std::pair<std::string, std::string>> headers;  // further headers, e.g. {"X-Score", "123"}
   std::string bearer;
   int timeout_ms = 8000;
   std::string if_none_match;  // an ETag from an earlier answer, empty for none
@@ -145,6 +150,18 @@ enum class UploadResult {
 UploadResult PostScores(HttpTransport& transport, const std::string& base_url, const std::string& token,
                         const std::map<uint32_t, int64_t>& scores, std::string* message = nullptr);
 
+enum class ReplayUploadResult {
+  kOk,
+  kRetry,     // no connection, a busy or failing server: try again later
+  kSkip,      // the server will not take this file now (another score on the board, not a valid replay): leave it, go on
+  kRejected,  // the server refuses this token; trying again cannot help
+};
+
+// Sends the replay file of one mode (PUT /v1/replay/<view>). `score` is the score in the file's header; the server
+// accepts the file only while it holds exactly that score for the player.
+ReplayUploadResult PutReplay(HttpTransport& transport, const std::string& base_url, const std::string& token,
+                             uint32_t view, int64_t score, const std::string& file, std::string* message = nullptr);
+
 // A short, plain sentence for the launcher.
 std::string DescribeError(AccountError error);
 
@@ -158,13 +175,27 @@ struct ClientConfig {
   std::string token;
 };
 
+// A saved replay that has not been uploaded yet.
+struct PendingReplay {
+  uint32_t view = 0;
+  int64_t score = 0;  // the score in the file's header
+  std::string file;   // the bytes of the .gw2r file
+};
+
+// How the client finds its replays. Both run on the worker thread.
+struct ReplayHooks {
+  std::function<std::vector<PendingReplay>()> pending;       // the saved replays the server has not taken yet
+  std::function<void(uint32_t view, int64_t score)> sent;    // the server took this one
+};
+
 struct ClientTiming {
   int first_retry_ms = 15000;
   int max_retry_ms = 15 * 60 * 1000;
 };
 
 // Uploads the scores the snapshot returns whenever they may have changed: once at start, then after every
-// ScoresChanged(). The server keeps only the better value, so an upload is safe to repeat. A server that cannot be
+// ScoresChanged(). The server keeps only the better value, so an upload is safe to repeat. After the scores the
+// saved replays follow (ReplayHooks), so a replay never reaches the server before the score it belongs to. A server that cannot be
 // reached is retried with growing pauses; a rejected token ends the uploads for this run. The game's threads only
 // ever call ScoresChanged(), which never blocks on the network.
 class OnlineClient {
@@ -174,7 +205,7 @@ class OnlineClient {
 
   // `on_uploaded` runs on the worker thread after every upload the server accepted.
   OnlineClient(ClientConfig config, std::unique_ptr<HttpTransport> transport, Snapshot snapshot, Log log,
-               ClientTiming timing = {}, std::function<void()> on_uploaded = {});
+               ClientTiming timing = {}, std::function<void()> on_uploaded = {}, ReplayHooks replays = {});
   ~OnlineClient();
   OnlineClient(const OnlineClient&) = delete;
   OnlineClient& operator=(const OnlineClient&) = delete;
@@ -184,6 +215,7 @@ class OnlineClient {
   // For tests and diagnostics.
   bool Rejected() const;
   int Uploads() const;
+  int ReplayUploads() const;
 
  private:
   void Run();
@@ -194,6 +226,7 @@ class OnlineClient {
   Log log_;
   ClientTiming timing_;
   std::function<void()> on_uploaded_;
+  ReplayHooks replays_;
 
   mutable std::mutex mutex_;
   std::condition_variable wake_;
@@ -202,6 +235,7 @@ class OnlineClient {
   bool nudged_ = false;
   bool rejected_ = false;
   int uploads_ = 0;
+  int replay_uploads_ = 0;
   std::thread worker_;
 };
 
