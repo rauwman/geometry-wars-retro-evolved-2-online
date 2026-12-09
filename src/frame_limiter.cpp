@@ -13,6 +13,7 @@
 #include <rex/hook.h>
 
 #include "crash_report.h"
+#include "replay_round.h"
 #include "guest_memory.h"
 #include "visual_interpolation.h"
 
@@ -38,6 +39,8 @@ struct GameDeltaState {
   SimulationPacer pacer;
   bool gated = false;
   bool modified = false;
+  // Replay round: real time not yet turned into steps (the round runs fixed steps of the game's own length).
+  double round_remainder = 0.0;
 };
 
 GameDeltaState g_delta;
@@ -120,7 +123,13 @@ void SetGated(GameDeltaState& state, uint8_t* base, bool gated) {
 
 void SetReplayRoundActive(bool active) {
   if (g_replay_round.exchange(active) != active) {
-    REXLOG_INFO("Replay: frame rate {}", active ? "held at the original 60 Hz" : "back to the configured rate");
+    {
+      std::lock_guard lock(g_delta_mutex);
+      g_delta.round_remainder = 0.0;
+      g_delta.previous_simulation.reset();
+    }
+    REXLOG_INFO("Replay: the round runs fixed steps of the game's own length ({})",
+                active ? "started" : "ended");
   }
 }
 
@@ -132,24 +141,10 @@ bool InSimulationTick() {
   return t_in_simulation;
 }
 
-// Replay diagnostics: a run that records or replays a round holds 60 Hz from its first frame, menus included. Holding
-// it only from XSessionStart, or from flow state 1 (start requested), still started the round two simulation steps late
-// at 144 (measured 07.12.): something before the round depends on the frame rate.
-bool ReplayRun() {
-  static const bool enabled = [] {
-    const char* record = std::getenv("GW2_REPLAY_ROUND_RECORD");
-    const char* play = std::getenv("GW2_REPLAY_ROUND_PLAY");
-    const bool on = (record && *record) || (play && *play);
-    if (on) {
-      REXLOG_INFO("Replay: the whole run holds the original 60 Hz");
-    }
-    return on;
-  }();
-  return enabled;
-}
-
+// A round that is recorded or replayed no longer changes the frame rate: it runs fixed simulation steps of the game's
+// own length (BeginSimulationTick), so the drawn rate can be anything.
 int RunningFrameRate() {
-  return ReplayRun() || g_replay_round.load(std::memory_order_relaxed) ? kFrameRateDefault : ConfiguredFrameRate();
+  return ConfiguredFrameRate();
 }
 
 void PaceGuestFrame() {
@@ -170,7 +165,7 @@ void SyncGameDelta(uint8_t* base, LimiterClock::time_point now) {
   if (state.gated) {
     return;
   }
-  if (ReplayFixedStep() || ReplayRun() || g_replay_round.load(std::memory_order_relaxed)) {
+  if (ReplayFixedStep() || g_replay_round.load(std::memory_order_relaxed)) {
     state.previous_frame = now;
     state.clock.Reset();
     if (state.modified) {
@@ -209,6 +204,12 @@ bool BeginSimulationTick(uint8_t* base, LimiterClock::time_point now) {
   if (!CaptureOriginal(state, base)) {
     return true;
   }
+  // A replay round starts inside a frame, so the step written for that frame can still be in place: without this the
+  // first step of the round would run with it (measured at 30: 1/30 instead of the game's 1/60).
+  if (g_replay_round.load(std::memory_order_relaxed) && state.modified) {
+    StoreBE32(base, kGameDeltaAddress, *state.original_bits);
+    state.modified = false;
+  }
   const int fps = RunningFrameRate();
   SetGated(state, base, GatesSimulation(fps));
   if (!state.gated) {
@@ -224,6 +225,20 @@ bool BeginSimulationTick(uint8_t* base, LimiterClock::time_point now) {
   }
   const double interval = std::chrono::duration<double>(now - *state.previous_simulation).count();
   state.previous_simulation = now;
+  if (ReplayFixedStep() || g_replay_round.load(std::memory_order_relaxed)) {
+    // Fixed steps: never a longer step and never two in one frame. A slow frame makes the game run slower for a
+    // moment (as on the console); at most two steps of lag are kept.
+    state.round_remainder = std::min(state.round_remainder + interval, 2.0 * original);
+    if (state.round_remainder < original * (1.0 - kEarlyStepShare)) {
+      return false;
+    }
+    state.round_remainder -= original;
+    if (state.modified) {
+      StoreBE32(base, kGameDeltaAddress, *state.original_bits);
+      state.modified = false;
+    }
+    return true;
+  }
   double delta = original;
   if (!state.pacer.Tick(interval, original, delta)) {
     return false;
@@ -235,6 +250,9 @@ bool BeginSimulationTick(uint8_t* base, LimiterClock::time_point now) {
 
 double SimulationRemainder() {
   std::lock_guard lock(g_delta_mutex);
+  if (g_replay_round.load(std::memory_order_relaxed)) {
+    return g_delta.round_remainder;
+  }
   return g_delta.pacer.remainder();
 }
 
@@ -282,6 +300,7 @@ REX_EXTERN(__imp__sub_820366A0);
 REX_HOOK_RAW(sub_820366A0) {
   if (gw2::BeginSimulationTick(base, gw2::LimiterClock::now())) {
     gw2::g_simulation_ticks.fetch_add(1, std::memory_order_relaxed);
+    gw2::replay::OnSimulationTick(base);
     gw2::t_in_simulation = true;
     __imp__sub_820366A0(ctx, base);
     gw2::t_in_simulation = false;

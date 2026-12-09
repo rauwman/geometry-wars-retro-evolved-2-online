@@ -42,6 +42,8 @@ $OnlineExe = Join-Path $OutDir 'online_tests.exe'
 $OnlineBoardExe = Join-Path $OutDir 'online_board_tests.exe'
 $ProfileNameExe = Join-Path $OutDir 'profile_name_tests.exe'
 $ProfileSyncExe = Join-Path $OutDir 'profile_sync_tests.exe'
+$AccountDataExe = Join-Path $OutDir 'account_data_tests.exe'
+$ReplayFileExe = Join-Path $OutDir 'replay_file_tests.exe'
 $AdapterExe = Join-Path $OutDir 'graphics_adapter_tests.exe'
 $AspectExe = Join-Path $OutDir 'aspect_ratio_tests.exe'
 $UpdateExe = Join-Path $OutDir 'update_tests.exe'
@@ -138,6 +140,9 @@ try {
         (Join-Path $Root 'tests\profile_sync_tests.cpp') -o $ProfileSyncExe
     if ($LASTEXITCODE) { throw "Test build failed ($LASTEXITCODE)" }
     & $ClangXX -std=c++23 -O1 -Wall -Wextra -I (Join-Path $Root 'src') `
+        (Join-Path $Root 'tests\account_data_tests.cpp') -o $AccountDataExe
+    if ($LASTEXITCODE) { throw "Test build failed ($LASTEXITCODE)" }
+    & $ClangXX -std=c++23 -O1 -Wall -Wextra -I (Join-Path $Root 'src') `
         (Join-Path $Root 'tests\graphics_adapter_tests.cpp') (Join-Path $Root 'src\graphics_adapters.cpp') `
         -ladvapi32 -ldxgi -ld3d12 -o $AdapterExe
     if ($LASTEXITCODE) { throw "Test build failed ($LASTEXITCODE)" }
@@ -145,6 +150,9 @@ try {
         (Join-Path $Root 'tests\aspect_ratio_tests.cpp') -o $AspectExe
     if ($LASTEXITCODE) { throw "Test build failed ($LASTEXITCODE)" }
     & $Clang -std=c11 -O1 -c (Join-Path $Root 'src\updater\third_party\miniz\miniz.c') -o (Join-Path $OutDir 'miniz.obj')
+    if ($LASTEXITCODE) { throw "Test build failed ($LASTEXITCODE)" }
+    & $ClangXX -std=c++23 -O1 -Wall -Wextra -I (Join-Path $Root 'src') `
+        (Join-Path $Root 'tests\replay_file_tests.cpp') (Join-Path $Root 'src\replay_file.cpp') (Join-Path $OutDir 'miniz.obj') -o $ReplayFileExe
     if ($LASTEXITCODE) { throw "Test build failed ($LASTEXITCODE)" }
     & $ClangXX -std=c++23 -O1 -Wall -Wextra -I (Join-Path $Root 'src') `
         $SrcDirDefine `
@@ -200,6 +208,10 @@ if ($LASTEXITCODE) { throw "Online board tests failed ($LASTEXITCODE)" }
 if ($LASTEXITCODE) { throw "Profile name tests failed ($LASTEXITCODE)" }
 & $ProfileSyncExe
 if ($LASTEXITCODE) { throw "Profile sync tests failed ($LASTEXITCODE)" }
+& $AccountDataExe
+if ($LASTEXITCODE) { throw "Account data tests failed ($LASTEXITCODE)" }
+& $ReplayFileExe
+if ($LASTEXITCODE) { throw "Replay file tests failed ($LASTEXITCODE)" }
 & $AdapterExe
 if ($LASTEXITCODE) { throw "Graphics card tests failed ($LASTEXITCODE)" }
 & $AspectExe

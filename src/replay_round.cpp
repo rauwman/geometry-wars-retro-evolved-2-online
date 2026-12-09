@@ -1,11 +1,19 @@
-// Replay diagnostics for one round: the game's XSessionStart and XSessionEnd mark where a round begins and ends.
+// Replay diagnostics for one round: from the game's round setup (sub_82033148) to its XSessionEnd.
 //
-//   GW2_REPLAY_ROUND_RECORD=<file>  records user 0's pad state for every read between XSessionStart and XSessionEnd,
+//   GW2_REPLAY_ROUND_RECORD=<file>  records user 0's pad state for every step from the round setup to XSessionEnd,
 //                                   and the watched guest memory next to it.
 //   GW2_REPLAY_ROUND_PLAY=<file>    answers those reads from the file instead of the pad and writes
 //                                   <file>.trace-<unix time>.csv in the same format.
+//   Lines "#voice <step>" in the file: in that step the Sequence mode's announcement was over.
 //   GW2_REPLAY_TRACE=<addr:len>[,...]   guest memory to log per read (hex address; over 128 bytes: an FNV-1a hash).
-//   GW2_REPLAY_SEED=<number>        the seed the random number generator gets at XSessionStart (default 12345 here).
+//   GW2_REPLAY_JITTER=1              test only (with PLAY): the live pads are scrambled before the replay replaces them.
+//   GW2_REPLAY_SYNTH=<1|2|3>          test only (with RECORD): invented pad input. 1: from the step number. 2: from the
+//                                   real time like a player's, with two presses of Start (pause and resume). 3: like 2 but the pad is
+//                                   unplugged (read result 1167) for steps 600-699, then Start to resume.
+//
+//   The file has one row per simulation step (not per pad read), so it does not depend on the drawn frame rate; the
+//   round runs fixed steps of the game's own length.
+//   GW2_REPLAY_SEED=<number>        the seed the random number generator gets at the round setup (default 12345 here).
 //   GW2_REPLAY_ROUND_SKIP=<n>       let the first n rounds of the run pass untouched (default 0), so a later round can
 //                                   be recorded; the replay of it can then start in a fresh run with skip 0.
 //   GW2_REPLAY_PERTURB_RAND=<n>     test only: the C runtime rand() always returns n during the round.
@@ -31,12 +39,18 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
+#include <filesystem>
 #include <fstream>
+#include <optional>
+#include <random>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -47,11 +61,14 @@
 
 #include "frame_limiter.h"
 #include "guest_memory.h"
+#include "replay_file.h"
 
 namespace {
 
 constexpr uint32_t kRandomState = 0x821A1E28;  // the Mersenne Twister the game seeds in sub_82037C20
 constexpr uint32_t kStateButtons = 4;
+constexpr uint32_t kButtonBack = 0x0020;
+constexpr uint32_t kNotConnected = 1167;  // ERROR_DEVICE_NOT_CONNECTED
 constexpr uint32_t kStateLeftTrigger = 6;
 constexpr uint32_t kStateRightTrigger = 7;
 constexpr uint32_t kStateThumbLX = 8;
@@ -84,6 +101,9 @@ class RoundDiag {
       exit_ = true;
       exit_reads_ = std::string(exit_after) == "end" ? 0 : std::strtoull(exit_after, nullptr, 0);
     }
+    if (const char* jitter = std::getenv("GW2_REPLAY_JITTER"); jitter && *jitter >= '1') { jitter_ = true; jitter_control_ = *jitter == '2'; }
+    if (const char* save = std::getenv("GW2_REPLAY_SAVE"); save && *save == '1') save_enabled_ = true;
+    if (const char* synth = std::getenv("GW2_REPLAY_SYNTH"); synth && *synth) synth_ = std::atoi(synth);
     const char* skip = std::getenv("GW2_REPLAY_ROUND_SKIP");
     if (skip && *skip) skip_ = static_cast<uint32_t>(std::strtoul(skip, nullptr, 0));
     const char* perturb = std::getenv("GW2_REPLAY_PERTURB_RAND");
@@ -108,6 +128,32 @@ class RoundDiag {
 
   bool enabled() const { return mode_ != Mode::kOff; }
 
+  // The folder the replays of the signed-in account go to. Only with GW2_REPLAY_SAVE=1 for now (development gate).
+  void ConfigureSave(const std::filesystem::path& dir) {
+    std::lock_guard lock(mutex_);
+    if (!save_enabled_ || dir.empty()) return;
+    save_dir_ = dir;
+    prod_ = true;
+    if (mode_ == Mode::kOff) mode_ = Mode::kRecord;  // from now on every read before a round is remembered too
+    REXLOG_INFO("Replay: rounds are recorded, a new record is saved to {}", dir.string());
+  }
+
+  // The game wrote a new best score for a mode: the replay of that round, if it has one, is saved.
+  void NewBest(uint32_t view, uint32_t score) {
+    std::lock_guard lock(mutex_);
+    if (!prod_) return;
+    new_best_ = std::make_pair(view, score);
+    TrySave();
+  }
+
+  // The host's options menu would pause the running round at a step the file does not know.
+  bool OptionsMenuAllowed() {
+    std::lock_guard lock(mutex_);
+    if (!active_ || !base_) return true;
+    return gw2::LoadBE32(base_, kFlowStateAddress) != 2;
+  }
+  bool Playing() const { return mode_ == Mode::kPlay; }
+
   // The game's rand(): during a handled round it is answered here. Returns false when the original should run.
   bool RoundRand(PPCContext& ctx) {
     if (!own_rand_.load(std::memory_order_relaxed)) return false;
@@ -121,7 +167,9 @@ class RoundDiag {
     return true;
   }
 
-  // XSessionStart: the round begins. Reseed first, so the whole round draws the same numbers.
+  // The round setup (sub_82033148) is about to run: the anchor of a round. It runs inside one frame of the main loop,
+  // before that frame's simulation step, at every frame rate. XSessionStart comes some frames later, which is a
+  // different number of steps at every rate, and the spawn director has drawn from the generator by then.
   void Start(PPCContext& ctx, uint8_t* base, void (*reseed)(PPCContext&, uint8_t*)) {
     std::lock_guard lock(mutex_);
     if (mode_ == Mode::kOff || started_) return;
@@ -130,20 +178,39 @@ class RoundDiag {
       REXLOG_INFO("Round replay: round {} passes untouched", seen_);
       return;
     }
+    if (mode_ == Mode::kRecord && prod_) {
+      const int rate = gw2::RunningFrameRate();
+      if (rate == gw2::kFrameRateUnlimited || rate == 30) {
+        if (!rate_logged_) REXLOG_INFO("Replay: this frame rate ({}) is not recorded", rate);
+        rate_logged_ = true;
+        return;
+      }
+      if (path_.empty()) seed_ = std::random_device{}();
+      finished_.reset();
+      new_best_.reset();
+      mem_rows_.clear();
+      voice_rec_.clear();
+      tainted_ = false;
+      start_utc_ = static_cast<int64_t>(std::time(nullptr));
+    }
     started_ = true;
+    base_ = base;
     std::string name = path_;
     if (mode_ == Mode::kPlay) name += ".trace-" + std::to_string(static_cast<long long>(std::time(nullptr))) + ".csv";
-    out_ = std::fopen(name.c_str(), "wb");
-    if (!out_) {
-      REXLOG_ERROR("Round replay: cannot write {}", name);
-      mode_ = Mode::kOff;
-      return;
+    if (!path_.empty()) {
+      out_ = std::fopen(name.c_str(), "wb");
+      if (!out_) {
+        REXLOG_ERROR("Round replay: cannot write {}", name);
+        mode_ = Mode::kOff;
+        started_ = false;
+        return;
+      }
     }
     PPCContext local = ctx;
     local.r3.u64 = kRandomState;
     local.r4.u64 = seed_;
     reseed(local, base);
-    Header();
+    if (out_) Header();
     active_ = true;
     gw2::SetReplayRoundActive(true);
     rand_calls_ = 0;
@@ -151,9 +218,16 @@ class RoundDiag {
     own_rand_ = true;
     if (perturb_) REXLOG_INFO("Round replay: rand() answers {} for this round (GW2_REPLAY_PERTURB_RAND)", perturb_value_);
     next_ = 0;
+    if (mode_ == Mode::kPlay && pad_state_) {
+      // The first simulation step follows in this frame and sees the pad read made before the round started (the
+      // game keeps it in its pad object): replace it with row 0 of the file.
+      const Row first = PlayRow(0);
+      if (jitter_) { PPCContext scratch = ctx; Scramble(scratch, base, pad_state_, 0); }
+      ApplyToPadObject(base, pad_state_, first);
+    }
+    round_start_ = std::chrono::steady_clock::now();
     start_ticks_ = gw2::SimulationTicks();
-    REXLOG_INFO("Round replay: XSessionStart {} the simulation update, at simulation tick {}",
-                gw2::InSimulationTick() ? "inside" : "outside", start_ticks_);
+    REXLOG_INFO("Round replay: round setup at simulation tick {}", start_ticks_);
     REXLOG_INFO("Round replay: {} started, random generator reseeded with {}",
                 mode_ == Mode::kRecord ? "recording" : "playback", seed_);
   }
@@ -171,68 +245,323 @@ class RoundDiag {
       std::fclose(out_);
       out_ = nullptr;
     }
-    REXLOG_INFO("Round replay: round ended after {} reads", next_);
-    mode_ = Mode::kOff;  // one round per run
+    REXLOG_INFO("Round replay: round ended after {} simulation steps", next_);
+    if (prod_ && mode_ == Mode::kRecord) {
+      FinishRound();
+      if (path_.empty()) started_ = false;  // the next round is recorded too
+    }
+    if (!(prod_ && path_.empty())) mode_ = Mode::kOff;  // a test run handles one round
     if (exit_) QuitForTest("the round ended");
   }
 
+  // One row per simulation step. Reads happen once per drawn frame, before the step; the step sees the last read.
+  // Record: that read is remembered (also before the round starts, because the first step can follow a read made
+  // before the round setup). Play: every read of the round is answered with the row of the next step.
   void Input(PPCContext& ctx, uint8_t* base, uint32_t user, uint32_t state) {
     std::lock_guard lock(mutex_);
-    if (!active_ || !state || user != 0) return;
-    if (next_ < 30) {
-      REXLOG_INFO("Round replay: read {} after {} simulation ticks of the round", next_,
+    if (!state) return;
+    if (mode_ == Mode::kPlay) {
+      // Playback owns the pads: whatever the player does is dropped, except the abort button (Back), which is only
+      // noted here for whoever runs the playback to act on.
+      if (ctx.r3.u32 == 0 && (gw2::LoadBE16(base, state + kStateButtons) & kButtonBack) && !abort_requested_.exchange(true)) {
+        REXLOG_INFO("Round replay: abort requested (Back pressed on pad {})", user);
+      }
+      if (jitter_ && active_) Scramble(ctx, base, state, user);
+      if (active_ && user != 0) {
+        Apply(ctx, base, state, Row{kNotConnected});  // pads 2-4 do not exist during a replayed round
+        return;
+      }
+    }
+    if (user != 0) {
+      if (mode_ == Mode::kRecord && active_ && ctx.r3.u32 == 0 && !tainted_) {
+        tainted_ = true;  // a second pad plays: this round is not saved until several pads are supported and tested
+        REXLOG_INFO("Replay: pad {} is connected during the round, this round gets no replay", user);
+      }
+      return;
+    }
+    pad_state_ = state;
+    if (mode_ == Mode::kRecord) {
+      if (!active_) {
+        pending_ = Capture(ctx, base, state);
+        return;
+      }
+      // One sample per simulation step: every read until that step runs gets the same answer, so the game's per-frame
+      // logic (button edges, pause) sees in the recording exactly what it will see in the playback.
+      if (latched_step_ != next_) {
+        latched_step_ = next_;
+        pending_ = synth_ == 1 ? SynthRow(next_) : synth_ >= 2 ? LiveSynthRow() : Capture(ctx, base, state);
+      }
+      Apply(ctx, base, state, pending_);
+      return;
+    }
+    if (!active_ || mode_ != Mode::kPlay) return;
+    if (jitter_control_) return;
+    Apply(ctx, base, state, PlayRow(next_));
+  }
+
+  // XSessionStart, for the log only: how many steps after the anchor it came.
+  void SessionStarted() {
+    std::lock_guard lock(mutex_);
+    if (active_) REXLOG_INFO("Round replay: XSessionStart after {} simulation steps of the round", next_);
+  }
+
+  // The running round's own per-frame function counts the end-of-round countdown down by one time step per drawn
+  // frame. Returns whether this frame may count: only the first one after a simulation step.
+  bool CountdownMayRun() {
+    std::lock_guard lock(mutex_);
+    if (!active_) return true;
+    if (next_ == countdown_step_) return false;
+    countdown_step_ = next_;
+    return true;
+  }
+
+  // The flow state machine's per-frame function counts two button locks (0x821993E0, 0x821993E4) down by one per drawn
+  // frame. Returns whether this frame may count them: during a round only the first one after a simulation step.
+  bool FrameMayCount() {
+    std::lock_guard lock(mutex_);
+    if (!active_) return true;
+    if (next_ == frame_step_) return false;
+    frame_step_ = next_;
+    return true;
+  }
+
+  // The progress of the announcement the Sequence mode waits for; the game goes on once it is over one half. The
+  // recording notes the step in which that happened, the playback answers from that note instead of the audio engine.
+  double VoiceProgress(double live) {
+    std::lock_guard lock(mutex_);
+    if (!active_ || !next_) return live;
+    const uint64_t step = next_ - 1;
+    if (mode_ == Mode::kPlay) return voice_steps_.count(step) ? 1.0 : 0.0;
+    if (live > 0.5) {
+      if (out_) std::fprintf(out_, "#voice %llu\n", static_cast<unsigned long long>(step));
+      voice_rec_.insert(step);
+    }
+    return live;
+  }
+
+  // The simulation is about to run one step.
+  void Tick(uint8_t* base) {
+    std::lock_guard lock(mutex_);
+    if (!active_) return;
+    const Row row = mode_ == Mode::kPlay ? PlayRow(next_) : pending_;
+    if (next_ < 8) {
+      REXLOG_INFO("Round replay: simulation step {} of the round (total ticks {})", next_,
                   gw2::SimulationTicks() - start_ticks_);
     }
-    Row row;
-    if (mode_ == Mode::kPlay) {
-      if (next_ < rows_.size()) {
-        row = rows_[next_];
-        last_ = row;
+    if (out_) Write(base, row);
+    if (prod_ && mode_ == Mode::kRecord && !tainted_) {
+      if (mem_rows_.size() >= gw2::replay_file::kMaxSteps) {
+        tainted_ = true;  // longer than the format allows
       } else {
-        row = last_;
-        row.buttons = 0;
-        row.lt = row.rt = row.lx = row.ly = row.rx = row.ry = 0;
-        row.result = 0;
-        if (!ended_) {
-          ended_ = true;
-          REXLOG_INFO("Round replay: the recording ended after {} reads, answering with a neutral pad.", rows_.size());
-        }
-      }
-      if (row.result == 0) {
-        gw2::StoreBE32(base, state, row.packet);
-        gw2::StoreBE<uint16_t>(base, state + kStateButtons, static_cast<uint16_t>(row.buttons));
-        base[state + kStateLeftTrigger] = static_cast<uint8_t>(row.lt);
-        base[state + kStateRightTrigger] = static_cast<uint8_t>(row.rt);
-        gw2::StoreBE<uint16_t>(base, state + kStateThumbLX, static_cast<uint16_t>(row.lx));
-        gw2::StoreBE<uint16_t>(base, state + kStateThumbLY, static_cast<uint16_t>(row.ly));
-        gw2::StoreBE<uint16_t>(base, state + kStateThumbRX, static_cast<uint16_t>(row.rx));
-        gw2::StoreBE<uint16_t>(base, state + kStateThumbRY, static_cast<uint16_t>(row.ry));
-      }
-      ctx.r3.u64 = row.result;
-    } else {
-      row.result = ctx.r3.u32;
-      if (row.result == 0) {
-        row.packet = gw2::LoadBE32(base, state);
-        row.buttons = gw2::LoadBE16(base, state + kStateButtons);
-        row.lt = base[state + kStateLeftTrigger];
-        row.rt = base[state + kStateRightTrigger];
-        row.lx = static_cast<int16_t>(gw2::LoadBE16(base, state + kStateThumbLX));
-        row.ly = static_cast<int16_t>(gw2::LoadBE16(base, state + kStateThumbLY));
-        row.rx = static_cast<int16_t>(gw2::LoadBE16(base, state + kStateThumbRX));
-        row.ry = static_cast<int16_t>(gw2::LoadBE16(base, state + kStateThumbRY));
+        mem_rows_.push_back(ToPadRow(row));
       }
     }
-    Write(base, row);
     next_++;
     if (exit_ && exit_reads_ && next_ >= exit_reads_) {
       if (out_) std::fclose(out_);
       out_ = nullptr;
-      QuitForTest("GW2_REPLAY_EXIT reads reached");
+      QuitForTest("GW2_REPLAY_EXIT steps reached");
     }
   }
 
+ public:
  private:
   enum class Mode { kOff, kRecord, kPlay };
+
+  static constexpr uint32_t kFlowStateAddress = 0x821993F0;
+
+  static gw2::replay_file::PadRow ToPadRow(const Row& row) {
+    gw2::replay_file::PadRow out;
+    out.result = row.result;
+    if (row.result == 0) {
+      out.buttons = static_cast<uint16_t>(row.buttons);
+      out.lt = static_cast<uint8_t>(row.lt);
+      out.rt = static_cast<uint8_t>(row.rt);
+      out.lx = static_cast<int16_t>(row.lx);
+      out.ly = static_cast<int16_t>(row.ly);
+      out.rx = static_cast<int16_t>(row.rx);
+      out.ry = static_cast<int16_t>(row.ry);
+    }
+    return out;
+  }
+
+  // The round just ended (XSessionEnd): keep it as a replay candidate until the game reports its score.
+  void FinishRound() {
+    if (tainted_ || mem_rows_.empty() || !base_) {
+      REXLOG_INFO("Replay: this round is not kept{}", tainted_ ? " (not replayable)" : "");
+      finished_.reset();
+      return;
+    }
+    gw2::replay_file::Replay r;
+    r.game_build = gw2::replay::kEngineRevision;
+    r.mode = static_cast<uint8_t>(gw2::LoadBE32(base_, kModeAddress));
+    r.seed = seed_;
+    r.start_utc = start_utc_;
+    r.end_utc = static_cast<int64_t>(std::time(nullptr));
+    const auto real = std::chrono::steady_clock::now() - round_start_;
+    r.real_ms = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(real).count());
+    {
+      const time_t start = static_cast<time_t>(start_utc_);
+      std::tm local{};
+#if defined(_WIN32)
+      localtime_s(&local, &start);
+      long zone = 0, dst_bias = 0;
+      _get_timezone(&zone);  // seconds west of UTC
+      _get_dstbias(&dst_bias);
+      r.utc_offset_minutes = static_cast<int16_t>((-zone - (local.tm_isdst > 0 ? dst_bias : 0)) / 60);
+#else
+      localtime_r(&start, &local);
+      r.utc_offset_minutes = static_cast<int16_t>(local.tm_gmtoff / 60);
+#endif
+    }
+#ifdef GW2_PORT_VERSION
+    r.client_version = GW2_PORT_VERSION;
+#else
+    r.client_version = "dev";
+#endif
+    if (r.real_ms > 2ull * mem_rows_.size() * 1000 / 60) r.flags |= gw2::replay_file::kFlagSlow;
+    r.pads.push_back(mem_rows_);
+    r.voice_steps.assign(voice_rec_.begin(), voice_rec_.end());
+    finished_ = std::move(r);
+    TrySave();
+  }
+
+  // A finished round and a new best for its mode are both known: write the file (the old replay of the mode goes).
+  void TrySave() {
+    if (!finished_ || !new_best_ || finished_->mode != new_best_->first) return;
+    finished_->score = new_best_->second;
+    std::vector<uint8_t> bytes;
+    std::string why;
+    if (!gw2::replay_file::Encode(*finished_, &bytes, &why)) {
+      REXLOG_WARN("Replay: the round of mode {} was not saved: {}", finished_->mode, why);
+    } else {
+      std::error_code ec;
+      std::filesystem::create_directories(save_dir_, ec);
+      const auto target = save_dir_ / (std::to_string(finished_->mode) + ".gw2r");
+      const auto temp = save_dir_ / (std::to_string(finished_->mode) + ".gw2r.tmp");
+      bool ok = false;
+      {
+        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        ok = out.good();
+      }
+      if (ok) {
+        std::filesystem::rename(temp, target, ec);
+        ok = !ec;
+      }
+      if (ok) {
+        REXLOG_INFO("Replay: saved {} ({} steps, {} bytes, score {})", target.string(), finished_->steps(), bytes.size(),
+                    finished_->score);
+      } else {
+        REXLOG_WARN("Replay: could not write {}", target.string());
+        std::filesystem::remove(temp, ec);
+      }
+    }
+    finished_.reset();
+    new_best_.reset();
+  }
+
+  static constexpr uint32_t kModeAddress = 0x8219D254;
+
+  static Row Capture(PPCContext& ctx, uint8_t* base, uint32_t state) {
+    Row row;
+    row.result = ctx.r3.u32;
+    if (row.result == 0) {
+      row.packet = gw2::LoadBE32(base, state);
+      row.buttons = gw2::LoadBE16(base, state + kStateButtons);
+      row.lt = base[state + kStateLeftTrigger];
+      row.rt = base[state + kStateRightTrigger];
+      row.lx = static_cast<int16_t>(gw2::LoadBE16(base, state + kStateThumbLX));
+      row.ly = static_cast<int16_t>(gw2::LoadBE16(base, state + kStateThumbLY));
+      row.rx = static_cast<int16_t>(gw2::LoadBE16(base, state + kStateThumbRX));
+      row.ry = static_cast<int16_t>(gw2::LoadBE16(base, state + kStateThumbRY));
+    }
+    return row;
+  }
+
+  static void Apply(PPCContext& ctx, uint8_t* base, uint32_t state, const Row& row) {
+    if (row.result == 0) {
+      gw2::StoreBE32(base, state, row.packet);
+      gw2::StoreBE<uint16_t>(base, state + kStateButtons, static_cast<uint16_t>(row.buttons));
+      base[state + kStateLeftTrigger] = static_cast<uint8_t>(row.lt);
+      base[state + kStateRightTrigger] = static_cast<uint8_t>(row.rt);
+      gw2::StoreBE<uint16_t>(base, state + kStateThumbLX, static_cast<uint16_t>(row.lx));
+      gw2::StoreBE<uint16_t>(base, state + kStateThumbLY, static_cast<uint16_t>(row.ly));
+      gw2::StoreBE<uint16_t>(base, state + kStateThumbRX, static_cast<uint16_t>(row.rx));
+      gw2::StoreBE<uint16_t>(base, state + kStateThumbRY, static_cast<uint16_t>(row.ry));
+    }
+    ctx.r3.u64 = row.result;
+  }
+
+  // Test only (GW2_REPLAY_JITTER=1, playback): a player who wiggles every stick and button, never Back.
+  void Scramble(PPCContext& ctx, uint8_t* base, uint32_t state, uint32_t user) {
+    ctx.r3.u64 = 0;
+    jitter_state_ = jitter_state_ * 1664525u + 1013904223u + user;
+    const uint32_t r = jitter_state_;
+    gw2::StoreBE32(base, state, r);
+    gw2::StoreBE<uint16_t>(base, state + kStateButtons, static_cast<uint16_t>((r >> 3) & 0xF3DF));
+    base[state + kStateLeftTrigger] = static_cast<uint8_t>(r >> 5);
+    base[state + kStateRightTrigger] = static_cast<uint8_t>(r >> 9);
+    gw2::StoreBE<uint16_t>(base, state + kStateThumbLX, static_cast<uint16_t>(r >> 1));
+    gw2::StoreBE<uint16_t>(base, state + kStateThumbLY, static_cast<uint16_t>(r >> 7));
+    gw2::StoreBE<uint16_t>(base, state + kStateThumbRX, static_cast<uint16_t>(r >> 11));
+    gw2::StoreBE<uint16_t>(base, state + kStateThumbRY, static_cast<uint16_t>(r >> 13));
+    base[state - 4] = 1;
+  }
+
+  // Writes a row into the game's pad object (state at +8, "connected" byte at +4) outside of a read.
+  static void ApplyToPadObject(uint8_t* base, uint32_t state, const Row& row) {
+    PPCContext unused{};
+    unused.r3.u64 = row.result;
+    base[state - 4] = row.result == 0 ? 1 : 0;
+    Apply(unused, base, state, row);
+    if (row.result != 0) std::memset(base + state, 0, 16);
+  }
+
+  // Test only (GW2_REPLAY_SYNTH=1 with RECORD): invented pad input from the step number, so a test needs no player.
+  static Row SynthRow(uint64_t k) {
+    Row row;
+    row.packet = static_cast<uint32_t>(k + 1);
+    row.buttons = ((k / 200) % 4 == 1 ? 0x0200 : 0) | ((k / 500) % 3 == 2 ? 0x0100 : 0);
+    row.lt = k % 700 >= 690 ? 255 : 0;  // a short pull now and then (bomb)
+    row.rt = k % 1100 >= 1090 ? 255 : 0;
+    row.lx = static_cast<int>(20000.0 * std::sin(k * 0.05));
+    row.ly = static_cast<int>(20000.0 * std::cos(k * 0.037));
+    row.rx = static_cast<int>(25000.0 * std::sin(k * 0.11));
+    row.ry = static_cast<int>(25000.0 * std::cos(k * 0.13));
+    return row;
+  }
+
+  // Test only (GW2_REPLAY_SYNTH=2): input that follows the real time and changes between any two frames.
+  Row LiveSynthRow() {
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - round_start_).count();
+    const uint64_t k = static_cast<uint64_t>(seconds * 60.0);
+    Row row = SynthRow(k);
+    row.packet = ++live_packet_;
+    if (synth_ == 3) {  // pad unplugged for steps 600-699, then Start to resume
+      if (k >= 600 && k < 700) row.result = 1167;  // ERROR_DEVICE_NOT_CONNECTED
+      if (k >= 900 && k < 910) row.buttons |= 0x0010;
+    } else if ((k >= 600 && k < 610) || (k >= 900 && k < 910)) {
+      row.buttons |= 0x0010;  // Start
+    }
+    return row;
+  }
+
+  Row PlayRow(uint64_t k) {
+    if (k < rows_.size()) {
+      last_ = rows_[k];
+      return last_;
+    }
+    Row row = last_;
+    row.buttons = 0;
+    row.lt = row.rt = row.lx = row.ly = row.rx = row.ry = 0;
+    row.result = 0;
+    if (!ended_) {
+      ended_ = true;
+      REXLOG_INFO("Round replay: the recording ended after {} steps, answering with a neutral pad.", rows_.size());
+    }
+    return row;
+  }
 
   // Test only (GW2_REPLAY_EXIT): a hard exit like closing the window, after the trace file is closed.
   [[noreturn]] void QuitForTest(const char* why) {
@@ -261,7 +590,34 @@ class RoundDiag {
     std::fflush(out_);
   }
 
+  bool LoadFile(const char* path) {
+    std::ifstream file(path, std::ios::binary);
+    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    gw2::replay_file::Replay r;
+    std::string why;
+    if (!gw2::replay_file::Decode(bytes, &r, &why)) {
+      REXLOG_ERROR("Round replay: {} is not a usable replay: {}", path, why);
+      return false;
+    }
+    seed_ = r.seed;
+    uint32_t packet = 0;
+    for (const gw2::replay_file::PadRow& p : r.pads[0]) {
+      Row row;
+      row.result = p.result;
+      row.packet = ++packet;  // the file has no packet counter
+      row.buttons = p.buttons;
+      row.lt = p.lt; row.rt = p.rt; row.lx = p.lx; row.ly = p.ly; row.rx = p.rx; row.ry = p.ry;
+      rows_.push_back(row);
+    }
+    voice_steps_.insert(r.voice_steps.begin(), r.voice_steps.end());
+    REXLOG_INFO("Round replay: {} steps read from {} (mode {}, build {}, client {}, score {}, seed {})", rows_.size(), path,
+                r.mode, r.game_build, r.client_version, r.score, r.seed);
+    return true;
+  }
+
   bool Load(const char* path) {
+    const std::string name(path);
+    if (name.size() > 5 && name.compare(name.size() - 5, 5, ".gw2r") == 0) return LoadFile(path);
     std::ifstream in(path);
     if (!in) {
       REXLOG_ERROR("Round replay: cannot read {}", path);
@@ -269,6 +625,7 @@ class RoundDiag {
     }
     std::string line;
     while (std::getline(in, line)) {
+      if (unsigned long long step = 0; std::sscanf(line.c_str(), "#voice %llu", &step) == 1) voice_steps_.insert(step);
       if (line.empty() || line[0] == '#') continue;
       unsigned long long n = 0, tick = 0;
       unsigned result = 0, packet = 0, buttons = 0;
@@ -316,16 +673,42 @@ class RoundDiag {
   std::string path_;
   std::vector<Window> windows_;
   std::vector<Row> rows_;
+  std::set<uint64_t> voice_steps_;
   Row last_;
+  Row pending_;
+  int synth_ = 0;
+  uint64_t latched_step_ = UINT64_MAX;
+  uint64_t frame_step_ = 0;
+  uint32_t live_packet_ = 0;
+  std::chrono::steady_clock::time_point round_start_;
   uint32_t seed_ = 12345;
   uint32_t skip_ = 0;
   uint32_t seen_ = 0;
   uint64_t next_ = 0;
+  uint64_t countdown_step_ = 0;
   uint64_t start_ticks_ = 0;
   bool exit_ = false;
   uint64_t exit_reads_ = 0;
   bool started_ = false;
   bool active_ = false;
+  bool jitter_ = false;
+  bool jitter_control_ = false;  // GW2_REPLAY_JITTER=2: negative control, the replay does not replace the pad
+  uint32_t jitter_state_ = 1;
+  // The saved replay of a new record (GW2_REPLAY_SAVE=1 and a signed-in account, see ConfigureSave): the round is kept
+  // in memory and written when the game reports a new best for its mode.
+  bool save_enabled_ = false;
+  bool prod_ = false;
+  bool tainted_ = false;  // the round cannot be replayed (a second pad, ...): no file
+  bool rate_logged_ = false;
+  const uint8_t* base_ = nullptr;
+  std::filesystem::path save_dir_;
+  std::vector<gw2::replay_file::PadRow> mem_rows_;
+  std::set<uint64_t> voice_rec_;
+  int64_t start_utc_ = 0;
+  std::optional<gw2::replay_file::Replay> finished_;
+  std::optional<std::pair<uint32_t, uint32_t>> new_best_;  // view, score
+  uint32_t pad_state_ = 0;  // the game's pad object state buffer of user 0 (last read)
+  std::atomic<bool> abort_requested_{false};
   bool ended_ = false;
   bool perturb_ = false;
   uint32_t perturb_value_ = 0;
@@ -350,6 +733,9 @@ namespace {
 class Autostart {
  public:
   Autostart() {
+    if (const char* skip = std::getenv("GW2_REPLAY_ROUND_SKIP"); skip && *skip) {
+      rounds_to_pass_ = static_cast<uint32_t>(std::strtoul(skip, nullptr, 0));
+    }
     if (const char* direct = std::getenv("GW2_REPLAY_DIRECTSTART"); direct && *direct) {
       std::string mode(direct);
       for (char& c : mode) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -394,6 +780,20 @@ class Autostart {
   void Poll(PPCContext& ctx, uint8_t* base, uint32_t user, uint32_t state) {
     if (!armed_ || user != 0 || !state) return;
     const uint32_t flow = gw2::LoadBE32(base, kFlowState);
+    if (flow != 0 && rounds_to_pass_ > 0) {
+      // A round that is only passed: a connected pad that does nothing, so it ends by itself.
+      in_passed_round_ = true;
+      ctx.r3.u64 = 0;
+      gw2::StoreBE32(base, state, ++packet_);
+      for (uint32_t i = 4; i < 16; i++) base[state + i] = 0;
+      return;
+    }
+    if (in_passed_round_) {
+      in_passed_round_ = false;
+      rounds_to_pass_--;
+      after_round_ = true;
+      REXLOG_INFO("Autostart: a passed round is over, {} more to pass", rounds_to_pass_);
+    }
     if (flow != 0) {
       armed_ = false;
       REXLOG_INFO("Autostart: flow state {} after {} reads, pad handed back; mode variable 0x8219D254 = {}", flow,
@@ -403,7 +803,10 @@ class Autostart {
     reads_++;
     const int32_t active = static_cast<int32_t>(gw2::LoadBE32(base, kActivePad));
     uint16_t buttons = 0;
-    if (active < 0 || active > 3) {
+    if (after_round_) {
+      // The screens after a round: tap A about once a second until the next round starts.
+      if (reads_ % 90 < kHold) buttons = kButtonA;
+    } else if (active < 0 || active > 3) {
       menu_reads_ = 0;
       if (reads_ % 60 < kHold) buttons = kButtonA;  // intro and title screen
     } else {
@@ -471,6 +874,9 @@ class Autostart {
 
   bool armed_ = false;
   uint32_t direct_setup_ = 0;
+  uint32_t rounds_to_pass_ = 0;
+  bool in_passed_round_ = false;
+  bool after_round_ = false;
   std::vector<uint16_t> moves_;
   uint64_t reads_ = 0;
   uint32_t menu_reads_ = 0;
@@ -499,10 +905,53 @@ namespace {
 void Reseed(PPCContext& ctx, uint8_t* base) { __imp__sub_82030010(ctx, base); }
 }  // namespace
 
-// XSessionStart(session, ...): the game starts a round.
+// The round setup of the flow state machine (state 1): sets up the mode and the spawn director, then state 2.
+REX_EXTERN(__imp__sub_82033148);
+REX_HOOK_RAW(sub_82033148) {
+  Diag().Start(ctx, base, &Reseed);
+  __imp__sub_82033148(ctx, base);
+}
+
+// XSessionStart(session, ...)
 REX_HOOK_RAW(sub_820E87B0) {
   __imp__sub_820E87B0(ctx, base);
-  Diag().Start(ctx, base, &Reseed);
+  Diag().SessionStarted();
+}
+
+// The flow state machine, once per frame. See FrameMayCount.
+REX_EXTERN(__imp__sub_82033E18);
+REX_HOOK_RAW(sub_82033E18) {
+  if (Diag().FrameMayCount()) {
+    __imp__sub_82033E18(ctx, base);
+    return;
+  }
+  constexpr uint32_t kLocks[] = {0x821993E0, 0x821993E4};
+  int32_t before[2];
+  for (int i = 0; i < 2; i++) before[i] = static_cast<int32_t>(gw2::LoadBE32(base, kLocks[i]));
+  __imp__sub_82033E18(ctx, base);
+  for (int i = 0; i < 2; i++) {
+    const int32_t after = static_cast<int32_t>(gw2::LoadBE32(base, kLocks[i]));
+    if (before[i] > 0 && after == before[i] - 1) {
+      gw2::StoreBE32(base, kLocks[i], static_cast<uint32_t>(before[i]));  // only counted: undo
+    } else if (after > before[i]) {
+      gw2::StoreBE32(base, kLocks[i], static_cast<uint32_t>(after + 1));  // set and counted in this frame: undo
+    }
+  }
+}
+
+// The per-frame function of a running round (state 2). Its only use of the time step (0x8219D280) is the countdown
+// that ends the round; frames without a new simulation step get a step of zero.
+REX_EXTERN(__imp__sub_820336D8);
+REX_HOOK_RAW(sub_820336D8) {
+  constexpr uint32_t kTimeStep = 0x8219D280;
+  if (Diag().CountdownMayRun()) {
+    __imp__sub_820336D8(ctx, base);
+    return;
+  }
+  const uint32_t step = gw2::LoadBE32(base, kTimeStep);
+  gw2::StoreBE32(base, kTimeStep, 0);
+  __imp__sub_820336D8(ctx, base);
+  gw2::StoreBE32(base, kTimeStep, step);
 }
 
 // XSessionEnd(session, ...): the round is over.
@@ -517,11 +966,31 @@ REX_HOOK_RAW(sub_8212FBB8) {
   __imp__sub_8212FBB8(ctx, base);
 }
 
+// The Sequence mode (sub_8203A4F0) waits for its voice announcement: this asks the audio engine, whose thread runs
+// on real time. See VoiceProgress.
+REX_EXTERN(__imp__sub_82078520);
+REX_HOOK_RAW(sub_82078520) {
+  __imp__sub_82078520(ctx, base);
+  if (Diag().enabled()) ctx.f1.f64 = Diag().VoiceProgress(ctx.f1.f64);
+}
+
 namespace gw2::replay {
 
 void ObserveGuestInput(PPCContext& ctx, uint8_t* base, uint32_t user, uint32_t state) {
   AutoStart().Poll(ctx, base, user, state);
   if (Diag().enabled()) Diag().Input(ctx, base, user, state);
+}
+
+bool PlaybackActive() { return Diag().Playing(); }
+
+void ConfigureSave(const std::filesystem::path& dir) { Diag().ConfigureSave(dir); }
+
+void OnNewBest(uint32_t view, uint32_t score) { Diag().NewBest(view, score); }
+
+bool OptionsMenuAllowed() { return Diag().OptionsMenuAllowed(); }
+
+void OnSimulationTick(uint8_t* base) {
+  if (Diag().enabled()) Diag().Tick(base);
 }
 
 }  // namespace gw2::replay

@@ -220,11 +220,11 @@ double HostPresentRate();
 // The frame rate to run at (see EffectiveFrameRate).
 int ConfiguredFrameRate();
 
-// While a round is recorded or replayed, the game runs its original 60 Hz path with the game's own time step, whatever
-// rate is set: one input read per simulation step at 60 is the case that replays exactly on every screen.
+// While a round is recorded or replayed, the simulation runs fixed steps of the game's own length (never a longer
+// step, never two in one frame), whatever rate is drawn.
 void SetReplayRoundActive(bool active);
 
-// The frame rate the pacing uses now: ConfiguredFrameRate(), or 60 during a replay round.
+// The frame rate the pacing uses now: ConfiguredFrameRate().
 int RunningFrameRate();
 
 // Replay diagnostics: how many times the game's simulation update has run, and whether the calling thread is inside it.

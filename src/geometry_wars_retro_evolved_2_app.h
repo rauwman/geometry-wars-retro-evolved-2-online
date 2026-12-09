@@ -31,6 +31,8 @@
 #include "launcher_settings.h"
 #include "live_fix.h"
 #include "profile_name.h"
+#include "account_data.h"
+#include "replay_round.h"
 #include "profile_sync.h"
 #include "log_filter.h"
 #include "log_path.h"
@@ -237,8 +239,12 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
     auto* kernel = runtime()->kernel_state();
     const auto* profile = kernel ? kernel->user_profile() : nullptr;
     if (!profile) return;
+    PrepareAccountData(kernel);
+    if (const std::string account = ActiveAccount(); !account.empty()) {
+      gw2::replay::ConfigureSave(gw2::AccountReplayDir(LiveDir(kernel), account));
+    }
     gw2::live::Install({
-        .stats_file = gw2::StatsFilePath(std::filesystem::absolute(user_data_root()), kernel->title_id()),
+        .stats_file = StatsFileForAccount(kernel),
         .user = {profile->xuid(), profile->name()},
         .bridge = {
             .open_achievements = [this] { app_context().CallInUIThreadDeferred([this] { OpenAchievements(); }); },
@@ -327,6 +333,43 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
     ReXApp::LaunchModule();
   }
 
+  // The signed-in online account's name, empty when playing offline (or when the name cannot be a folder).
+  std::string ActiveAccount() const {
+    const std::string name = settings_->Get(gw2::kOnlineNameKey);
+    if (name.empty() || settings_->Get(gw2::kOnlineTokenKey).empty() || !gw2::AccountNameIsSafe(name)) return {};
+    return name;
+  }
+
+  std::filesystem::path LiveDir(rex::system::KernelState* kernel) const {
+    return gw2::StatsFilePath(std::filesystem::absolute(user_data_root()), kernel->title_id()).parent_path();
+  }
+
+  // Scores and progress belong to the account that played them. The first account takes over the installation's
+  // existing data, every later account starts empty. Runs once per start, before the stats file is loaded and before
+  // the game reads its profile.
+  void PrepareAccountData(rex::system::KernelState* kernel) {
+    if (account_prepared_ || !kernel) return;
+    account_prepared_ = true;
+    const std::string account = ActiveAccount();
+    if (account.empty()) return;
+    const auto live_dir = LiveDir(kernel);
+    const auto claim = gw2::ClaimInstallationData(live_dir, live_dir.parent_path() / "profile", account);
+    if (claim.took_over_now) {
+      REXLOG_INFO("Online: \"{}\" is the first account here and took over the existing scores and progress ({} progress file(s))",
+                  account, claim.progress_files);
+    } else if (!claim.first_account) {
+      REXLOG_INFO("Online: \"{}\" is not the first account here, it starts with its own empty scores and progress", account);
+    }
+  }
+
+  std::filesystem::path StatsFileForAccount(rex::system::KernelState* kernel) const {
+    const std::string account = ActiveAccount();
+    if (account.empty()) return gw2::StatsFilePath(std::filesystem::absolute(user_data_root()), kernel->title_id());
+    return gw2::AccountStatsFile(LiveDir(kernel), account);
+  }
+
+  bool account_prepared_ = false;
+
   // The game shows the profile's name under the menus. The profile is the runtime's fixed "User"; with an online
   // account its name becomes the online name.
   void ShowOnlineNameInGame() {
@@ -336,17 +379,9 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
     }
     auto* kernel = runtime() ? runtime()->kernel_state() : nullptr;
     const auto* profile = kernel ? kernel->user_profile() : nullptr;
-    // The runtime keeps the game's progress in a folder named after the profile. Before the name changes, the folder
-    // of the new name receives the newest progress of any name, so a new or renamed account keeps playing where
-    // this installation left off.
-    if (kernel) {
-      // <user data>/<title id>/profile, next to the <title id>/live folder of the scores.
-      const auto profile_root =
-          gw2::StatsFilePath(std::filesystem::absolute(user_data_root()), kernel->title_id()).parent_path().parent_path() /
-          "profile";
-      const int shared = gw2::SharePlayerProgress(profile_root, name);
-      if (shared > 0) REXLOG_INFO("Online: the game's progress was carried over to \"{}\" ({} file(s))", name, shared);
-    }
+    // The runtime keeps the game's progress in a folder named after the profile, so each account has its own.
+    // The first account to sign in takes over what this installation already had (see account_data.h).
+    if (kernel) PrepareAccountData(kernel);
     if (!gw2::SetProfileName(profile, name)) {
       REXLOG_WARN("Online: the game's profile name could not be changed to \"{}\"", name);
     }
@@ -364,7 +399,7 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
     gw2::AttachOptionsMenu(
         window(), imgui_drawer(),
         {.settings = settings_.get(),
-         .can_open = [this] { return !achievements_; },
+         .can_open = [this] { return !achievements_ && gw2::replay::OptionsMenuAllowed(); },
          .set_system_ui = [this](bool open) {
            if (auto* kernel = runtime() ? runtime()->kernel_state() : nullptr) {
              kernel->BroadcastNotification(kXNotificationSystemUI, open ? 1 : 0);

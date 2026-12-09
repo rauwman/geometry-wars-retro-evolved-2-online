@@ -213,8 +213,12 @@ REX_HOOK_RAW(sub_820E88F8) {
   online::OnlineClient* client = services->client.load(std::memory_order_acquire);
   bool clean_changed = false;
   for (const ScoreWrite& write : ParseScoreWrites(base, views, view_count)) {
-    if (services->stats.Record(xuid, write.view, write.score) == RecordResult::kNotSaved) {
+    const RecordResult recorded = services->stats.Record(xuid, write.view, write.score);
+    if (recorded == RecordResult::kNotSaved) {
       REXLOG_WARN("New best score in view {} kept in memory: the stats file could not be written", write.view);
+    }
+    if (recorded != RecordResult::kUnchanged && write.score > 0 && write.score <= UINT32_MAX) {
+      gw2::replay::OnNewBest(write.view, static_cast<uint32_t>(write.score));
     }
     if (client && services->clean.Record(xuid, write.view, write.score) != RecordResult::kUnchanged) {
       clean_changed = true;
@@ -311,6 +315,8 @@ REX_HOOK_RAW(sub_82094B60) {
   const uint32_t user = ctx.r3.u32;
   const uint32_t state = ctx.r4.u32;
   __imp__sub_82094B60(ctx, base);
+  // The game's input is what it sees after the filter, so the replay samples after it and, during a playback,
+  // replaces it without the filter getting a say (no options menu or overlay from the player's pad).
+  if (!gw2::replay::PlaybackActive()) FilterGuestInput(ctx, base, user, state);
   gw2::replay::ObserveGuestInput(ctx, base, user, state);
-  FilterGuestInput(ctx, base, user, state);
 }
