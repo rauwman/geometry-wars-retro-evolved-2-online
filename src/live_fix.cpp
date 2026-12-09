@@ -85,9 +85,10 @@ bool CreateStatsEnumerator(PPCContext& ctx, uint8_t* base, StatsQuery::Kind kind
   Services* services = Active();
   if (!services || ctx.r3.u32 != 0) return false;
   if (LogQuery()) {
-    REXLOG_INFO("Leaderboard query: {} pivot {} rows {} views {}",
+    REXLOG_INFO("Leaderboard query: {} pivot {} rows {} views {} (first view id {})",
                 kind == StatsQuery::Kind::kRanked ? "by rank" : "around xuid",
-                kind == StatsQuery::Kind::kRanked ? ctx.r4.u32 : ctx.r4.u64, ctx.r5.u32, ctx.r6.u32);
+                kind == StatsQuery::Kind::kRanked ? ctx.r4.u32 : ctx.r4.u64, ctx.r5.u32, ctx.r6.u32,
+                ctx.r6.u32 && ctx.r7.u32 ? LoadBE32(base, ctx.r7.u32) : 0xFFFFFFFFu);
   }
 
   const bool ranked = kind == StatsQuery::Kind::kRanked;
@@ -345,8 +346,9 @@ REX_HOOK_RAW(sub_820955D0) {
   __imp__sub_820955D0(ctx, base);
   Services* services = Active();
   if (services && LogQuery()) {
-    REXLOG_INFO("Leaderboard read: {} xuid(s), {} view(s), buffer {} bytes, results {}", xuid_count, spec_count,
-                size_ptr ? LoadBE32(base, size_ptr) : 0, results ? "given" : "none");
+    REXLOG_INFO("Leaderboard read: {} xuid(s), {} view(s), buffer {} bytes, results {}, first view id {}", xuid_count,
+                spec_count, size_ptr ? LoadBE32(base, size_ptr) : 0, results ? "given" : "none",
+                spec_count && specs ? LoadBE32(base, specs) : 0xFFFFFFFFu);
   }
   if (services && !results && size_ptr && xuid_count > 1 && spec_count && spec_count <= kMaxSpecs &&
       Succeeded(ctx, base, overlapped)) {

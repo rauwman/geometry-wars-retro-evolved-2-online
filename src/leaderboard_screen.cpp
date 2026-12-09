@@ -170,17 +170,18 @@ REX_HOOK_RAW(sub_82094DF0) {
 // What the game keeps about its leaderboard screen (found 09.12.2026 from the handlers sub_8208AAB8 (open) and
 // sub_8208AB80 (the screen's update, run every frame while the board is open), and from A calling the gamer card with
 // the selected row's player):
-//   0x821EB534 view the board shows          0x821EB548 byte: the filter flag the open handler got as r5
+//   0x821EB5B4 view the board shows          0x821EB5C8 byte: the filter flag the open handler got as r5
 //   0x821EB5C4 number of rows                0x821EB5C0 selected row
 //   0x821EA128 rows, 40 bytes each, the player's 64-bit id first (the server's 16 hex digits as a number)
 namespace {
 
-constexpr uint32_t kBoardView = 0x821EB534;
-constexpr uint32_t kBoardFilter = 0x821EB548;
+constexpr uint32_t kBoardView = 0x821EB5B4;
+constexpr uint32_t kBoardFilter = 0x821EB5C8;
 constexpr uint32_t kRowCount = 0x821EB5C4;
 constexpr uint32_t kSelectedRow = 0x821EB5C0;
 constexpr uint32_t kRows = 0x821EA128;
 constexpr uint32_t kRowSize = 40;
+constexpr uint32_t kActivePad = 0x821993DC;
 constexpr uint16_t kButtonY = 0x8000;
 constexpr auto kOpenWindow = std::chrono::milliseconds(300);  // the update ran this recently: the board is open
 
@@ -204,7 +205,13 @@ Stage g_stage = Stage::kIdle;  // guest input thread only
 bool g_y_down = false;
 uint32_t g_return_view = 0;
 uint8_t g_return_filter = 0;
+uint32_t g_return_pad = 0;  // the game's active pad (0x821993DC) when Y was pressed; -1 means "nobody signed in" to the game
 uint32_t g_wait_reads = 0;
+
+// The board screen counts its views in the order of the mode menu (Deadline, King, Evolved, Pacifism, Waves, Sequence); the
+// stats views, the replay files and the server use the mode numbers (0 Deadline, 1 Evolved, 2 Sequence, 3 Waves, 4 Pacifism,
+// 5 King). Hypothesis from one hand test (Pacifism board showed 3), to be confirmed with the "first view id" of the read.
+constexpr uint32_t kModeOfBoardView[6] = {0, 5, 1, 4, 3, 2};
 
 std::string HexId(uint64_t id) {
   char text[20];
@@ -274,6 +281,7 @@ void OnPad(PPCContext& ctx, uint8_t* base, uint32_t user, uint32_t state) {
       if (id == 0 || view >= 6) return;
       g_return_view = view;
       g_return_filter = base[kBoardFilter];
+      g_return_pad = gw2::LoadBE32(base, kActivePad);
       {
         std::lock_guard lock(g_fetch.mutex);
         g_fetch.done = false;
@@ -281,8 +289,12 @@ void OnPad(PPCContext& ctx, uint8_t* base, uint32_t user, uint32_t state) {
         g_fetch.file.clear();
       }
       g_stage = Stage::kFetching;
-      REXLOG_INFO("Leaderboard: Y on row {} of {}, player {} view {}: fetching the replay", selected, rows, HexId(id), view);
-      std::thread([id, view] {
+      REXLOG_INFO("Leaderboard: Y on row {} of {}, player {} board view {} = mode {}: fetching the replay", selected, rows,
+                  HexId(id), view, kModeOfBoardView[view]);
+      REXLOG_INFO("Leaderboard: words at 0x821EB530..0x821EB544: {:08X} {:08X} {:08X} {:08X} {:08X} {:08X}",
+                  gw2::LoadBE32(base, kBoardView - 4), gw2::LoadBE32(base, kBoardView), gw2::LoadBE32(base, kBoardView + 4),
+                  gw2::LoadBE32(base, kBoardView + 8), gw2::LoadBE32(base, kBoardView + 12), gw2::LoadBE32(base, kBoardView + 16));
+      std::thread([id, view = kModeOfBoardView[view]] {
         std::string file, why;
         // GW2_LB_FAKE_REPLAY=<file.gw2r>: play this file for every row (test only, no server needed).
         const char* fake = std::getenv("GW2_LB_FAKE_REPLAY");
@@ -336,9 +348,15 @@ void OnPad(PPCContext& ctx, uint8_t* base, uint32_t user, uint32_t state) {
       g_wait_reads = 0;
       return;
     case Stage::kReturnWait: {
-      // The round is over and the menu is back: open the board of that mode again, as the game's own handler does.
+      // The round is over and the menu is back: open the board again, as the game's own handler does. The game resets its
+      // active pad (0x821993DC) when the round ends; with -1 the open handler's sign-in check fails and the board shows
+      // "please sign in to Xbox Live", so the pad is put back first (hand test 09.12.).
       if (++g_wait_reads < 30 || gw2::LoadBE32(base, 0x821993F0) != 0) return;
       g_stage = Stage::kIdle;
+      const uint32_t pad_now = gw2::LoadBE32(base, kActivePad);
+      REXLOG_INFO("Leaderboard: active pad before the replay {}, now {}", static_cast<int32_t>(g_return_pad),
+                  static_cast<int32_t>(pad_now));
+      if (pad_now != g_return_pad) gw2::StoreBE<uint32_t>(base, kActivePad, g_return_pad);
       PPCContext call = ctx;
       call.r3.u64 = g_return_view;
       call.r4.u64 = 0x8208D408;
