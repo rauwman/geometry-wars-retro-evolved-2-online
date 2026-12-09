@@ -36,6 +36,11 @@ struct OnlineParams {
 };
 void ConfigureOnline(const OnlineParams& params);
 
+// Downloads the replay of the player the game knows as `game_xuid` (its own id for the signed-in player, the server's id
+// as a number for everybody else, see online_board.cpp) for the mode `view`. Blocks on the network:
+// never call it from a game thread. False when there is none (or no connection); `why` says which.
+bool FetchReplay(uint64_t game_xuid, uint32_t view, std::string* file, std::string* why);
+
 // Set while the achievements overlay is up: the game's controller input stays neutral, and B closes
 // the overlay without the game seeing that press.
 void SetAchievementsModal(bool modal);

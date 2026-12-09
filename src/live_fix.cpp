@@ -147,6 +147,9 @@ void Install(InstallParams params) {
   g_services.store(services, std::memory_order_release);
 }
 
+std::string g_replay_url;    // set once by ConfigureOnline before the game starts
+std::string g_replay_token;
+
 void ConfigureOnline(const OnlineParams& params) {
   Services* services = Active();
   if (!services) return;
@@ -157,6 +160,8 @@ void ConfigureOnline(const OnlineParams& params) {
     REXLOG_WARN("Online: the server address is not usable, scores stay on this PC");
     return;
   }
+  g_replay_url = url;
+  g_replay_token = params.token;
   const uint64_t xuid = services->board.user().xuid;
   const auto log = [](const std::string& line) { REXLOG_INFO("Online: {}", line); };
   auto* cache = new online::BoardCache({url, params.token}, online::MakeSystemTransport(), log);
@@ -175,6 +180,37 @@ void ConfigureOnline(const OnlineParams& params) {
   services->source.store(remote, std::memory_order_release);
   services->client.store(client, std::memory_order_release);
   REXLOG_INFO("Online: signed in as \"{}\"", params.name);
+}
+
+bool FetchReplay(uint64_t game_xuid, uint32_t view, std::string* file, std::string* why) {
+  Services* services = Active();
+  online::BoardCache* cache = services ? services->cache.load(std::memory_order_acquire) : nullptr;
+  if (!services || !cache || g_replay_url.empty()) {
+    *why = "offline";
+    return false;
+  }
+  std::string xuid;
+  if (game_xuid == services->board.user().xuid) {
+    // The signed-in player's own row carries the game's local id; the server knows the player by its own.
+    const auto boards = cache->Snapshot();
+    if (!boards || boards->me.empty()) {
+      *why = "the server has not named this player yet";
+      return false;
+    }
+    xuid = boards->me;
+  } else {
+    char text[20];
+    std::snprintf(text, sizeof(text), "%016llX", static_cast<unsigned long long>(game_xuid));
+    xuid = text;
+  }
+  const auto transport = online::MakeSystemTransport();
+  online::FetchedReplay fetched = online::GetReplay(*transport, g_replay_url, g_replay_token, xuid, view);
+  if (fetched.result != online::ReplayFetch::kOk) {
+    *why = fetched.result == online::ReplayFetch::kMissing ? "no replay" : fetched.message;
+    return false;
+  }
+  *file = std::move(fetched.file);
+  return true;
 }
 
 void SetAchievementsModal(bool modal) {

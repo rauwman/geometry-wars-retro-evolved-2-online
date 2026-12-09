@@ -62,6 +62,7 @@
 
 #include "frame_limiter.h"
 #include "guest_memory.h"
+#include "leaderboard_screen.h"
 #include "replay_file.h"
 
 namespace {
@@ -305,10 +306,10 @@ class RoundDiag {
     std::lock_guard lock(mutex_);
     if (!state) return;
     if (mode_ == Mode::kPlay) {
-      // Playback owns the pads: whatever the player does is dropped, except the abort button (Back), which is only
+      // Playback owns the pads: whatever the player does is dropped, except the abort buttons (Back and B), which is only
       // noted here for whoever runs the playback to act on.
-      if (ctx.r3.u32 == 0 && (gw2::LoadBE16(base, state + kStateButtons) & kButtonBack) && !abort_requested_.exchange(true)) {
-        REXLOG_INFO("Round replay: abort requested (Back pressed on pad {})", user);
+      if (ctx.r3.u32 == 0 && (gw2::LoadBE16(base, state + kStateButtons) & (kButtonBack | 0x2000)) && !abort_requested_.exchange(true)) {
+        REXLOG_INFO("Round replay: abort requested (Back or B pressed on pad {})", user);
       }
       if (jitter_ && active_) Scramble(ctx, base, state, user);
       if (active_ && user != 0) {
@@ -855,13 +856,13 @@ class Autostart {
     for (char& c : mode) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     if (mode.rfind("keys:", 0) == 0) {
       // GW2_REPLAY_AUTOSTART=keys:down,down,a : taps these buttons in the main menu, one after the other (test only,
-      // to reach a screen without a hand on the pad: up down left right a b x y start back lb rb l3 r3).
+      // to reach a screen without a hand on the pad: up down left right a b x y start back lb rb l3 r3; "wait" taps nothing for one step).
       static const struct {
         const char* name;
         uint16_t mask;
       } kKeys[] = {{"up", 0x0001}, {"down", 0x0002}, {"left", 0x0004}, {"right", 0x0008}, {"start", 0x0010}, {"back", 0x0020},
                    {"l3", 0x0040}, {"r3", 0x0080},   {"lb", 0x0100},   {"rb", 0x0200},    {"a", 0x1000},     {"b", 0x2000},
-                   {"x", 0x4000},  {"y", 0x8000}};
+                   {"x", 0x4000},  {"y", 0x8000},     {"wait", 0}};
       std::stringstream list(mode.substr(5));
       std::string item;
       while (std::getline(list, item, ',')) {
@@ -1253,6 +1254,7 @@ namespace gw2::replay {
 void ObserveGuestInput(PPCContext& ctx, uint8_t* base, uint32_t user, uint32_t state) {
   AutoStart().Poll(ctx, base, user, state);
   TheViewer().Poll(ctx, base, user, state);
+  gw2::leaderboard::OnPad(ctx, base, user, state);
   if (Diag().enabled()) Diag().Input(ctx, base, user, state);
 }
 
