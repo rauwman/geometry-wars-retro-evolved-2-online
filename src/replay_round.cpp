@@ -929,14 +929,10 @@ REX_HOOK_RAW(sub_82033E18) {
   int32_t before[2];
   for (int i = 0; i < 2; i++) before[i] = static_cast<int32_t>(gw2::LoadBE32(base, kLocks[i]));
   __imp__sub_82033E18(ctx, base);
-  for (int i = 0; i < 2; i++) {
-    const int32_t after = static_cast<int32_t>(gw2::LoadBE32(base, kLocks[i]));
-    if (before[i] > 0 && after == before[i] - 1) {
-      gw2::StoreBE32(base, kLocks[i], static_cast<uint32_t>(before[i]));  // only counted: undo
-    } else if (after > before[i]) {
-      gw2::StoreBE32(base, kLocks[i], static_cast<uint32_t>(after + 1));  // set and counted in this frame: undo
-    }
-  }
+  // A frame without a step leaves both locks as they were: counting them is undone, and so is setting them. The
+  // first frame after a step already did both for this step; at 60 Hz there is no second frame that could arm a
+  // lock one step early (the locks are exclusive: one armed while the other has run out).
+  for (int i = 0; i < 2; i++) gw2::StoreBE32(base, kLocks[i], static_cast<uint32_t>(before[i]));
 }
 
 // The per-frame function of a running round (state 2). Its only use of the time step (0x8219D280) is the countdown
