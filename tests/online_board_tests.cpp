@@ -76,8 +76,8 @@ static const char kBoards[] = R"({
               {"xuid": "E000000000000004", "name": "Cy"}],
   "views": {
     "0": {"total": 3, "rows": [
-      {"rank": 1, "xuid": "E000000000000001", "name": "Anna", "score": 900},
-      {"rank": 2, "xuid": "E000000000000002", "name": "Zed Tester", "score": 500},
+      {"rank": 1, "xuid": "E000000000000001", "name": "Anna", "score": 900, "replay": true},
+      {"rank": 2, "xuid": "E000000000000002", "name": "Zed Tester", "score": 500, "replay": false},
       {"rank": 3, "xuid": "E000000000000003", "name": "Ben ä", "score": 100}],
       "friends": [
       {"rank": 1, "xuid": "E000000000000001", "name": "Anna", "score": 900},
@@ -137,6 +137,9 @@ static void TestParseBoards() {
             b->views.at(0).rows[2].name == "Ben \xC3\xA4",
         "rows in order with their names");
   Check(b && b->views.at(1).rows.empty(), "an empty view");
+  Check(b && b->views.at(0).rows[0].replay && !b->views.at(0).rows[1].replay && !b->views.at(0).rows[2].replay &&
+            !b->views.at(0).friends[0].replay,
+        "the replay mark: true where the server says so, false when it says false or says nothing");
   Check(!ParseBoards("[]") && !ParseBoards("{}") && !ParseBoards("nonsense"), "not a leaderboard");
   Check(!ParseBoards(R"({"views":{"0":{"total":1,"rows":[{"xuid":"E1","name":"A"}]}}})"), "a row without a score");
   Check(!ParseBoards(R"({"views":{"0":{"total":1,"rows":[{"xuid":"E1","name":"A","score":0}]}}})"),

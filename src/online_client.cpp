@@ -556,6 +556,57 @@ ReplayUploadResult PutReplay(HttpTransport& transport, const std::string& base_u
   return ReplayUploadResult::kSkip;  // 409 (another score on the board), 422 (not a usable replay), 404, ...
 }
 
+namespace {
+// The server's player ids are 16 hex digits; anything else never reaches a request path.
+bool IsServerId(std::string_view id) {
+  if (id.size() != 16) return false;
+  for (const char c : id) {
+    if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f'))) return false;
+  }
+  return true;
+}
+}  // namespace
+
+FetchedReplay GetReplay(HttpTransport& transport, const std::string& base_url, const std::string& token,
+                        std::string_view xuid, uint32_t view) {
+  FetchedReplay out;
+  if (!IsServerId(xuid)) {
+    out.result = ReplayFetch::kMissing;
+    out.message = "not a player id";
+    return out;
+  }
+  HttpRequest request;
+  request.method = "GET";
+  request.url = base_url + "/v1/replay/" + std::string(xuid) + "/" + std::to_string(view);
+  request.bearer = token;
+  request.accept = "*/*";
+  request.timeout_ms = 30000;
+  HttpResponse response = transport.Send(request);
+  if (response.status == 200) {
+    out.result = ReplayFetch::kOk;
+    out.file = std::move(response.body);
+    return out;
+  }
+  out.message = response.status == 0 ? (response.error.empty() ? "no connection" : response.error)
+                                     : "server answered " + std::to_string(response.status);
+  if (response.status == 401) out.result = ReplayFetch::kRejected;
+  else if (response.status == 0 || response.status == 429 || response.status >= 500) out.result = ReplayFetch::kRetry;
+  else out.result = ReplayFetch::kMissing;
+  return out;
+}
+
+ReportResult ReportReplay(HttpTransport& transport, const std::string& base_url, const std::string& token,
+                          std::string_view xuid, uint32_t view, int64_t score) {
+  if (!IsServerId(xuid)) return ReportResult::kStale;
+  const std::string body = "{\"xuid\":\"" + JsonEscape(xuid) + "\",\"view\":" + std::to_string(view) +
+                           ",\"score\":" + std::to_string(score) + "}";
+  const HttpResponse response = transport.Send(AuthorizedPost(base_url, "/v1/replay/report", token, body));
+  if (response.status == 200) return ReportResult::kOk;
+  if (response.status == 401) return ReportResult::kRejected;
+  if (response.status == 0 || response.status == 429 || response.status >= 500) return ReportResult::kRetry;
+  return ReportResult::kStale;  // 404, 409 (replaced since), 422 (your own replay, ...)
+}
+
 OnlineClient::OnlineClient(ClientConfig config, std::unique_ptr<HttpTransport> transport, Snapshot snapshot, Log log,
                            ClientTiming timing, std::function<void()> on_uploaded, ReplayHooks replays)
     : config_(std::move(config)),

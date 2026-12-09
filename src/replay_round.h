@@ -2,6 +2,8 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <span>
+#include <string>
 
 #include <rex/ppc/func.h>
 
@@ -37,5 +39,31 @@ bool PlaybackActive();
 // the pad state of that step is written to (or checked against) the file: one row per simulation step, so the file does
 // not depend on how often the game reads the pad per drawn frame.
 void OnSimulationTick(uint8_t* base);
+
+// -- The viewer: plays a replay (a downloaded record) from the game's menu. Nothing of the viewing player's own is written
+// while it runs, and the writes open again once the game is back in its menu.
+
+struct ViewerResult {
+  bool aborted = false;        // the player ended the playback early
+  uint8_t mode = 0;            // the replay's mode (view id)
+  uint32_t header_score = 0;   // the score in the replay's header
+  int64_t reached_score = -1;  // the score the game wrote at the end of the playback; -1 when it never got that far
+};
+
+enum class ViewStart { kOk, kBusy, kBadFile, kWrongBuild };
+
+// Queues the playback of the bytes of a .gw2r file. The file is checked completely first (reason in *why when it is
+// refused). The round starts at the game's next pad read in its menu (flow state 0, a pad active), so call this while
+// the menu is on screen. Safe to call from any thread.
+ViewStart StartPlayback(std::span<const uint8_t> file, std::string* why);
+
+// True from StartPlayback until the game is back in its menu and the writes are open again.
+bool ViewerBusy();
+
+// The outcome of the last playback, once it is over (one call per playback).
+bool TakeViewerResult(ViewerResult* out);
+
+// The game wrote the score at the end of a playback (the hook that would have recorded it).
+void OnPlaybackScore(uint32_t view, int64_t score);
 
 }  // namespace gw2::replay

@@ -219,6 +219,7 @@ REX_HOOK_RAW(sub_820E88F8) {
   if (gw2::replay::WritesBlocked()) {
     for (const ScoreWrite& write : ParseScoreWrites(base, views, view_count)) {
       REXLOG_INFO("Replay: playback ended with score {} in view {}; nothing is saved", write.score, write.view);
+      gw2::replay::OnPlaybackScore(write.view, write.score);
     }
     return;
   }

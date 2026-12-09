@@ -233,6 +233,7 @@ set(GW2_SOURCES
     src/replay_round.cpp
     src/replay_file.cpp
     src/replay_upload.cpp
+    src/leaderboard_screen.cpp
     src/launcher.cpp
     src/launcher_achievements.cpp
     src/launcher_cvars.cpp

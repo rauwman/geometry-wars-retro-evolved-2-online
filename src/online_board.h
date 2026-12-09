@@ -42,6 +42,7 @@ struct BoardRow {
   std::string name;
   int64_t score = 0;
   uint32_t rank = 0;  // the server's rank in this list; 0 when the server did not say
+  bool replay = false;  // the server has a replay of this score that can be watched (older servers never say)
 };
 
 struct OwnRank {

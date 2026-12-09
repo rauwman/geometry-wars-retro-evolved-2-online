@@ -493,6 +493,57 @@ static void TestPutReplay() {
   Check(result(404) == ReplayUploadResult::kSkip, "anything else in 4xx: skip this file");
 }
 
+static void TestReplayDownloadAndReport() {
+  Section("replay download and report");
+  const std::string file("GW2R\x01\x00 bytes\xFF", 12);
+  {
+    FakeTransport ok([&](const HttpRequest&, int) { return Answer(200, file); });
+    const FetchedReplay got = GetReplay(ok, "https://s", "tok", "E00031F987E6C6C6", 4);
+    const auto sent = ok.Requests();
+    Check(got.result == ReplayFetch::kOk && got.file == file, "the bytes come back untouched");
+    Check(sent.size() == 1 && sent[0].method == "GET" && sent[0].url == "https://s/v1/replay/E00031F987E6C6C6/4" &&
+              sent[0].bearer == "tok" && sent[0].accept == "*/*",
+          "GET /v1/replay/<xuid>/<view> with the account key and any accept");
+  }
+  auto fetch = [&](int status) {
+    FakeTransport t([status](const HttpRequest&, int) { return Answer(status); });
+    return GetReplay(t, "https://s", "tok", "E00031F987E6C6C6", 1).result;
+  };
+  Check(fetch(404) == ReplayFetch::kMissing, "404: no such replay");
+  Check(fetch(0) == ReplayFetch::kRetry && fetch(429) == ReplayFetch::kRetry && fetch(503) == ReplayFetch::kRetry,
+        "no connection, rate limit and server trouble are retried");
+  Check(fetch(401) == ReplayFetch::kRejected, "401: the key is refused");
+  {
+    // Anything that is not a player id never becomes a request.
+    FakeTransport t([](const HttpRequest&, int) { return Answer(200, "x"); });
+    const auto bad = GetReplay(t, "https://s", "tok", "../admin", 1);
+    const auto shortId = GetReplay(t, "https://s", "tok", "E00031F987E6C6", 1);
+    const auto report = ReportReplay(t, "https://s", "tok", "../admin", 1, 5);
+    Check(bad.result == ReplayFetch::kMissing && shortId.result == ReplayFetch::kMissing && t.Requests().empty() &&
+              report == ReportResult::kStale,
+          "a malformed player id sends nothing");
+  }
+
+  {
+    FakeTransport ok([](const HttpRequest&, int) { return Answer(200, "{\"reported\":true}"); });
+    Check(ReportReplay(ok, "https://s", "tok", "E00031F987E6C6C6", 4, 1234567) == ReportResult::kOk, "reported");
+    const auto sent = ok.Requests();
+    Check(sent.size() == 1 && sent[0].method == "POST" && sent[0].url == "https://s/v1/replay/report" &&
+              sent[0].bearer == "tok" &&
+              sent[0].body == "{\"xuid\":\"E00031F987E6C6C6\",\"view\":4,\"score\":1234567}",
+          "POST /v1/replay/report with xuid, view and the watched score");
+  }
+  auto report = [&](int status) {
+    FakeTransport t([status](const HttpRequest&, int) { return Answer(status); });
+    return ReportReplay(t, "https://s", "tok", "E00031F987E6C6C6", 1, 5);
+  };
+  Check(report(409) == ReportResult::kStale && report(404) == ReportResult::kStale && report(422) == ReportResult::kStale,
+        "a replaced replay, a missing one or your own: nothing to report");
+  Check(report(0) == ReportResult::kRetry && report(429) == ReportResult::kRetry && report(500) == ReportResult::kRetry,
+        "network and server trouble are retried");
+  Check(report(401) == ReportResult::kRejected, "401: the key is refused");
+}
+
 static void TestReplayClient() {
   Section("replays in the background upload");
   const ClientConfig config{"https://s", "tok"};
@@ -619,6 +670,7 @@ int main() {
   TestClient();
   TestPutReplay();
   TestReplayClient();
+  TestReplayDownloadAndReport();
   std::printf("\n%s: %d failure(s)\n", g_failures ? "ONLINE TESTS FAILED" : "ONLINE TESTS OK", g_failures);
   return g_failures ? 1 : 0;
 }

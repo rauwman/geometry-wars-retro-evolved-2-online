@@ -196,7 +196,7 @@ uint32_t ClampRank(int64_t value) {
   return value > 0 ? static_cast<uint32_t>(std::min<int64_t>(value, UINT32_MAX)) : 0;
 }
 
-// An array of {xuid, name, score[, rank]}. False when it is not that.
+// An array of {xuid, name, score[, rank][, replay]}. False when it is not that.
 bool ParseRows(const JsonValue& rows, std::vector<BoardRow>& out) {
   if (rows.type != JsonValue::Type::kArray) return false;
   for (const JsonValue& row : rows.items) {
@@ -208,8 +208,10 @@ bool ParseRows(const JsonValue& rows, std::vector<BoardRow>& out) {
       return false;
     }
     const JsonValue* rank = row.Find("rank");
+    const JsonValue* replay = row.Find("replay");
     out.push_back({xuid->text, name->text, score->number,
-                   rank && rank->type == JsonValue::Type::kNumber ? ClampRank(rank->number) : 0});
+                   rank && rank->type == JsonValue::Type::kNumber ? ClampRank(rank->number) : 0,
+                   replay && replay->type == JsonValue::Type::kBool && replay->boolean});
   }
   return true;
 }

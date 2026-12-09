@@ -49,6 +49,7 @@
 #include <fstream>
 #include <optional>
 #include <random>
+#include <span>
 #include <mutex>
 #include <set>
 #include <sstream>
@@ -154,6 +155,40 @@ class RoundDiag {
     return gw2::LoadBE32(base_, kFlowStateAddress) != 2;
   }
   bool Playing() const { return mode_ == Mode::kPlay; }
+
+  // The viewer hands over a replay: the next round setup plays it. Called on the guest thread, not under the lock of
+  // anything the guest code could take.
+  void BeginViewer(const gw2::replay_file::Replay& r) {
+    std::lock_guard lock(mutex_);
+    Adopt(r);
+    last_ = Row{};
+    ended_ = false;
+    next_ = 0;
+    latched_step_ = UINT64_MAX;
+    frame_step_ = 0;
+    countdown_step_ = 0;
+    started_ = false;
+    active_ = false;
+    skip_ = 0;
+    seen_ = 0;
+    path_.clear();
+    abort_requested_ = false;
+    viewer_ = true;
+    viewer_round_ended_ = false;
+    mode_ = Mode::kPlay;
+  }
+  // The viewer round is over and the game is back in its menu: recording (or nothing) goes on, the writes open again.
+  void EndViewer() {
+    std::lock_guard lock(mutex_);
+    viewer_ = false;
+    viewer_round_ended_ = false;
+    started_ = false;
+    mode_ = prod_ ? Mode::kRecord : Mode::kOff;
+    block_writes_ = false;
+  }
+  bool ViewerRoundEnded() const { return viewer_round_ended_.load(std::memory_order_relaxed); }
+  bool AbortRequested() const { return abort_requested_.load(std::memory_order_relaxed); }
+  void RequestAbort() { abort_requested_ = true; }  // test only (GW2_REPLAY_VIEWTEST_ABORT); the pad's Back does the same
   // Once a round is played back, the process writes nothing of the player's: no score, no progress, no upload. The
   // block stays until the process ends (the viewer that starts playbacks clears it when it returns to the menu).
   bool WritesBlocked() const { return block_writes_.load(std::memory_order_relaxed); }
@@ -251,6 +286,10 @@ class RoundDiag {
       out_ = nullptr;
     }
     REXLOG_INFO("Round replay: round ended after {} simulation steps", next_);
+    if (viewer_) {
+      viewer_round_ended_ = true;  // the viewer takes it from here (mode stays "play" until EndViewer)
+      return;
+    }
     if (prod_ && mode_ == Mode::kRecord) {
       FinishRound();
       if (path_.empty()) started_ = false;  // the next round is recorded too
@@ -599,15 +638,10 @@ class RoundDiag {
     std::fflush(out_);
   }
 
-  bool LoadFile(const char* path) {
-    std::ifstream file(path, std::ios::binary);
-    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    gw2::replay_file::Replay r;
-    std::string why;
-    if (!gw2::replay_file::Decode(bytes, &r, &why)) {
-      REXLOG_ERROR("Round replay: {} is not a usable replay: {}", path, why);
-      return false;
-    }
+  // The rows, the voice steps and the seed of a replay become what the playback answers from.
+  void Adopt(const gw2::replay_file::Replay& r) {
+    rows_.clear();
+    voice_steps_.clear();
     seed_ = r.seed;
     uint32_t packet = 0;
     for (const gw2::replay_file::PadRow& p : r.pads[0]) {
@@ -619,6 +653,18 @@ class RoundDiag {
       rows_.push_back(row);
     }
     voice_steps_.insert(r.voice_steps.begin(), r.voice_steps.end());
+  }
+
+  bool LoadFile(const char* path) {
+    std::ifstream file(path, std::ios::binary);
+    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    gw2::replay_file::Replay r;
+    std::string why;
+    if (!gw2::replay_file::Decode(bytes, &r, &why)) {
+      REXLOG_ERROR("Round replay: {} is not a usable replay: {}", path, why);
+      return false;
+    }
+    Adopt(r);
     REXLOG_INFO("Round replay: {} steps read from {} (mode {}, build {}, client {}, score {}, seed {})", rows_.size(), path,
                 r.mode, r.game_build, r.client_version, r.score, r.seed);
     return true;
@@ -720,6 +766,8 @@ class RoundDiag {
   std::optional<std::pair<uint32_t, uint32_t>> new_best_;  // view, score
   uint32_t pad_state_ = 0;  // the game's pad object state buffer of user 0 (last read)
   std::atomic<bool> abort_requested_{false};
+  bool viewer_ = false;  // a replay started from the menu is the round (see Viewer)
+  std::atomic<bool> viewer_round_ended_{false};
   bool ended_ = false;
   bool perturb_ = false;
   uint32_t perturb_value_ = 0;
@@ -733,8 +781,37 @@ class RoundDiag {
 REX_EXTERN(sub_8208FFF0);
 REX_EXTERN(sub_82032F90);
 REX_EXTERN(sub_820334F8);
+REX_EXTERN(sub_820335B0);  // ends a running round; the pause menu's "quit" is li r3,1 and a jump to it
 
 namespace {
+
+// The setup callback of each mode, indexed by view id (0 Deadline, 1 Evolved, 2 Sequence, 3 Waves, 4 Pacifism, 5 King):
+// the callbacks of sub_8208D410's jump table in ascending address order. Hypothesis until a playback of each mode has
+// shown 0x8219D254 equal to the file's mode (the viewer logs it).
+constexpr uint32_t kModeSetups[6] = {0x82034EA0, 0x82034F38, 0x82034FA8, 0x82035030, 0x820350B0, 0x82035130};
+
+// What sub_8208D410 does once a single player mode is chosen: close the menu screens (sub_8208FFF0 with the handler's
+// arguments), set the mode's setup callback (sub_82032F90 writes 0x821993CC) and request the start for the pad
+// (sub_820334F8 sets flow state 1 and 0x821993EC).
+void StartRound(PPCContext& ctx, uint8_t* base, uint32_t setup, uint32_t pad) {
+  PPCContext local = ctx;
+  local.r3.u64 = 0;
+  local.r4.u64 = 0;
+  local.r5.u64 = 0x8207CA48;
+  local.r6.u64 = 0;
+  local.r7.u64 = 0;
+  local.r8.u64 = 0;
+  sub_8208FFF0(local, base);
+  local = ctx;
+  local.r3.u64 = setup;
+  sub_82032F90(local, base);
+  local = ctx;
+  local.r3.u64 = pad;
+  sub_820334F8(local, base);
+}
+
+// A test run started from a file (GW2_REPLAY_VIEWTEST): handed to the viewer, defined below.
+void RequestViewTest(const std::string& path);
 
 // Starts a round without touching the pad (test only): drives pad 0 through the game's own menus. While no pad is the
 // active player (0x821993DC is -1: intro and title screen) it taps A about once a second, which skips the intro and
@@ -766,10 +843,42 @@ class Autostart {
       REXLOG_ERROR("Directstart: unknown mode '{}' (deadline, evolved, king, mode2, mode3, mode4)", direct);
       return;
     }
+    if (const char* view = std::getenv("GW2_REPLAY_VIEWTEST"); view && *view) {
+      view_file_ = view;
+      armed_ = true;
+      REXLOG_INFO("Viewtest: the replay {} is played from the main menu", view_file_);
+      return;
+    }
     const char* text = std::getenv("GW2_REPLAY_AUTOSTART");
     if (!text || !*text) return;
     std::string mode(text);
     for (char& c : mode) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (mode.rfind("keys:", 0) == 0) {
+      // GW2_REPLAY_AUTOSTART=keys:down,down,a : taps these buttons in the main menu, one after the other (test only,
+      // to reach a screen without a hand on the pad: up down left right a b x y start back lb rb l3 r3).
+      static const struct {
+        const char* name;
+        uint16_t mask;
+      } kKeys[] = {{"up", 0x0001}, {"down", 0x0002}, {"left", 0x0004}, {"right", 0x0008}, {"start", 0x0010}, {"back", 0x0020},
+                   {"l3", 0x0040}, {"r3", 0x0080},   {"lb", 0x0100},   {"rb", 0x0200},    {"a", 0x1000},     {"b", 0x2000},
+                   {"x", 0x4000},  {"y", 0x8000}};
+      std::stringstream list(mode.substr(5));
+      std::string item;
+      while (std::getline(list, item, ',')) {
+        bool found = false;
+        for (const auto& k : kKeys) {
+          if (item == k.name) {
+            moves_.push_back(k.mask);
+            found = true;
+          }
+        }
+        if (!found) REXLOG_ERROR("Autostart: unknown key '{}' in GW2_REPLAY_AUTOSTART", item);
+      }
+      armed_ = true;
+      keys_only_ = true;
+      REXLOG_INFO("Autostart: {} key(s) to tap in the main menu", moves_.size());
+      return;
+    }
     static const struct {
       const char* name;
       uint32_t right;
@@ -823,7 +932,13 @@ class Autostart {
     } else {
       if (menu_reads_ == 0) REXLOG_INFO("Autostart: pad {} is active after {} reads", active, reads_);
       menu_reads_++;
-      if (direct_setup_ && menu_reads_ == kMenuWait + 1) {
+      if (!view_file_.empty()) {
+        if (menu_reads_ == kMenuWait + 1) {
+          RequestViewTest(view_file_);
+          armed_ = false;  // the viewer drives the pad from here
+          return;
+        }
+      } else if (direct_setup_ && menu_reads_ == kMenuWait + 1) {
         DirectStart(ctx, base, static_cast<uint32_t>(active));
       } else if (direct_setup_) {
         if (menu_reads_ > kMenuWait + 600) {
@@ -836,11 +951,12 @@ class Autostart {
         if (step < moves_.size()) {
           if (pressed) buttons = moves_[step];
         } else if (step > moves_.size() + 30) {
-          REXLOG_ERROR("Autostart: no round started after pressing A, giving up");
+          if (!keys_only_) REXLOG_ERROR("Autostart: no round started after pressing A, giving up");
           armed_ = false;
         }
       }
     }
+    if (keys_only_ && buttons != last_ && buttons) REXLOG_INFO("Autostart: tap {:04X} at read {}", buttons, reads_);
     // Answer as a connected pad with only these buttons; a new packet number whenever the state changes.
     if (buttons != last_) packet_++;
     last_ = buttons;
@@ -856,20 +972,7 @@ class Autostart {
   // the pad (sub_820334F8 sets flow state 1 and 0x821993EC).
   void DirectStart(PPCContext& ctx, uint8_t* base, uint32_t pad) {
     REXLOG_INFO("Directstart: calling the menu handler's start sequence for pad {}", pad);
-    PPCContext local = ctx;
-    local.r3.u64 = 0;
-    local.r4.u64 = 0;
-    local.r5.u64 = 0x8207CA48;
-    local.r6.u64 = 0;
-    local.r7.u64 = 0;
-    local.r8.u64 = 0;
-    sub_8208FFF0(local, base);
-    local = ctx;
-    local.r3.u64 = direct_setup_;
-    sub_82032F90(local, base);
-    local = ctx;
-    local.r3.u64 = pad;
-    sub_820334F8(local, base);
+    StartRound(ctx, base, direct_setup_, pad);
     REXLOG_INFO("Directstart: flow state now {}, start callback 0x{:08X}", gw2::LoadBE32(base, kFlowState),
                 gw2::LoadBE32(base, 0x821993CC));
   }
@@ -884,6 +987,8 @@ class Autostart {
   static constexpr uint32_t kMenuWait = 90;   // reads in the main menu before the first tap
 
   bool armed_ = false;
+  bool keys_only_ = false;  // GW2_REPLAY_AUTOSTART=keys:...: only the taps, no round is expected
+  std::string view_file_;
   uint32_t direct_setup_ = 0;
   uint32_t rounds_to_pass_ = 0;
   bool in_passed_round_ = false;
@@ -903,6 +1008,168 @@ Autostart& AutoStart() {
 RoundDiag& Diag() {
   static RoundDiag diag;
   return diag;
+}
+
+// Plays a downloaded replay from the game's menu. The viewing player's own state must not change: RoundDiag blocks the
+// writes (WritesBlocked) from the round setup on; this class starts the round, watches it end and gets the game back to
+// its menu, where the writes open again. All of Poll() runs on the guest thread that reads the pad.
+class Viewer {
+ public:
+  gw2::replay::ViewStart Request(std::span<const uint8_t> file, std::string* why) {
+    gw2::replay_file::Replay replay;
+    std::string error;
+    if (!gw2::replay_file::Decode(file, &replay, &error)) {
+      if (why) *why = error;
+      return gw2::replay::ViewStart::kBadFile;
+    }
+    if (replay.pads.size() != 1) {
+      if (why) *why = "the replay has more than one pad";
+      return gw2::replay::ViewStart::kBadFile;
+    }
+    if (replay.game_build != gw2::replay::kEngineRevision) {
+      if (why) *why = "the replay was recorded by another game build";
+      return gw2::replay::ViewStart::kWrongBuild;
+    }
+    std::lock_guard lock(mutex_);
+    if (phase_ != Phase::kIdle) return gw2::replay::ViewStart::kBusy;
+    replay_ = std::move(replay);
+    result_ = {};
+    result_.mode = replay_.mode;
+    result_.header_score = replay_.score;
+    have_result_ = false;
+    reads_ = 0;
+    phase_ = Phase::kQueued;
+    REXLOG_INFO("Viewer: playback of a mode {} replay queued ({} steps, score {})", replay_.mode, replay_.steps(),
+                replay_.score);
+    return gw2::replay::ViewStart::kOk;
+  }
+
+  bool Busy() {
+    std::lock_guard lock(mutex_);
+    return phase_ != Phase::kIdle;
+  }
+
+  bool TakeResult(gw2::replay::ViewerResult* out) {
+    std::lock_guard lock(mutex_);
+    if (!have_result_) return false;
+    have_result_ = false;
+    if (out) *out = result_;
+    return true;
+  }
+
+  void OnScore(uint32_t view, int64_t score) {
+    std::lock_guard lock(mutex_);
+    if (phase_ == Phase::kIdle) return;
+    if (view == result_.mode) result_.reached_score = score;
+  }
+
+  // Called for every pad read of user 0, before the game gets the answer.
+  void Poll(PPCContext& ctx, uint8_t* base, uint32_t user, uint32_t state) {
+    if (user != 0 || !state) return;
+    std::lock_guard lock(mutex_);
+    if (phase_ == Phase::kIdle) return;
+    const uint32_t flow = gw2::LoadBE32(base, kFlowState);
+    const int32_t active = static_cast<int32_t>(gw2::LoadBE32(base, kActivePad));
+    if (flow != last_flow_) {
+      REXLOG_INFO("Viewer: flow state {} -> {} (phase {}, {} reads)", last_flow_, flow, static_cast<int>(phase_), reads_);
+      last_flow_ = flow;
+    }
+    ++reads_;
+    switch (phase_) {
+      case Phase::kQueued:
+        // The menu must be up with a pad active; a few reads of calm let the menu finish its own input handling.
+        if (flow != 0 || active < 0 || active > 3) {
+          calm_ = 0;
+          return;
+        }
+        if (++calm_ < kCalmReads) return;
+        Diag().BeginViewer(replay_);
+        StartRound(ctx, base, kModeSetups[replay_.mode], static_cast<uint32_t>(active));
+        REXLOG_INFO("Viewer: round requested (mode {}, pad {}), flow state now {}", replay_.mode, active,
+                    gw2::LoadBE32(base, kFlowState));
+        phase_ = Phase::kRound;
+        reads_ = 0;
+        mode_checked_ = false;
+        abort_sent_ = false;
+        return;
+      case Phase::kRound:
+        if (!mode_checked_ && flow == 2) {
+          mode_checked_ = true;
+          const uint32_t mode = gw2::LoadBE32(base, kModeVariable);
+          REXLOG_INFO("Viewer: the game runs mode {} for a replay of mode {}", mode, replay_.mode);
+        }
+        if (test_abort_reads_ && reads_ >= test_abort_reads_) Diag().RequestAbort();
+        if (Diag().AbortRequested() && !abort_sent_ && (flow == 2 || flow == 3)) {
+          // Back: end the round the way the pause menu's "quit" does (reason 1). The game goes on to its end-of-round
+          // path as usual; the score it writes there is blocked like any playback's.
+          abort_sent_ = true;
+          result_.aborted = true;
+          PPCContext local = ctx;
+          local.r3.u64 = 1;
+          sub_820335B0(local, base);
+          REXLOG_INFO("Viewer: playback aborted after {} reads, flow state now {}", reads_, gw2::LoadBE32(base, kFlowState));
+        }
+        if (Diag().ViewerRoundEnded()) {
+          phase_ = Phase::kLeaving;
+          reads_ = 0;
+        }
+        return;
+      case Phase::kLeaving:
+        // TBD by measurement: what the end-of-round screens need to get back to the menu.
+        if (flow == 0 && reads_ > 5) {
+          phase_ = Phase::kSettling;
+          reads_ = 0;
+        }
+        return;
+      case Phase::kSettling:
+        // Writes of the round's end may still be on their way: keep them blocked for a moment.
+        if (reads_ < kSettleReads) return;
+        Diag().EndViewer();
+        phase_ = Phase::kIdle;
+        have_result_ = true;
+        REXLOG_INFO("Viewer: playback over (reached score {}, header score {}); the writes are open again",
+                    result_.reached_score, result_.header_score);
+        return;
+      case Phase::kIdle:
+        return;
+    }
+  }
+
+ private:
+  enum class Phase { kIdle, kQueued, kRound, kLeaving, kSettling };
+  static constexpr uint32_t kFlowState = 0x821993F0;
+  static constexpr uint32_t kActivePad = 0x821993DC;
+  static constexpr uint32_t kModeVariable = 0x8219D254;
+  static constexpr uint32_t kCalmReads = 30;
+  static constexpr uint32_t kSettleReads = 120;
+
+  std::mutex mutex_;
+  Phase phase_ = Phase::kIdle;
+  gw2::replay_file::Replay replay_;
+  gw2::replay::ViewerResult result_;
+  bool have_result_ = false;
+  uint64_t reads_ = 0;
+  uint32_t calm_ = 0;
+  uint32_t last_flow_ = 0;
+  bool mode_checked_ = false;
+  bool abort_sent_ = false;
+  uint64_t test_abort_reads_ = [] {
+    const char* text = std::getenv("GW2_REPLAY_VIEWTEST_ABORT");
+    return text && *text ? std::strtoull(text, nullptr, 0) : 0ull;
+  }();
+};
+
+Viewer& TheViewer() {
+  static Viewer viewer;
+  return viewer;
+}
+
+void RequestViewTest(const std::string& path) {
+  std::ifstream file(path, std::ios::binary);
+  const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+  std::string why;
+  const auto result = TheViewer().Request(bytes, &why);
+  if (result != gw2::replay::ViewStart::kOk) REXLOG_ERROR("Viewtest: {} refused: {}", path, why);
 }
 
 }  // namespace
@@ -985,6 +1252,7 @@ namespace gw2::replay {
 
 void ObserveGuestInput(PPCContext& ctx, uint8_t* base, uint32_t user, uint32_t state) {
   AutoStart().Poll(ctx, base, user, state);
+  TheViewer().Poll(ctx, base, user, state);
   if (Diag().enabled()) Diag().Input(ctx, base, user, state);
 }
 
@@ -995,6 +1263,11 @@ void ConfigureSave(const std::filesystem::path& dir) { Diag().ConfigureSave(dir)
 void OnNewBest(uint32_t view, uint32_t score) { Diag().NewBest(view, score); }
 
 bool OptionsMenuAllowed() { return Diag().OptionsMenuAllowed(); }
+
+ViewStart StartPlayback(std::span<const uint8_t> file, std::string* why) { return TheViewer().Request(file, why); }
+bool ViewerBusy() { return TheViewer().Busy(); }
+bool TakeViewerResult(ViewerResult* out) { return TheViewer().TakeResult(out); }
+void OnPlaybackScore(uint32_t view, int64_t score) { TheViewer().OnScore(view, score); }
 bool WritesBlocked() { return Diag().WritesBlocked(); }
 
 void OnSimulationTick(uint8_t* base) {

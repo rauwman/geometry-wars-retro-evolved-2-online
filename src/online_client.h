@@ -162,6 +162,35 @@ enum class ReplayUploadResult {
 ReplayUploadResult PutReplay(HttpTransport& transport, const std::string& base_url, const std::string& token,
                              uint32_t view, int64_t score, const std::string& file, std::string* message = nullptr);
 
+enum class ReplayFetch {
+  kOk,
+  kMissing,   // the server has no replay for that player and mode (any more)
+  kRetry,     // no connection, a busy or failing server
+  kRejected,  // the server refuses this token
+};
+
+struct FetchedReplay {
+  ReplayFetch result = ReplayFetch::kRetry;
+  std::string file;     // the bytes of the .gw2r file when result is kOk
+  std::string message;  // a short reason otherwise
+};
+
+// Downloads the replay of a player's best run in a mode (GET /v1/replay/<xuid>/<view>). `xuid` is the server's id of the
+// player, 16 hex digits. The bytes are not checked here: the viewer decodes them completely before it plays anything.
+FetchedReplay GetReplay(HttpTransport& transport, const std::string& base_url, const std::string& token,
+                        std::string_view xuid, uint32_t view);
+
+enum class ReportResult {
+  kOk,        // the server noted the report (or had it already)
+  kStale,     // there is no such replay now, or it was replaced since: nothing to report
+  kRetry,     // no connection, a busy or failing server
+  kRejected,  // the server refuses this token
+};
+
+// Reports the replay of a player's run: `score` is the score of the replay that was watched.
+ReportResult ReportReplay(HttpTransport& transport, const std::string& base_url, const std::string& token,
+                          std::string_view xuid, uint32_t view, int64_t score);
+
 // A short, plain sentence for the launcher.
 std::string DescribeError(AccountError error);
 
