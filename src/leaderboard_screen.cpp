@@ -13,6 +13,7 @@
 #include <cstring>
 #include <mutex>
 #include <span>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -142,6 +143,23 @@ REX_HOOK_RAW(sub_820812E8) {
   __imp__sub_820812E8(ctx, base);
 }
 
+// sub_820826D8(text id) marks one entry of the menu's text table (0x821D3D28 + 513 * id, flag byte at +512) as shown. Logged
+// with GW2_LB_DIAG=1 (each id once per caller), to find which ids the board's bottom bar uses.
+REX_EXTERN(__imp__sub_820826D8);
+REX_HOOK_RAW(sub_820826D8) {
+  if (DiagEnabled()) {
+    static std::set<uint64_t> seen;
+    const uint64_t key = (static_cast<uint64_t>(ctx.r3.u32) << 32) | static_cast<uint32_t>(ctx.lr);
+    if (seen.size() < 400 && seen.insert(key).second) {
+      const uint32_t entry = 0x821D3D28u + 513u * ctx.r3.u32;
+      std::string text;
+      for (uint32_t i = 0; i < 40 && base[entry + i]; ++i) text += (base[entry + i] >= 32 && base[entry + i] < 127) ? static_cast<char>(base[entry + i]) : '.';
+      REXLOG_INFO("LBDIAG text id {} lr {:08X} entry {:08X} [{}]", ctx.r3.u32, static_cast<uint32_t>(ctx.lr), entry, text);
+    }
+  }
+  __imp__sub_820826D8(ctx, base);
+}
+
 // The handler that opens a leaderboard from the single player menu (the Y button there): it closes the menu screens through
 // sub_8208FFF0(0, ...) and the leaderboard scene takes over, driven by the main loop (sub_820812E8). Found 09.12.2026 from the
 // screen change it makes (lr 0x8208AAF4 is inside it). Logged with GW2_LB_DIAG=1.
@@ -220,6 +238,61 @@ std::string HexId(uint64_t id) {
 }
 
 }  // namespace
+
+// sub_82089BF0(list r3) fills the board's bottom bar: for each entry a piece with the button symbol (sub_82076E40(list, colour,
+// symbol string)) and then the label by text id (sub_82076F40(list, colour, id)); the bar lays itself out. The symbol strings
+// are tiny strings in the image: " X " 0x82005F04, " A " 0x82005D70, " Y " 0x82005D7C, " B " 0x820048E8. The colours are
+// 4 floats at 0x821F4610 + 64 (symbol) and + 32 (label), as the entry "B Back" uses them. The list holds at most 24 pieces.
+// After the original has run, one more pair is appended: "Y Watch Replay". Its text goes into an unused entry of the text
+// table (0x821D3D28 + 513 * id, ids up to 176).
+REX_EXTERN(sub_82076E40);
+REX_EXTERN(sub_82076F40);
+REX_EXTERN(__imp__sub_82089BF0);
+REX_HOOK_RAW(sub_82089BF0) {
+  const uint32_t list = ctx.r3.u32;
+  __imp__sub_82089BF0(ctx, base);
+  constexpr uint32_t kTextTable = 0x821D3D28;
+  constexpr uint32_t kColours = 0x821F4610;
+  constexpr uint32_t kSymbolY = 0x82005D7C;
+  // Every id up to 176 is taken, and the memory behind id 176 belongs to other data. Id 148 is a trial-version advertisement
+  // ("Unlock the full version ...") that this game never shows, so its entry carries the new label.
+  static uint32_t id = 0;
+  if (!id) {
+    constexpr uint32_t kSpare = 148;
+    const uint32_t entry = kTextTable + 513u * kSpare;
+    if (std::memcmp(base + entry, "Unlock the full version", 23) == 0) {
+      static const char kText[] = "Watch Replay";
+      std::memset(base + entry, 0, 64);
+      std::memcpy(base + entry, kText, sizeof(kText));
+      id = kSpare;
+      REXLOG_INFO("Leaderboard: text id {} now carries \"Watch Replay\" (entry {:08X})", id, entry);
+    } else {
+      REXLOG_WARN("Leaderboard: text id {} is not the expected spare text, no replay hint", kSpare);
+      id = 0xFFFFFFFFu;
+    }
+  }
+  if (id == 0 || id == 0xFFFFFFFFu || !list) return;
+  // Only for a row the server has a replay for (BoardRow.replay): the bar is rebuilt every frame, so it follows the cursor.
+  const uint32_t rows = gw2::LoadBE32(base, kRowCount);
+  const uint32_t selected = gw2::LoadBE32(base, kSelectedRow);
+  const uint32_t board_view = gw2::LoadBE32(base, kBoardView);
+  if (rows == 0 || rows > 100 || selected >= rows || board_view >= 6) return;
+  if (!gw2::live::RowHasReplay(gw2::LoadBE64(base, kRows + selected * kRowSize), kModeOfBoardView[board_view])) return;
+  const uint32_t count = gw2::LoadBE32(base, list + 1476);
+  if (count + 2 > 24) return;
+  PPCContext call = ctx;
+  call.r3.u64 = list;
+  call.r4.u64 = kColours + 64;
+  call.r5.u64 = kSymbolY;
+  sub_82076E40(call, base);
+  call = ctx;
+  call.r3.u64 = list;
+  call.r4.u64 = kColours + 32;
+  call.r5.u64 = id;
+  sub_82076F40(call, base);
+  static int logged = 0;
+  if (logged++ < 3) REXLOG_INFO("Leaderboard: bar list {:08X} had {} pieces, \"Y Watch Replay\" added", list, count);
+}
 
 REX_EXTERN(__imp__sub_8208AB80);
 REX_HOOK_RAW(sub_8208AB80) {

@@ -214,6 +214,38 @@ bool FetchReplay(uint64_t game_xuid, uint32_t view, std::string* file, std::stri
   return true;
 }
 
+bool RowHasReplay(uint64_t game_xuid, uint32_t view) {
+  Services* services = Active();
+  online::BoardCache* cache = services ? services->cache.load(std::memory_order_acquire) : nullptr;
+  if (!services || !cache) return false;
+  const auto boards = cache->Snapshot();
+  if (!boards) return false;
+  const auto board = boards->views.find(view);
+  if (board == boards->views.end()) return false;
+  std::string xuid;
+  if (game_xuid == services->board.user().xuid) {
+    xuid = boards->me;
+  } else {
+    char text[20];
+    std::snprintf(text, sizeof(text), "%016llX", static_cast<unsigned long long>(game_xuid));
+    xuid = text;
+  }
+  if (xuid.empty()) return false;
+  const auto same = [&xuid](const std::string& other) {
+    if (other.size() != xuid.size()) return false;
+    for (size_t i = 0; i < other.size(); ++i) {
+      if (std::toupper(static_cast<unsigned char>(other[i])) != std::toupper(static_cast<unsigned char>(xuid[i]))) return false;
+    }
+    return true;
+  };
+  for (const auto* list : {&board->second.rows, &board->second.around, &board->second.friends}) {
+    for (const auto& row : *list) {
+      if (row.replay && same(row.xuid)) return true;
+    }
+  }
+  return false;
+}
+
 void SetAchievementsModal(bool modal) {
   {
     std::lock_guard lock(g_gate_mutex);

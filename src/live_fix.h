@@ -40,6 +40,8 @@ void ConfigureOnline(const OnlineParams& params);
 // as a number for everybody else, see online_board.cpp) for the mode `view`. Blocks on the network:
 // never call it from a game thread. False when there is none (or no connection); `why` says which.
 bool FetchReplay(uint64_t game_xuid, uint32_t view, std::string* file, std::string* why);
+// True when the server's boards say the player has a replay of their best run in this mode (view = mode number).
+bool RowHasReplay(uint64_t game_xuid, uint32_t view);
 
 // Set while the achievements overlay is up: the game's controller input stays neutral, and B closes
 // the overlay without the game seeing that press.
