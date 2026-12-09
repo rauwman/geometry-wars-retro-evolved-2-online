@@ -154,6 +154,9 @@ class RoundDiag {
     return gw2::LoadBE32(base_, kFlowStateAddress) != 2;
   }
   bool Playing() const { return mode_ == Mode::kPlay; }
+  // Once a round is played back, the process writes nothing of the player's: no score, no progress, no upload. The
+  // block stays until the process ends (the viewer that starts playbacks clears it when it returns to the menu).
+  bool WritesBlocked() const { return block_writes_.load(std::memory_order_relaxed); }
 
   // The game's rand(): during a handled round it is answered here. Returns false when the original should run.
   bool RoundRand(PPCContext& ctx) {
@@ -196,6 +199,7 @@ class RoundDiag {
     }
     started_ = true;
     base_ = base;
+    if (mode_ == Mode::kPlay) block_writes_ = true;  // from here on nothing of the player's is written (see WritesBlocked)
     std::string name = path_;
     if (mode_ == Mode::kPlay) name += ".trace-" + std::to_string(static_cast<long long>(std::time(nullptr))) + ".csv";
     if (!path_.empty()) {
@@ -703,6 +707,7 @@ class RoundDiag {
   // in memory and written when the game reports a new best for its mode.
   bool save_enabled_ = false;
   bool prod_ = false;
+  std::atomic<bool> block_writes_{false};
   int extra_pad_ = 0;  // test only (GW2_REPLAY_EXTRA_PAD): 1 = pad 2 connected and idle, 2 = connected, presses everything
   bool tainted_ = false;  // the round cannot be replayed (a second pad, ...): no file
   bool rate_logged_ = false;
@@ -990,6 +995,7 @@ void ConfigureSave(const std::filesystem::path& dir) { Diag().ConfigureSave(dir)
 void OnNewBest(uint32_t view, uint32_t score) { Diag().NewBest(view, score); }
 
 bool OptionsMenuAllowed() { return Diag().OptionsMenuAllowed(); }
+bool WritesBlocked() { return Diag().WritesBlocked(); }
 
 void OnSimulationTick(uint8_t* base) {
   if (Diag().enabled()) Diag().Tick(base);

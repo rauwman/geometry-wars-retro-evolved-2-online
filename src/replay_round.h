@@ -21,6 +21,9 @@ void OnNewBest(uint32_t view, uint32_t score);
 // False while a recorded round is running (the host's options menu would pause it at a step the file does not know).
 bool OptionsMenuAllowed();
 
+// True once a round has been played back: the player's score, progress and upload must not change.
+bool WritesBlocked();
+
 
 // Called by the guest's XInputGetState hook after the real read and the host's input filter (what the game would see). While a round
 // is recorded or replayed (GW2_REPLAY_ROUND_RECORD / GW2_REPLAY_ROUND_PLAY), it writes or replaces user 0's pad state.

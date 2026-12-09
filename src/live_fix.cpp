@@ -209,6 +209,12 @@ REX_HOOK_RAW(sub_820E88F8) {
   Services* services = Active();
   if (!services || !Succeeded(ctx, base, overlapped)) return;
   if (xuid != services->board.user().xuid) return;
+  if (gw2::replay::WritesBlocked()) {
+    for (const ScoreWrite& write : ParseScoreWrites(base, views, view_count)) {
+      REXLOG_INFO("Replay: playback ended with score {} in view {}; nothing is saved", write.score, write.view);
+    }
+    return;
+  }
 
   online::OnlineClient* client = services->client.load(std::memory_order_acquire);
   bool clean_changed = false;
@@ -225,6 +231,17 @@ REX_HOOK_RAW(sub_820E88F8) {
     }
   }
   if (clean_changed) client->ScoresChanged();
+}
+
+// XUserWriteProfileSettings(user, count, settings, overlapped): the game's progress (unlocked modes, per-mode progress).
+// After a playback the call goes through with no settings, so the game gets its answer and nothing is written.
+REX_EXTERN(__imp__sub_820E8A20);
+REX_HOOK_RAW(sub_820E8A20) {
+  if (gw2::replay::WritesBlocked()) {
+    REXLOG_INFO("Replay: {} profile setting(s) not written after a playback", ctx.r4.u32);
+    ctx.r4.u64 = 0;
+  }
+  __imp__sub_820E8A20(ctx, base);
 }
 
 // XUserCreateStatsEnumeratorByRank / ByXuid: ReXGlue only stubs the underlying call.
