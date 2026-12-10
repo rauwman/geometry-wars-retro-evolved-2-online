@@ -210,6 +210,8 @@ set(GW2_SOURCES
     src/local_stats.cpp
     src/save_restore.cpp
     src/online_board.cpp
+    src/player_profile.cpp
+    src/profile_screen.cpp
     src/online_client.cpp
     src/online_http.cpp
     src/main_menu_exit_game.cpp
@@ -411,6 +413,7 @@ endif()
 gw2_add_test(live_tests src/local_stats.cpp src/live_stats.cpp)
 gw2_add_test(online_tests src/online_client.cpp)
 gw2_add_test(online_board_tests src/online_board.cpp src/online_client.cpp src/live_stats.cpp src/local_stats.cpp)
+gw2_add_test(player_profile_tests src/player_profile.cpp src/online_board.cpp src/online_client.cpp src/live_stats.cpp src/local_stats.cpp)
 gw2_add_test(profile_name_tests)
 gw2_add_test(profile_sync_tests)
 gw2_add_test(account_data_tests)

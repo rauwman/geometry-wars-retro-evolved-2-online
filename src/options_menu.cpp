@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <atomic>
 #include <bitset>
+#include <cfloat>
+#include <chrono>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -29,6 +31,7 @@
 #include "launcher_settings.h"
 #include "live_fix.h"
 #include "options_menu_rules.h"
+#include "profile_screen.h"
 
 namespace gw2 {
 namespace {
@@ -41,13 +44,13 @@ const ImVec4 kDim(0.64f, 0.66f, 0.76f, 1.0f);
 const ImVec4 kShade(0.0f, 0.0f, 0.0f, 0.55f);
 // ImGui's own navigation would take the arrow keys and the D-pad; the menu moves through its rows itself.
 constexpr ImGuiConfigFlags kNavFlags = ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
-// The menu's text height as a share of the window height, so it reads the same from the couch at any size.
-constexpr float kFontShareOfHeight = 1.0f / 46.0f;
 constexpr char kArrowLeft[] = "\xE2\x80\xB9";
 constexpr char kArrowRight[] = "\xE2\x80\xBA";
 // The footer reserves this many text lines for the restart banner and the status message, whether or not either
 // is shown this frame, plus one more for the always-shown hints line.
 constexpr float kFooterOptionalLines = 2.0f;
+constexpr const char* kModeNames[online::kProfileModes] = {"Deadline", "Evolved", "Sequence", "Waves", "Pacifism", "King"};
+constexpr char kNoValue[] = "\xE2\x80\x94";  // an em dash
 
 float RowHeight(float em) { return ImGui::GetFrameHeight() + em * 0.3f; }
 
@@ -74,6 +77,8 @@ struct Page {
   std::vector<Row> rows;
   // Dim text under the rows, naming the settings this page leaves to the launcher.
   const char* note = nullptr;
+  // The player card, which has its own rows.
+  bool player = false;
 };
 
 Row BoolRow(const char* label, const char* help, std::string key, bool def, const char* off, const char* on) {
@@ -195,8 +200,13 @@ std::function<void(std::function<void()>)> g_post;
 
 class OptionsMenuDialog final : public rex::ui::ImGuiDialog {
  public:
-  explicit OptionsMenuDialog(rex::ui::ImGuiDrawer* drawer)
-      : ImGuiDialog(drawer), pages_(BuildPages(*g_host.settings)), max_rows_(MaxPageRowCount(pages_)) {
+  OptionsMenuDialog(rex::ui::ImGuiDrawer* drawer, bool player)
+      : ImGuiDialog(drawer), pages_(BuildPages(*g_host.settings)), max_rows_(MaxPageRowCount(pages_)), player_(player) {
+    if (player_) {
+      Page page{"Player", {}};
+      page.player = true;
+      pages_.insert(pages_.begin(), std::move(page));
+    }
     g_open.store(true, std::memory_order_release);
     if (g_host.set_system_ui) {
       g_host.set_system_ui(true);
@@ -211,12 +221,40 @@ class OptionsMenuDialog final : public rex::ui::ImGuiDialog {
 
   void RequestClose() { close_.Request(); }
 
-  enum class Action { kUp, kDown, kLeft, kRight, kChange, kPreviousPage, kNextPage, kRestart };
+  enum class Action { kUp, kDown, kLeft, kRight, kChange, kPreviousPage, kNextPage, kRestart, kBack };
 
-  // From the keyboard, through the window's input listener.
-  void Do(Action action) {
+  // From the controller, or from the keyboard through the window's input listener.
+  void Do(Action action, bool from_keyboard) {
     if (close_.requested()) {
       return;
+    }
+    const uint64_t now_ms = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+    const bool echo = echo_.IsEcho(int(action), from_keyboard, now_ms);
+    REXLOG_INFO("Options menu input {} from the {}{}", int(action), from_keyboard ? "keyboard" : "controller",
+                echo ? " (echo, ignored)" : "");
+    if (echo) {
+      return;
+    }
+    if (action == Action::kBack) {
+      // B leaves the card's question first.
+      if (OnPlayerPage() && profile_screen::Snapshot().confirming) {
+        PressCard(online::kCardB);
+      } else {
+        close_.Request();
+      }
+      return;
+    }
+    if (OnPlayerPage()) {
+      switch (action) {
+        case Action::kUp: PressCard(online::kCardUp); return;
+        case Action::kDown: PressCard(online::kCardDown); return;
+        case Action::kLeft: PressCard(online::kCardLeft); return;
+        case Action::kRight: PressCard(online::kCardRight); return;
+        case Action::kChange: PressCard(online::kCardA); return;
+        default: break;
+      }
     }
     const int row_count = int(pages_[size_t(page_)].rows.size());
     switch (action) {
@@ -246,6 +284,8 @@ class OptionsMenuDialog final : public rex::ui::ImGuiDialog {
           Restart();
         }
         break;
+      case Action::kBack:
+        break;
     }
   }
 
@@ -257,6 +297,12 @@ class OptionsMenuDialog final : public rex::ui::ImGuiDialog {
       io.ConfigFlags &= ~kNavFlags;
     }
     gamepad_.Update(io);
+    // The A that opened the player card is still down on the first frames: A counts once it has been seen released.
+    if (opened_at_ < 0.0) {
+      opened_at_ = ImGui::GetTime();
+    } else if (ImGui::GetTime() - opened_at_ > 0.25 && !gamepad_.Held(ImGuiKey_GamepadFaceDown)) {
+      a_ready_ = true;
+    }
     TrackPressedKeys();
     if (!close_.requested()) {
       HandleInput();
@@ -278,7 +324,19 @@ class OptionsMenuDialog final : public rex::ui::ImGuiDialog {
   }
 
  private:
+  bool OnPlayerPage() const { return pages_[size_t(page_)].player; }
+
+  void PressCard(uint16_t buttons) {
+    const online::ProfileCard::Action action = profile_screen::Press(buttons);
+    if (action == online::ProfileCard::Action::kClose || action == online::ProfileCard::Action::kWatch) {
+      close_.Request();
+    }
+  }
+
   void Finish() {
+    if (player_) {
+      profile_screen::Close();
+    }
     if (!g_host.settings->Save()) {
       REXLOG_WARN("Options menu: could not save the settings");
     }
@@ -302,7 +360,7 @@ class OptionsMenuDialog final : public rex::ui::ImGuiDialog {
     }
   }
 
-  static bool Pressed(ImGuiKey key, bool repeat = false) { return ImGui::IsKeyPressed(key, repeat); }
+  static bool Pressed(ImGuiKey key) { return ImGui::IsKeyPressed(key, false); }
 
   // The L3 + R3 that opened the menu is usually still held when the first frame draws: the pair closes the menu
   // only once a poll has found a connected pad with both released.
@@ -313,35 +371,39 @@ class OptionsMenuDialog final : public rex::ui::ImGuiDialog {
     }
     const bool combo_pressed = combo_released_ && combo_down && !combo_was_down_;
     combo_was_down_ = combo_down;
-    if (Pressed(ImGuiKey_GamepadFaceRight) || combo_pressed) {
+    if (combo_pressed) {
       close_.Request();
       return;
     }
+    if (Pressed(ImGuiKey_GamepadFaceRight)) {
+      Do(Action::kBack, false);
+      return;
+    }
     if (Pressed(ImGuiKey_GamepadL1)) {
-      Do(Action::kPreviousPage);
+      Do(Action::kPreviousPage, false);
       return;
     }
     if (Pressed(ImGuiKey_GamepadR1)) {
-      Do(Action::kNextPage);
+      Do(Action::kNextPage, false);
       return;
     }
-    if (Pressed(ImGuiKey_GamepadDpadUp, true) || Pressed(ImGuiKey_GamepadLStickUp, true)) {
-      Do(Action::kUp);
+    if (Pressed(ImGuiKey_GamepadDpadUp)) {
+      Do(Action::kUp, false);
     }
-    if (Pressed(ImGuiKey_GamepadDpadDown, true) || Pressed(ImGuiKey_GamepadLStickDown, true)) {
-      Do(Action::kDown);
+    if (Pressed(ImGuiKey_GamepadDpadDown)) {
+      Do(Action::kDown, false);
     }
-    if (Pressed(ImGuiKey_GamepadDpadLeft, true) || Pressed(ImGuiKey_GamepadLStickLeft, true)) {
-      Do(Action::kLeft);
+    if (Pressed(ImGuiKey_GamepadDpadLeft)) {
+      Do(Action::kLeft, false);
     }
-    if (Pressed(ImGuiKey_GamepadDpadRight, true) || Pressed(ImGuiKey_GamepadLStickRight, true)) {
-      Do(Action::kRight);
+    if (Pressed(ImGuiKey_GamepadDpadRight)) {
+      Do(Action::kRight, false);
     }
-    if (Pressed(ImGuiKey_GamepadFaceDown)) {
-      Do(Action::kChange);
+    if (a_ready_ && Pressed(ImGuiKey_GamepadFaceDown)) {
+      Do(Action::kChange, false);
     }
     if (Pressed(ImGuiKey_GamepadFaceUp)) {
-      Do(Action::kRestart);
+      Do(Action::kRestart, false);
     }
   }
 
@@ -437,25 +499,44 @@ class OptionsMenuDialog final : public rex::ui::ImGuiDialog {
     return max_h;
   }
 
+  // The player card: the head with name and rank, the column names and one row per mode.
+  static float CardHeadHeight(float em) { return em * 3.8f; }
+  static float CardHeight(float em) {
+    const float spacing = ImGui::GetStyle().ItemSpacing.y;
+    return CardHeadHeight(em) + spacing + em * 1.4f + (RowHeight(em) + spacing) * float(online::kProfileModes);
+  }
+
   // The outer window's one fixed height: title, tabs, rows up to the tallest page (max_rows_), the note and help
-  // capacities above, and the footer's reserved restart/status lines plus its always-shown hints line.
+  // capacities above, and the footer's reserved restart/status lines plus its always-shown hints line. A menu with the
+  // player card has the tabs on top and no title, and is at least as tall as the card with its message and hints.
   float FixedWindowHeight(ImFont* strong, float em, float note_capacity, float help_capacity) const {
     const ImGuiStyle& style = ImGui::GetStyle();
-    ImGui::PushFont(strong, em * 1.2f);
-    const float title_h = ImGui::GetTextLineHeightWithSpacing();
-    ImGui::PopFont();
+    float title_h = 0.0f;
+    if (!player_) {
+      ImGui::PushFont(strong, em * kOptionsMenuTitleScale);
+      title_h = ImGui::GetTextLineHeightWithSpacing();
+      ImGui::PopFont();
+    }
     const float line = ImGui::GetTextLineHeightWithSpacing();
     const float separator_h = style.ItemSpacing.y * 2.0f + 1.0f;
-    return style.WindowPadding.y * 2.0f + title_h + line /* tabs */ + separator_h + RowHeight(em) * float(max_rows_) +
-           note_capacity + separator_h + help_capacity + line * (kFooterOptionalLines + 1.0f);
+    const float rows = (RowHeight(em) + style.ItemSpacing.y) * float(max_rows_);
+    const float settings = style.WindowPadding.y * 2.0f + title_h + line /* tabs */ + separator_h + rows +
+                           note_capacity + separator_h + help_capacity + line * (kFooterOptionalLines + 1.0f) +
+                           style.ItemSpacing.y * 4.0f;
+    if (!player_) {
+      return settings;
+    }
+    const float card = style.WindowPadding.y * 2.0f + line + separator_h + CardHeight(em) + line /* message */ +
+                       separator_h + line + style.ItemSpacing.y * 2.0f;
+    return std::max(settings, card);
   }
 
   void Draw(ImGuiIO& io) {
-    ImFont* regular = LauncherRegularFont();
-    ImFont* strong = LauncherSemiboldFont() ? LauncherSemiboldFont() : regular;
+    ImFont* regular = LauncherMenuFont();
+    ImFont* strong = LauncherMenuTitleFont() ? LauncherMenuTitleFont() : regular;
     const ImVec4 accent = LauncherAccent();
     const ImVec4 focus(accent.x, accent.y, accent.z, 0.38f);
-    ImGui::PushFont(regular, std::max(18.0f, io.DisplaySize.y * kFontShareOfHeight));
+    ImGui::PushFont(regular, OptionsMenuFontSize(io.DisplaySize.y));
     const float em = ImGui::GetFontSize();
 
     ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, ImGui::GetColorU32(kShade));
@@ -482,16 +563,24 @@ class OptionsMenuDialog final : public rex::ui::ImGuiDialog {
                                         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings |
                                         ImGuiWindowFlags_NoNav;
     if (ImGui::Begin("##gw2_options_menu", nullptr, kFlags)) {
-      ImGui::PushFont(strong, em * 1.2f);
-      ImGui::TextColored(accent, "%s", kOptionsMenuTitle);
-      ImGui::PopFont();
+      if (!player_) {
+        ImGui::PushFont(strong, em * kOptionsMenuTitleScale);
+        ImGui::TextColored(accent, "%s", kOptionsMenuTitle);
+        ImGui::PopFont();
+      }
       DrawTabs(accent, em);
       ImGui::Separator();
-      DrawRows(accent, focus, em);
-      DrawNote(note_capacity);
-      ImGui::Separator();
-      DrawHelp(help_capacity);
-      DrawFooter(accent, ImGui::GetTextLineHeightWithSpacing());
+      if (OnPlayerPage()) {
+        DrawPlayerPage(strong, accent, focus, em);
+      } else {
+        const Page& page = pages_[size_t(page_)];
+        DrawRows(accent, focus, em);
+        DrawNote(note_capacity, page.note ? page.note : "");
+        ImGui::Separator();
+        DrawHelp(help_capacity,
+                 row_ >= 0 && row_ < int(page.rows.size()) ? page.rows[size_t(row_)].help : std::string());
+        DrawFooter(accent, ImGui::GetTextLineHeightWithSpacing());
+      }
     }
     ImGui::End();
     ImGui::PopStyleVar(2);
@@ -582,26 +671,273 @@ class OptionsMenuDialog final : public rex::ui::ImGuiDialog {
     }
   }
 
-  void DrawNote(float capacity) {
-    const char* note = pages_[size_t(page_)].note;
+  void DrawNote(float capacity, const std::string& note) {
     const float start_y = ImGui::GetCursorPosY();
-    if (note) {
+    if (!note.empty()) {
       ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX());
-      ImGui::TextColored(kDim, "%s", note);
+      ImGui::TextColored(kDim, "%s", note.c_str());
       ImGui::PopTextWrapPos();
     }
     ReserveSpace(capacity, ImGui::GetCursorPosY() - start_y);
   }
 
-  void DrawHelp(float capacity) {
-    const Page& page = pages_[size_t(page_)];
+  void DrawHelp(float capacity, const std::string& help) {
     const float start_y = ImGui::GetCursorPosY();
-    if (row_ >= 0 && row_ < int(page.rows.size())) {
+    if (!help.empty()) {
       ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX());
-      ImGui::TextColored(kDim, "%s", page.rows[size_t(row_)].help.c_str());
+      ImGui::TextColored(kDim, "%s", help.c_str());
       ImGui::PopTextWrapPos();
     }
     ReserveSpace(capacity, ImGui::GetCursorPosY() - start_y);
+  }
+
+  struct PlayerRow {
+    ImVec2 min, max;
+    bool clicked;
+  };
+
+  // Text at a size of its own. `align` is 0 to start at x, 0.5 to centre on it and 1 to end there.
+  static float TextWidth(ImFont* font, float size, const std::string& text) {
+    return (font ? font : ImGui::GetFont())->CalcTextSizeA(size, FLT_MAX, 0.0f, text.c_str()).x;
+  }
+  static void Text(ImFont* font, float size, float x, float y, ImU32 color, const std::string& text,
+                   float align = 0.0f) {
+    ImFont* face = font ? font : ImGui::GetFont();
+    ImGui::GetWindowDrawList()->AddText(face, size, ImVec2(x - TextWidth(face, size, text) * align, y), color,
+                                        text.c_str());
+  }
+
+  // The card with its message and, at the bottom of the window, the hints.
+  void DrawPlayerPage(ImFont* strong, const ImVec4& accent, const ImVec4& focus, float em) {
+    const online::ProfileCard::View card = profile_screen::Snapshot();
+    DrawPlayer(card, strong, accent, focus, em);
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float line = ImGui::GetTextLineHeightWithSpacing();
+    const float bottom = ImGui::GetWindowHeight() - style.WindowPadding.y - line - style.ItemSpacing.y * 2.0f - 1.0f;
+    const std::string message = !status_.empty() ? status_ : card.message;
+    if (!message.empty()) {
+      ImGui::SetCursorPosY(bottom - line);
+      ImGui::TextColored(kDim, "%s", message.c_str());
+    }
+    ImGui::SetCursorPosY(bottom);
+    ImGui::Separator();
+    DrawHints();
+  }
+
+  // One row of the card. `entry` is the card's cursor position it stands for.
+  PlayerRow BeginPlayerRow(const online::ProfileCard::View& card, int entry, const ImVec4& accent, const ImVec4& focus,
+                           float height, float em) {
+    ImGui::PushID(entry);
+    const bool clicked = ImGui::Selectable("##player", false, ImGuiSelectableFlags_None, ImVec2(0.0f, height));
+    ImGui::PopID();
+    const ImVec2 delta = ImGui::GetIO().MouseDelta;
+    if (ImGui::IsItemHovered() && (delta.x != 0.0f || delta.y != 0.0f)) {
+      profile_screen::SetCursor(entry);
+    }
+    const PlayerRow row{ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), clicked};
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    if (card.cursor == entry && !card.confirming) {
+      draw->AddRectFilled(row.min, row.max, ImGui::GetColorU32(focus), 4.0f);
+      draw->AddRectFilled(row.min, ImVec2(row.min.x + em * 0.2f, row.max.y), ImGui::GetColorU32(accent), 2.0f);
+    } else if (entry % 2 != 0) {
+      draw->AddRectFilled(row.min, row.max, IM_COL32(255, 255, 255, 9), 4.0f);
+    }
+    return row;
+  }
+
+  // A button in the card's head: framed, filled when marked. `right` is where it ends. Returns where it starts.
+  float CardButton(const char* label, float right, float y, bool marked, const ImVec4& accent, const ImVec4& focus,
+                   float em, bool* hovered, bool* clicked) {
+    const ImVec2 text = ImGui::CalcTextSize(label);
+    const ImVec2 size(text.x + em * 1.4f, RowHeight(em));
+    const ImVec2 min(right - size.x, y);
+    const ImVec2 max(right, y + size.y);
+    ImGui::SetCursorScreenPos(min);
+    *clicked = ImGui::InvisibleButton(label, size);
+    *hovered = ImGui::IsItemHovered();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    if (marked) {
+      draw->AddRectFilled(min, max, ImGui::GetColorU32(focus), 4.0f);
+    }
+    draw->AddRect(min, max, ImGui::GetColorU32(accent), 4.0f, 0, marked ? 2.0f : 1.0f);
+    draw->AddText(ImVec2(min.x + em * 0.7f, min.y + (size.y - text.y) * 0.5f), ImGui::GetColorU32(ImGuiCol_Text), label);
+    return min.x;
+  }
+
+  // The friend button at the right of the head, or its question. Returns where it starts.
+  float DrawFriendControls(const online::ProfileCard::View& card, ImVec2 top_right, const ImVec4& accent,
+                           const ImVec4& focus, float em) {
+    bool hovered = false;
+    bool clicked = false;
+    const ImVec2 delta = ImGui::GetIO().MouseDelta;
+    const bool moved = delta.x != 0.0f || delta.y != 0.0f;
+    if (card.confirming) {
+      float x = CardButton("Cancel", top_right.x, top_right.y, !card.confirm_remove, accent, focus, em, &hovered,
+                           &clicked);
+      if (clicked) {
+        PressCard(online::kCardB);
+      }
+      x = CardButton("Remove", x - em * 0.6f, top_right.y, card.confirm_remove, accent, focus, em, &hovered, &clicked);
+      if (clicked) {
+        if (!card.confirm_remove) {
+          PressCard(online::kCardLeft);
+        }
+        PressCard(online::kCardA);
+      }
+      const char* question = "Remove this friend?";
+      x -= em * 0.8f + ImGui::CalcTextSize(question).x;
+      ImGui::GetWindowDrawList()->AddText(ImVec2(x, top_right.y + (RowHeight(em) - ImGui::GetFontSize()) * 0.5f),
+                                          ImGui::GetColorU32(ImGuiCol_Text), question);
+      return x;
+    }
+    const char* label = card.profile.relation == online::Relation::kFriends ? "Remove Friend"
+                        : card.profile.relation == online::Relation::kSent  ? "Request Sent"
+                                                                            : "Add Friend";
+    const float x = CardButton(label, top_right.x, top_right.y, card.cursor == online::ProfileCard::kFriendButton,
+                               accent, focus, em, &hovered, &clicked);
+    if ((hovered && moved) || clicked) {
+      profile_screen::SetCursor(online::ProfileCard::kFriendButton);
+    }
+    if (clicked) {
+      PressCard(online::kCardA);
+    }
+    return x;
+  }
+
+  // The head: a round initial, name and since when, the overall rank and the friend button.
+  void DrawPlayerHead(const online::ProfileCard::View& card, ImFont* strong, const ImVec4& accent, const ImVec4& focus,
+                      float em) {
+    const online::PlayerProfile& profile = card.profile;
+    ImFont* big = LauncherMenuBigFont() ? LauncherMenuBigFont() : strong;
+    const float big_size = em * kOptionsMenuBigScale;
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const ImVec2 top = ImGui::GetCursorScreenPos();
+    const float width = ImGui::GetContentRegionAvail().x;
+    const float height = CardHeadHeight(em);
+    const ImVec2 end(top.x + width, top.y + height);
+    const ImU32 strong_tint = ImGui::GetColorU32(ImVec4(accent.x, accent.y, accent.z, 0.30f));
+    const ImU32 faint_tint = ImGui::GetColorU32(ImVec4(accent.x, accent.y, accent.z, 0.03f));
+    draw->AddRectFilledMultiColor(top, end, strong_tint, faint_tint, faint_tint, strong_tint);
+
+    const float radius = em * 1.25f;
+    const ImVec2 centre(top.x + em * 0.7f + radius, top.y + height * 0.5f);
+    draw->AddCircleFilled(centre, radius, ImGui::GetColorU32(ImVec4(accent.x * 0.35f, accent.y * 0.35f, accent.z * 0.35f, 1.0f)), 48);
+    draw->AddCircle(centre, radius, ImGui::GetColorU32(accent), 48, 2.0f);
+    // The first character of the name, which may take several bytes.
+    size_t length = 1;
+    while (length < profile.name.size() && (static_cast<unsigned char>(profile.name[length]) & 0xC0) == 0x80) {
+      ++length;
+    }
+    std::string initial = profile.name.substr(0, length);
+    if (initial.size() == 1 && initial[0] >= 'a' && initial[0] <= 'z') {
+      initial[0] = static_cast<char>(initial[0] - 'a' + 'A');
+    }
+    Text(big, big_size, centre.x, centre.y - big_size * 0.5f, ImGui::GetColorU32(ImGuiCol_Text), initial, 0.5f);
+
+    const float name_x = centre.x + radius + em * 0.8f;
+    const float name_y = top.y + (height - big_size - em * 1.1f) * 0.5f;
+    Text(big, big_size, name_x, name_y, ImGui::GetColorU32(ImGuiCol_Text), profile.name);
+    Text(nullptr, em * 0.9f, name_x, name_y + big_size + em * 0.15f, ImGui::GetColorU32(kDim),
+         "Member since " + online::MemberSinceText(profile.member_since));
+
+    // The overall rank keeps its place at the right; the friend button, when there is one, stands left of it.
+    const char* caption = "OVERALL RANK";
+    const float box_width = std::max(TextWidth(nullptr, em * 0.7f, caption), em * 4.0f) + em * 1.4f;
+    const ImVec2 max(end.x - em * 0.7f, end.y - em * 0.4f);
+    const ImVec2 min(max.x - box_width, top.y + em * 0.4f);
+    draw->AddRectFilled(min, max, IM_COL32(12, 12, 28, 210), 4.0f);
+    draw->AddRect(min, max, ImGui::GetColorU32(ImVec4(accent.x, accent.y, accent.z, 0.5f)), 4.0f);
+    const float mid = (min.x + max.x) * 0.5f;
+    const float block = big_size + em * 0.8f;
+    const float y = min.y + (max.y - min.y - block) * 0.5f;
+    Text(big, big_size, mid, y, IM_COL32(93, 255, 122, 255),
+         profile.overall_rank ? "#" + std::to_string(*profile.overall_rank) : std::string(kNoValue), 0.5f);
+    Text(nullptr, em * 0.7f, mid, y + big_size, ImGui::GetColorU32(kDim), caption, 0.5f);
+    if (profile.relation != online::Relation::kSelf) {
+      DrawFriendControls(card, ImVec2(min.x - em * 0.8f, top.y + (height - RowHeight(em)) * 0.5f), accent, focus, em);
+    }
+    ImGui::SetCursorScreenPos(top);
+    ImGui::Dummy(ImVec2(width, height));
+  }
+
+  // A rank in a pill; the first three places in gold, silver and bronze.
+  static void DrawRank(ImFont* strong, float centre_x, float middle_y, uint32_t rank, float em) {
+    const std::string text = "#" + std::to_string(rank);
+    const float size = em * 0.9f;
+    const float width = std::max(TextWidth(strong, size, text) + em * 0.9f, em * 2.4f);
+    const ImVec2 min(centre_x - width * 0.5f, middle_y - em * 0.65f);
+    const ImVec2 max(centre_x + width * 0.5f, middle_y + em * 0.65f);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    ImU32 text_color = IM_COL32(196, 198, 218, 255);
+    if (rank >= 1 && rank <= 3) {
+      const ImU32 medal[] = {IM_COL32(245, 197, 66, 255), IM_COL32(207, 213, 226, 255), IM_COL32(217, 139, 82, 255)};
+      draw->AddRectFilled(min, max, medal[rank - 1], em);
+      text_color = IM_COL32(24, 18, 8, 255);
+    } else {
+      draw->AddRect(min, max, IM_COL32(86, 88, 118, 255), em);
+    }
+    Text(strong, size, centre_x, middle_y - size * 0.52f, text_color, text, 0.5f);
+  }
+
+  void DrawPlayer(const online::ProfileCard::View& card, ImFont* strong, const ImVec4& accent, const ImVec4& focus,
+                  float em) {
+    if (card.state != online::ProfileCard::State::kReady) {
+      ImGui::TextColored(kDim, "%s",
+                         card.state == online::ProfileCard::State::kFailed ? "Could not reach the server." : "...");
+      return;
+    }
+    DrawPlayerHead(card, strong, accent, focus, em);
+
+    // The columns: the mode on the left, the score ending at 62% of the row, the rank around 74%, the replay at its end.
+    constexpr float kScoreEnd = 0.62f;
+    constexpr float kRankMiddle = 0.74f;
+    const ImVec2 head = ImGui::GetCursorScreenPos();
+    const float width = ImGui::GetContentRegionAvail().x;
+    const float pad = em * 0.7f;
+    const ImU32 dim = ImGui::GetColorU32(kDim);
+    const float caption_size = em * 0.75f;
+    Text(nullptr, caption_size, head.x + pad, head.y + em * 0.45f, dim, "RECORDS");
+    Text(nullptr, caption_size, head.x + width * kScoreEnd, head.y + em * 0.45f, dim, "SCORE", 1.0f);
+    Text(nullptr, caption_size, head.x + width * kRankMiddle, head.y + em * 0.45f, dim, "RANK", 0.5f);
+    ImGui::Dummy(ImVec2(0.0f, em * 1.4f));
+
+    const float height = RowHeight(em);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    for (int mode = 0; mode < online::kProfileModes; ++mode) {
+      const auto& record = card.profile.records[size_t(mode)];
+      const PlayerRow row = BeginPlayerRow(card, mode, accent, focus, height, em);
+      const float middle = (row.min.y + row.max.y) * 0.5f;
+      const float y = middle - em * 0.5f;
+      const float row_width = row.max.x - row.min.x;
+      const ImU32 name_color = record ? ImGui::GetColorU32(ImGuiCol_Text) : IM_COL32(110, 112, 136, 255);
+      Text(nullptr, em, row.min.x + pad, y, name_color, kModeNames[mode]);
+      if (record) {
+        const float score_size = em * kOptionsMenuTitleScale;
+        Text(strong, score_size, row.min.x + row_width * kScoreEnd, middle - score_size * 0.52f,
+             ImGui::GetColorU32(ImGuiCol_Text), online::ScoreText(record->score), 1.0f);
+        DrawRank(strong, row.min.x + row_width * kRankMiddle, middle, record->rank, em);
+      } else {
+        Text(nullptr, em, row.min.x + row_width * kScoreEnd, y, name_color, kNoValue, 1.0f);
+        Text(nullptr, em, row.min.x + row_width * kRankMiddle, y, name_color, kNoValue, 0.5f);
+      }
+      if (record && record->replay) {
+        const ImU32 green = IM_COL32(93, 255, 122, 255);
+        const float size = em * 0.85f;
+        const float chip = TextWidth(nullptr, size, "Replay") + em * 2.0f;
+        const ImVec2 min(row.max.x - em * 0.5f - chip, middle - em * 0.7f);
+        const ImVec2 max(row.max.x - em * 0.5f, middle + em * 0.7f);
+        draw->AddRect(min, max, green, 4.0f);
+        // The font has no "play" character, so the triangle is drawn.
+        draw->AddTriangleFilled(ImVec2(min.x + em * 0.5f, middle - em * 0.32f),
+                                ImVec2(min.x + em * 0.5f, middle + em * 0.32f),
+                                ImVec2(min.x + em * 1.05f, middle), green);
+        Text(nullptr, size, max.x - em * 0.5f, middle - size * 0.52f, green, "Replay", 1.0f);
+      }
+      if (row.clicked) {
+        profile_screen::SetCursor(mode);
+        PressCard(online::kCardA);
+      }
+    }
   }
 
   // `line` is one reserved slot: the restart banner and the status message get one each, shown or not, so Restart
@@ -615,13 +951,22 @@ class OptionsMenuDialog final : public rex::ui::ImGuiDialog {
       ImGui::TextColored(accent, "%s", status_.c_str());
     }
     ReserveSpace(line * kFooterOptionalLines, ImGui::GetCursorPosY() - start_y);
-    const std::string hints = std::string("D-pad / Arrows  Select     ") + kArrowLeft + " " + kArrowRight +
-                              " / A  Change     [LB] [RB] / Q E  Page     B / Esc  Back";
+    DrawHints();
+  }
+
+  void DrawHints() {
+    const std::string change = OnPlayerPage() ? std::string("A  Choose")
+                                              : std::string(kArrowLeft) + " " + kArrowRight + " / A  Change";
+    const std::string hints = "D-pad / Arrows  Select     " + change + "     [LB] [RB] / Q E  Page     B / Esc  Back";
     ImGui::TextColored(kDim, "%s", hints.c_str());
   }
 
   std::vector<Page> pages_;
   size_t max_rows_;
+  bool player_ = false;  // opened from the leaderboard, with the "Player" tab
+  bool a_ready_ = false;
+  double opened_at_ = -1.0;
+  InputEcho echo_;
   int page_ = 0;
   int row_ = 0;
   bool restart_pending_ = false;
@@ -631,7 +976,8 @@ class OptionsMenuDialog final : public rex::ui::ImGuiDialog {
   bool combo_was_down_ = false;
   ImGuiConfigFlags saved_nav_flags_ = 0;
   std::string status_;
-  ImGuiGamepad gamepad_;
+  // One step per press: with ImGui's key repeat a held direction runs through the rows and wraps around.
+  ImGuiGamepad gamepad_{true};
   std::bitset<ImGuiKey_NamedKey_COUNT> pressed_;
   CloseGate close_;
 };
@@ -644,7 +990,15 @@ void ToggleOnUiThread() {
   if (!g_drawer || !g_host.settings || (g_host.can_open && !g_host.can_open())) {
     return;
   }
-  g_dialog = new OptionsMenuDialog(g_drawer);
+  g_dialog = new OptionsMenuDialog(g_drawer, false);
+}
+
+void OpenPlayerOnUiThread() {
+  if (g_dialog || !g_drawer || !g_host.settings || (g_host.can_open && !g_host.can_open())) {
+    profile_screen::Close();
+    return;
+  }
+  g_dialog = new OptionsMenuDialog(g_drawer, true);
 }
 
 class OptionsMenuKeys final : public rex::ui::WindowInputListener {
@@ -659,17 +1013,14 @@ class OptionsMenuKeys final : public rex::ui::WindowInputListener {
       if (!e.prev_state()) {
         ToggleOnUiThread();
       }
-    } else if (key == rex::ui::VirtualKey::kEscape && g_dialog) {
-      e.set_handled(true);
-      if (!e.prev_state()) {
-        g_dialog->RequestClose();
-      }
     } else if (g_dialog) {
       using VK = rex::ui::VirtualKey;
       using Action = OptionsMenuDialog::Action;
-      const bool repeat = e.prev_state();
       std::optional<Action> action;
       switch (key) {
+        case VK::kEscape:
+          action = Action::kBack;
+          break;
         case VK::kUp:
           action = Action::kUp;
           break;
@@ -684,24 +1035,25 @@ class OptionsMenuKeys final : public rex::ui::WindowInputListener {
           break;
         case VK::kReturn:
         case VK::kSpace:
-          action = repeat ? std::nullopt : std::optional<Action>(Action::kChange);
+          action = Action::kChange;
           break;
         case VK::kQ:
-          action = repeat ? std::nullopt : std::optional<Action>(Action::kPreviousPage);
+          action = Action::kPreviousPage;
           break;
         case VK::kE:
         case VK::kTab:
-          action = repeat ? std::nullopt : std::optional<Action>(Action::kNextPage);
+          action = Action::kNextPage;
           break;
         case VK::kR:
-          action = repeat ? std::nullopt : std::optional<Action>(Action::kRestart);
+          action = Action::kRestart;
           break;
         default:
           return;
       }
       e.set_handled(true);
-      if (action) {
-        g_dialog->Do(*action);
+      // One press, one step: a held key does not repeat.
+      if (!e.prev_state()) {
+        g_dialog->Do(*action, true);
       }
     }
   }
@@ -739,6 +1091,14 @@ void SetOptionsMenuPoster(std::function<void(std::function<void()>)> post_to_ui_
 void ToggleOptionsMenu() {
   if (g_post) {
     g_post([] { ToggleOnUiThread(); });
+  }
+}
+
+void OpenOptionsMenuOnPlayer() {
+  if (g_post) {
+    g_post([] { OpenPlayerOnUiThread(); });
+  } else {
+    profile_screen::Close();
   }
 }
 

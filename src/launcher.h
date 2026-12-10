@@ -22,11 +22,15 @@ class ImmediateDrawer;
 }  // namespace ui
 }  // namespace rex
 
+namespace rex::ui {
+class Window;
+}
+
 namespace gw2 {
 
 class GameSettings;
 
-void LoadLauncherFonts(ImFontAtlas* atlas, float density);
+void LoadLauncherFonts(ImFontAtlas* atlas, float density, float menu_size);
 
 // Re-rasterizes the launcher fonts in place when the window moves to a display with another scale.
 void UpdateLauncherFonts(rex::ui::ImGuiDrawer* drawer, rex::ui::ImmediateDrawer* immediate_drawer, float density);
@@ -34,6 +38,11 @@ void UpdateLauncherFonts(rex::ui::ImGuiDrawer* drawer, rex::ui::ImmediateDrawer*
 // The launcher's UI fonts and accent, also used by the in-game options menu. The fonts are null when the system has none.
 ImFont* LauncherRegularFont();
 ImFont* LauncherSemiboldFont();
+// The same faces baked at the in-game menu's text sizes: the runtime's font texture holds one size per font, so the
+// launcher's 18 px ones blur when drawn that much larger.
+ImFont* LauncherMenuFont();
+ImFont* LauncherMenuTitleFont();
+ImFont* LauncherMenuBigFont();
 ImVec4 LauncherAccent();
 
 struct LauncherPaths {
@@ -61,6 +70,7 @@ struct LauncherCallbacks {
   // Writes the server's scores (view -> best) into the signed-in account's save; false when a file could not be
   // written. Empty before the runtime exists, and the launcher then does not offer it.
   std::function<bool(const std::map<uint32_t, int64_t>&)> restore_save;
+  rex::ui::Window* window = nullptr;         // for the keys Steam sends along with a controller
 };
 
 // Creates the launcher dialog; it deletes itself when closed.

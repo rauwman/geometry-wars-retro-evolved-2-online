@@ -164,6 +164,51 @@ void Install(InstallParams params) {
 std::string g_replay_url;    // set once by ConfigureOnline before the game starts
 std::string g_replay_token;
 
+bool ProfileAvailable() {
+  Services* services = Active();
+  return services && services->cache.load(std::memory_order_acquire) && !g_replay_url.empty();
+}
+
+std::optional<online::PlayerProfile> FetchPlayerProfile(uint64_t game_id) {
+  Services* services = Active();
+  online::BoardCache* cache = services ? services->cache.load(std::memory_order_acquire) : nullptr;
+  if (!cache || g_replay_url.empty()) return std::nullopt;
+  std::string xuid;
+  if (game_id == services->board.user().xuid) {
+    // The signed-in player's own row carries the game's local id; the server knows the player by its own.
+    cache->WaitForFirstAnswer(3000);
+    const auto boards = cache->Snapshot();
+    if (!boards) return std::nullopt;
+    xuid = boards->me;
+  } else {
+    char text[20];
+    std::snprintf(text, sizeof(text), "%016llX", static_cast<unsigned long long>(game_id));
+    xuid = text;
+  }
+  const auto transport = online::MakeSystemTransport();
+  return online::FetchProfile(*transport, g_replay_url, g_replay_token, xuid);
+}
+
+std::string AddFriend(const std::string& name) {
+  const auto transport = online::MakeSystemTransport();
+  const auto result = online::SendFriendRequest(*transport, g_replay_url, g_replay_token, name);
+  if (!result.ok()) return result.message.empty() ? online::DescribeError(result.error) : result.message;
+  if (Services* services = Active()) {
+    if (online::BoardCache* cache = services->cache.load(std::memory_order_acquire)) cache->Refresh();
+  }
+  return {};
+}
+
+std::string RemoveFriend(const std::string& xuid) {
+  const auto transport = online::MakeSystemTransport();
+  const auto result = online::AnswerFriend(*transport, g_replay_url, g_replay_token, online::FriendAction::kRemove, xuid);
+  if (!result.ok()) return result.message.empty() ? online::DescribeError(result.error) : result.message;
+  if (Services* services = Active()) {
+    if (online::BoardCache* cache = services->cache.load(std::memory_order_acquire)) cache->Refresh();
+  }
+  return {};
+}
+
 void ReloadStats(const std::filesystem::path& file) {
   Services* services = Active();
   if (services && services->stats.Reopen(file) == LoadResult::kCorrupt) {

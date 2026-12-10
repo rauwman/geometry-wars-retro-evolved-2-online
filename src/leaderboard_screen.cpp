@@ -24,6 +24,7 @@
 #include "guest_memory.h"
 #include "leaderboard_screen.h"
 #include "live_fix.h"
+#include "profile_screen.h"
 #include "replay_round.h"
 
 namespace {
@@ -173,12 +174,17 @@ REX_HOOK_RAW(sub_8208AAB8) {
 }
 
 // A on a leaderboard row calls this wrapper around XamShowGamerCardUIForXUID(user r3, xuid r4): the xuid is the selected
-// row's player, i.e. the game itself tells which row is chosen. Logged with GW2_LB_DIAG=1.
+// row's player, i.e. the game itself tells which row is chosen. Signed in, the F1 menu opens on that player's card instead
+// (the runtime has no gamer card). Logged with GW2_LB_DIAG=1.
 REX_EXTERN(__imp__sub_82094DF0);
 REX_HOOK_RAW(sub_82094DF0) {
   if (DiagEnabled()) {
     REXLOG_INFO("LBDIAG gamer card: r3 {:X} r4 {:016X} r5 {:X} lr {:08X} chain{}", ctx.r3.u64, ctx.r4.u64, ctx.r5.u64,
                 static_cast<uint32_t>(ctx.lr), ReturnChain(base, ctx.r1.u32, 6));
+  }
+  if (gw2::profile_screen::Open(ctx.r4.u64)) {
+    ctx.r3.u64 = 0;
+    return;
   }
   __imp__sub_82094DF0(ctx, base);
 }
@@ -276,6 +282,45 @@ bool ReportOffered(const uint8_t* base) {
   if (!SelectedRow(base, &id, &mode)) return false;
   std::lock_guard lock(g_report_mutex);
   return g_report.open && g_report.id == id && g_report.mode == mode;
+}
+
+// Fetches the replay of `id` in `mode` and plays it; afterwards the board that is up now is opened again.
+void BeginWatch(const uint8_t* base, uint64_t id, uint32_t mode) {
+  g_return_view = gw2::LoadBE32(base, kBoardView);
+  g_watch_id = id;
+  g_watch_mode = mode;
+  g_return_filter = base[kBoardFilter];
+  g_return_pad = gw2::LoadBE32(base, kActivePad);
+  {
+    std::lock_guard lock(g_fetch.mutex);
+    g_fetch.done = false;
+    g_fetch.ok = false;
+    g_fetch.file.clear();
+  }
+  g_stage = Stage::kFetching;
+  REXLOG_INFO("Leaderboard: fetching the replay of player {} in mode {} (board view {})", HexId(id), mode, g_return_view);
+  std::thread([id, mode] {
+    std::string file, why;
+    // GW2_LB_FAKE_REPLAY=<file.gw2r>: play this file for every row (test only, no server needed).
+    const char* fake = std::getenv("GW2_LB_FAKE_REPLAY");
+    bool ok = false;
+    if (fake && *fake) {
+      if (std::FILE* in = std::fopen(fake, "rb")) {
+        char chunk[4096];
+        size_t got;
+        while ((got = std::fread(chunk, 1, sizeof(chunk), in)) > 0) file.append(chunk, got);
+        std::fclose(in);
+        ok = !file.empty();
+      }
+    } else {
+      ok = gw2::live::FetchReplay(id, mode, &file, &why);
+    }
+    if (!ok) REXLOG_INFO("Leaderboard: no replay to play ({})", why);
+    std::lock_guard lock(g_fetch.mutex);
+    g_fetch.file = std::move(file);
+    g_fetch.ok = ok;
+    g_fetch.done = true;
+  }).detach();
 }
 
 }  // namespace
@@ -403,6 +448,15 @@ namespace gw2::leaderboard {
 
 void OnPad(PPCContext& ctx, uint8_t* base, uint32_t user, uint32_t state) {
   if (user != 0 || !state || ctx.r3.u32 != 0) return;
+  // A replay chosen on the player card starts here, once the menu has closed.
+  if (g_stage == Stage::kIdle && !replay::ViewerBusy()) {
+    uint64_t card_id = 0;
+    uint32_t card_mode = 0;
+    if (profile_screen::TakeWatch(&card_id, &card_mode)) {
+      BeginWatch(base, card_id, card_mode);
+      return;
+    }
+  }
   const uint16_t buttons = gw2::LoadBE16(base, state + 4);
   const bool y_edge = (buttons & kButtonY) && !g_y_down;
   g_y_down = (buttons & kButtonY) != 0;
@@ -448,45 +502,7 @@ void OnPad(PPCContext& ctx, uint8_t* base, uint32_t user, uint32_t state) {
       const uint64_t id = gw2::LoadBE64(base, kRows + selected * kRowSize);
       const uint32_t view = gw2::LoadBE32(base, kBoardView);
       if (id == 0 || view >= 6) return;
-      g_return_view = view;
-      g_watch_id = id;
-      g_watch_mode = kModeOfBoardView[view];
-      g_return_filter = base[kBoardFilter];
-      g_return_pad = gw2::LoadBE32(base, kActivePad);
-      {
-        std::lock_guard lock(g_fetch.mutex);
-        g_fetch.done = false;
-        g_fetch.ok = false;
-        g_fetch.file.clear();
-      }
-      g_stage = Stage::kFetching;
-      REXLOG_INFO("Leaderboard: Y on row {} of {}, player {} board view {} = mode {}: fetching the replay", selected, rows,
-                  HexId(id), view, kModeOfBoardView[view]);
-      REXLOG_INFO("Leaderboard: words at 0x821EB530..0x821EB544: {:08X} {:08X} {:08X} {:08X} {:08X} {:08X}",
-                  gw2::LoadBE32(base, kBoardView - 4), gw2::LoadBE32(base, kBoardView), gw2::LoadBE32(base, kBoardView + 4),
-                  gw2::LoadBE32(base, kBoardView + 8), gw2::LoadBE32(base, kBoardView + 12), gw2::LoadBE32(base, kBoardView + 16));
-      std::thread([id, view = kModeOfBoardView[view]] {
-        std::string file, why;
-        // GW2_LB_FAKE_REPLAY=<file.gw2r>: play this file for every row (test only, no server needed).
-        const char* fake = std::getenv("GW2_LB_FAKE_REPLAY");
-        bool ok = false;
-        if (fake && *fake) {
-          if (std::FILE* in = std::fopen(fake, "rb")) {
-            char chunk[4096];
-            size_t got;
-            while ((got = std::fread(chunk, 1, sizeof(chunk), in)) > 0) file.append(chunk, got);
-            std::fclose(in);
-            ok = !file.empty();
-          }
-        } else {
-          ok = live::FetchReplay(id, view, &file, &why);
-        }
-        if (!ok) REXLOG_INFO("Leaderboard: no replay to play ({})", why);
-        std::lock_guard lock(g_fetch.mutex);
-        g_fetch.file = std::move(file);
-        g_fetch.ok = ok;
-        g_fetch.done = true;
-      }).detach();
+      BeginWatch(base, id, kModeOfBoardView[view]);
       return;
     }
     case Stage::kFetching: {

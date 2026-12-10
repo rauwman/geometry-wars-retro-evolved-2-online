@@ -11,6 +11,13 @@ namespace gw2 {
 
 inline constexpr char kOptionsMenuTitle[] = "OPTIONS";
 
+// The menu's text height as a share of the window height, so it reads the same from the couch at any size.
+inline float OptionsMenuFontSize(float window_height) { return std::max(18.0f, window_height / 46.0f); }
+// The title is this much larger than the rows.
+inline constexpr float kOptionsMenuTitleScale = 1.2f;
+// And the player's name and overall rank on the card this much.
+inline constexpr float kOptionsMenuBigScale = 1.75f;
+
 // L3 + R3 (XINPUT_GAMEPAD_LEFT_THUMB, XINPUT_GAMEPAD_RIGHT_THUMB) on the guest gamepad state: opens and closes the
 // in-game Options menu together.
 inline constexpr uint16_t kXinputButtonLeftThumb = 0x0040;
@@ -30,6 +37,30 @@ class OptionsComboDetector {
 
  private:
   bool held_ = false;
+};
+
+// Steam's desktop layout sends a controller button as a keyboard key as well (D-pad as arrows, A as Enter, B as Escape),
+// and the menu reads both, so one press would count twice. The second of the two is the echo: the same action from the
+// other source right after the first.
+class InputEcho {
+ public:
+  static constexpr uint64_t kWindowMs = 200;  // the two arrive some 20 to 35 ms apart
+
+  bool IsEcho(int action, bool from_keyboard, uint64_t now_ms) {
+    if (action == action_ && from_keyboard != from_keyboard_ && now_ms - at_ms_ < kWindowMs) {
+      action_ = -1;  // one echo per press
+      return true;
+    }
+    action_ = action;
+    from_keyboard_ = from_keyboard;
+    at_ms_ = now_ms;
+    return false;
+  }
+
+ private:
+  int action_ = -1;
+  bool from_keyboard_ = false;
+  uint64_t at_ms_ = 0;
 };
 
 // The index of `value` among the choice values, or -1 when it isn't one of them.

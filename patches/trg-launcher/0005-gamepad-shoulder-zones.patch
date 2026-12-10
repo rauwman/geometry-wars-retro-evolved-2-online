@@ -1,0 +1,102 @@
+diff --git a/include/trg/launcher.h b/include/trg/launcher.h
+index e9c71bb..34dab8f 100644
+--- a/include/trg/launcher.h
++++ b/include/trg/launcher.h
+@@ -323,7 +323,11 @@ class Launcher {
+   bool nav_suspended_ = false;
+   bool enter_page_ = false;  // move the selection into the page on this frame
+   bool page_anchor_ = false;  // the selection is on the unseen item of a page with nothing to select
+-  bool focus_sidebar_ = false;
++  bool focus_sidebar_ = true;
++  bool focus_footer_ = false;
++  // The area the controller is in: 0 sidebar, 1 page, 2 the buttons at the bottom. Only its items can be selected, so
++  // the D-pad and the stick stay inside it.
++  int zone_ = 0;
+   bool page_busy_ = false;  // a list or text field of the page was open on the last frame
+   ImGuiConfigFlags saved_nav_flags_ = 0;
+   std::optional<PlayPrompt> prompt_;
+diff --git a/src/launcher.cpp b/src/launcher.cpp
+index b5cf0db..ccdb249 100644
+--- a/src/launcher.cpp
++++ b/src/launcher.cpp
+@@ -821,17 +821,42 @@ Result Launcher::Frame() {
+   const float footer = 78 * s_;
+   const float margin = 22 * s_;
+ 
+-  DrawHeader(vp->Pos, w, header);
+-
+   const float body_top = header + margin * 0.6f;
+   const float body_h = std::max(100 * s_, h - body_top - footer);
+   const float sidebar_w = std::clamp(w * 0.17f, 170 * s_, 230 * s_);
++
++  // RB and LB move the selection between the sidebar, the page and the buttons at the bottom, unless a list, a prompt
++  // or a text field is open. A mouse click takes the controller to the area it hits.
++  const bool popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
++  const int turn = int(ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false)) -
++                   int(ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false));
++  if (turn != 0 && !popup && !capturing_key() && !ImGui::IsAnyItemActive()) {
++    zone_ = (zone_ + turn + 3) % 3;
++    focus_sidebar_ = zone_ == 0;
++    enter_page_ = zone_ == 1;
++    focus_footer_ = zone_ == 2;
++    ImGui::SetNavCursorVisible(true);
++  }
++  if (!popup && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
++    const ImVec2 mouse(ImGui::GetIO().MousePos.x - vp->Pos.x, ImGui::GetIO().MousePos.y - vp->Pos.y);
++    zone_ = mouse.y >= h - footer ? 2 : mouse.y < body_top || mouse.x < margin + sidebar_w ? 0 : 1;
++  }
++
++  // The header's links belong to the sidebar's area.
++  ImGui::PushItemFlag(ImGuiItemFlags_NoNav, zone_ != 0);
++  DrawHeader(vp->Pos, w, header);
++
+   ImGui::SetCursorPos(ImVec2(margin, body_top));
+   DrawSidebar(ImVec2(sidebar_w, body_h));
++  ImGui::PopItemFlag();
+   ImGui::SetCursorPos(ImVec2(margin * 2 + sidebar_w, body_top));
++  ImGui::PushItemFlag(ImGuiItemFlags_NoNav, zone_ != 1);
+   DrawContent(ImVec2(w - sidebar_w - margin * 3, body_h));
++  ImGui::PopItemFlag();
+ 
++  ImGui::PushItemFlag(ImGuiItemFlags_NoNav, zone_ != 2);
+   DrawFooter(ImVec2(vp->Pos.x + margin, vp->Pos.y + h - footer), w - margin * 2, footer);
++  ImGui::PopItemFlag();
+   HandleHotkeys();
+   DrawPrompt();
+   ImGui::End();
+@@ -958,13 +983,11 @@ void Launcher::DrawSidebar(ImVec2 size) {
+       ImGui::SetKeyboardFocusHere();
+       focus_sidebar_ = false;
+     }
+-    // A or Right on an entry opens the page and takes the selection into it. A mouse click only opens it.
+-    const bool activated = ImGui::InvisibleButton("##page", item, ImGuiButtonFlags_EnableNav);
+-    const bool right = ImGui::IsItemFocused() && (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight, false) ||
+-                                                  ImGui::IsKeyPressed(ImGuiKey_RightArrow, false));
+-    if (activated || right) {
++    // A on an entry opens the page and takes the selection into it. A mouse click only opens it.
++    if (ImGui::InvisibleButton("##page", item, ImGuiButtonFlags_EnableNav)) {
+       GoToPage(i);
+       enter_page_ = ImGui::GetIO().NavVisible;
++      if (enter_page_) zone_ = 1;
+     }
+     const bool hot = ImGui::IsItemHovered();
+     ImDrawList* dl = ImGui::GetWindowDrawList();
+@@ -1017,6 +1040,7 @@ void Launcher::DrawContent(ImVec2 size) {
+                     ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+   if (!busy && !page_busy_ && ImGui::IsWindowFocused() && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) {
+     focus_sidebar_ = true;
++    zone_ = 0;
+   }
+   page_busy_ = busy;
+   ui_.BeginPage();
+@@ -1064,6 +1088,10 @@ void Launcher::DrawFooter(ImVec2 origin, float w, float h) {
+   ImGui::SameLine(0, 12 * s_);
+   ImGui::PopStyleVar();
+   const PlayCheck check = config_.can_play ? config_.can_play() : PlayCheck{};
++  if (focus_footer_) {
++    ImGui::SetKeyboardFocusHere();
++    focus_footer_ = false;
++  }
+   DrawPlayButton(ImVec2(play_w, bh), check.ok);
+ }
+ 

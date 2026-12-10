@@ -38,6 +38,7 @@
 #include "log_filter.h"
 #include "log_path.h"
 #include "options_menu.h"
+#include "options_menu_rules.h"
 #include "rumble.h"
 #include "session_log.h"
 #include "system_info.h"
@@ -154,7 +155,13 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
   }
 
   void OnConfigureFonts(ImFontAtlas* atlas) override {
-    gw2::LoadLauncherFonts(atlas, window() ? float(window()->GetDpi()) / float(window()->GetMediumDpi()) : 1.0f);
+    // The in-game menu's text size on the chosen screen when the window fills it.
+    const gw2::MonitorInfo monitor =
+        gw2::MonitorForSetting(settings_ ? settings_->GetInt(gw2::kMonitorKey, 1) : 1);
+    const float menu_size =
+        gw2::OptionsMenuFontSize(float(monitor.height) / (monitor.scale > 0.0f ? monitor.scale : 1.0f));
+    gw2::LoadLauncherFonts(atlas, window() ? float(window()->GetDpi()) / float(window()->GetMediumDpi()) : 1.0f,
+                           menu_size);
   }
 
   void OnDpiScaleChanged(float scale) override {
@@ -206,7 +213,8 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
                        },
                        .window_handle = [this] { return window() ? window()->GetNativeWindowHandle() : nullptr; },
                        .window_fullscreen = [this] { return window() && window()->IsFullscreen(); },
-                       .set_window_fullscreen = [this](bool on) { if (window()) window()->SetFullscreen(on); }});
+                       .set_window_fullscreen = [this](bool on) { if (window()) window()->SetFullscreen(on); },
+                       .window = window()});
     return std::nullopt;
   }
 
@@ -234,7 +242,8 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
                        .window_handle = [this] { return window() ? window()->GetNativeWindowHandle() : nullptr; },
                        .window_fullscreen = [this] { return window() && window()->IsFullscreen(); },
                        .set_window_fullscreen = [this](bool on) { if (window()) window()->SetFullscreen(on); },
-                       .restore_save = [this](const std::map<uint32_t, int64_t>& scores) { return RestoreSave(scores); }});
+                       .restore_save = [this](const std::map<uint32_t, int64_t>& scores) { return RestoreSave(scores); },
+                       .window = window()});
   }
 
   void OnPostSetup() override {

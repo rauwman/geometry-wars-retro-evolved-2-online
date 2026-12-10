@@ -34,6 +34,9 @@ void ToggleOptionsMenu();
 // The UI thread's part of ToggleOptionsMenu; set by the app, which owns the UI thread.
 void SetOptionsMenuPoster(std::function<void(std::function<void()>)> post_to_ui_thread);
 
+// Opens the menu with the "Player" tab in front, for the card in profile_screen.h. Safe from any thread.
+void OpenOptionsMenuOnPlayer();
+
 bool OptionsMenuOpen();
 
 // Whether the game may read the keyboard and controller. It may not while the menu is open or the keys and buttons

@@ -98,6 +98,16 @@ int main() {
   Check(MaxRowCount({3}) == 3, "MaxRowCount with one page is that page's row count");
   Check(MaxRowCount({}) == 0, "MaxRowCount with no pages is 0");
 
+  {
+    gw2::InputEcho echo;
+    Check(!echo.IsEcho(1, true, 1000), "the arrow key counts");
+    Check(echo.IsEcho(1, false, 1030), "the same button 30 ms later is its echo");
+    Check(!echo.IsEcho(1, false, 1060), "only one echo per press");
+    Check(!echo.IsEcho(1, false, 1090), "the same source again is a new press");
+    Check(!echo.IsEcho(2, true, 1100), "another action is no echo");
+    Check(!echo.IsEcho(2, false, 1100 + gw2::InputEcho::kWindowMs), "nor is one that comes much later");
+  }
+
   if (failures) {
     std::printf("OPTIONS MENU RULES: %d failure(s)\n", failures);
     return 1;

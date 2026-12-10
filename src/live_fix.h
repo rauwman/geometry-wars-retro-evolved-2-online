@@ -2,9 +2,11 @@
 
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 
 #include "live_stats.h"
+#include "player_profile.h"
 
 namespace gw2::live {
 
@@ -35,6 +37,13 @@ struct OnlineParams {
   std::filesystem::path replay_dir;  // where this account's saved replays are; empty: none are uploaded
 };
 void ConfigureOnline(const OnlineParams& params);
+
+// The player card (profile_screen.cpp). Available when signed in; the three calls block, so they belong on a worker
+// thread. `game_id` is the id the game has for the player. The two friend calls return why it did not work, or nothing.
+bool ProfileAvailable();
+std::optional<online::PlayerProfile> FetchPlayerProfile(uint64_t game_id);
+std::string AddFriend(const std::string& name);
+std::string RemoveFriend(const std::string& xuid);
 
 // Reads the scores again from `file`, after "Restore from server" rewrote it. Only before the game starts.
 void ReloadStats(const std::filesystem::path& file);

@@ -26,6 +26,9 @@
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
 #include <rex/logging.h>
+#include <rex/ui/window.h>
+#include <rex/ui/window_listener.h>
+#include <rex/ui/virtual_key.h>
 #include <rex/system/achievement_manager.h>
 #include <rex/ui/image_decode.h>
 #include <rex/ui/immediate_drawer.h>
@@ -49,6 +52,7 @@
 #include "launcher_placement.h"
 #include "launcher_play.h"
 #include "launcher_platform.h"
+#include "options_menu_rules.h"
 #include "launcher_quit.h"
 #include "launcher_settings.h"
 #include "log_filter.h"
@@ -151,6 +155,9 @@ std::string DisplayUrl(const char* url) {
 
 trg::Fonts g_fonts;
 float g_font_density = 1.0f;
+ImFont* g_menu_font = nullptr;
+ImFont* g_menu_title_font = nullptr;
+ImFont* g_menu_big_font = nullptr;
 
 const char* StateName(GameFileState state) {
   switch (state) {
@@ -234,6 +241,38 @@ void DrawFailure(trg::Ui& ui, const std::string& title, const std::string& text)
   ui.Spacer(4);
 }
 
+// With Steam running, its desktop layout types along with the controller: arrows for the D-pad and the stick (often two
+// at once), Enter for A, Escape for B, Alt for RB and Ctrl for LB. Dear ImGui would act on both, so while a controller
+// is connected these keys do not reach it. Typing in a text field is left alone.
+class SteamKeyBlock final : public rex::ui::WindowInputListener {
+ public:
+  std::function<bool()> active;
+
+  void OnKeyDown(rex::ui::KeyEvent& e) override {
+    using VK = rex::ui::VirtualKey;
+    switch (e.virtual_key()) {
+      case VK::kUp:
+      case VK::kDown:
+      case VK::kLeft:
+      case VK::kRight:
+      case VK::kReturn:
+      case VK::kSpace:
+      case VK::kEscape:
+      case VK::kBack:
+      case VK::kControl:
+      case VK::kLControl:
+      case VK::kMenu:
+      case VK::kLMenu:
+        if (active && active()) {
+          e.set_handled(true);
+        }
+        break;
+      default:
+        break;
+    }
+  }
+};
+
 class LauncherDialog final : public rex::ui::ImGuiDialog {
  public:
   LauncherDialog(rex::ui::ImGuiDrawer* drawer, LauncherPaths paths, GameSettings& settings,
@@ -247,6 +286,11 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
         monitors_(ListMonitors()),
         graphics_adapters_(ListGraphicsAdapters()) {
     online_.SetRestoreSave(callbacks_.restore_save);
+    if (callbacks_.window) {
+      steam_keys_.active = [this] { return gamepad_.AnyConnected() && !GetIO().WantTextInput; };
+      // Above the ImGui drawer (64).
+      callbacks_.window->AddInputListener(&steam_keys_, 1002);
+    }
     files_ = CheckAndLogGameFiles(paths_.game_dir);
     if (game_.achievements) {
       entries_ = LoadAchievementEntries(*game_.achievements);
@@ -323,6 +367,9 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
       if (updater_->Busy()) {
         updater_.release();
       }
+    }
+    if (callbacks_.window) {
+      callbacks_.window->RemoveInputListener(&steam_keys_);
     }
     ImGuiIO& io = GetIO();
     gamepad_.Release(io);
@@ -1030,6 +1077,7 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
   std::unique_ptr<trg::Launcher> launcher_;
   std::unique_ptr<rex::ui::ImmediateTexture> header_art_;
   ImGuiGamepad gamepad_{true};  // the left stick selects
+  SteamKeyBlock steam_keys_;
   PlayGate play_;
   bool nav_taken_ = false;
   bool done_ = false;
@@ -1050,24 +1098,27 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
 
 }  // namespace
 
-void LoadLauncherFonts(ImFontAtlas* atlas, float density) {
+void LoadLauncherFonts(ImFontAtlas* atlas, float density, float menu_size) {
   // Latin-1 plus General Punctuation.
   static const ImWchar kRanges[] = {0x0020, 0x00FF, 0x2010, 0x205E, 0};
   density = ValidDpiScale(density);
   g_font_density = density;
   ImFontConfig config;
   config.RasterizerDensity = density;
-  const auto load = [&](const std::filesystem::path& path) -> ImFont* {
+  const auto load = [&](const std::filesystem::path& path, float size) -> ImFont* {
     std::error_code ec;
     if (path.empty() || !std::filesystem::exists(path, ec)) {
       return nullptr;
     }
-    return atlas->AddFontFromFileTTF(Utf8(path).c_str(), g_fonts.size, &config, kRanges);
+    return atlas->AddFontFromFileTTF(Utf8(path).c_str(), size, &config, kRanges);
   };
   const UiFontFiles fonts = FindUiFonts();
-  g_fonts.regular = load(fonts.regular);
-  g_fonts.semibold = load(fonts.semibold);
-  g_fonts.bold = load(fonts.bold);
+  g_fonts.regular = load(fonts.regular, g_fonts.size);
+  g_fonts.semibold = load(fonts.semibold, g_fonts.size);
+  g_fonts.bold = load(fonts.bold, g_fonts.size);
+  g_menu_font = load(fonts.regular, menu_size);
+  g_menu_title_font = load(fonts.semibold, menu_size * kOptionsMenuTitleScale);
+  g_menu_big_font = load(fonts.semibold, menu_size * kOptionsMenuBigScale);
 }
 
 void UpdateLauncherFonts(rex::ui::ImGuiDrawer* drawer, rex::ui::ImmediateDrawer* immediate_drawer, float density) {
@@ -1080,7 +1131,7 @@ void UpdateLauncherFonts(rex::ui::ImGuiDrawer* drawer, rex::ui::ImmediateDrawer*
   }
 
   ImGuiIO& io = drawer->GetIO();
-  for (ImFont* font : {g_fonts.regular, g_fonts.semibold, g_fonts.bold}) {
+  for (ImFont* font : {g_fonts.regular, g_fonts.semibold, g_fonts.bold, g_menu_font, g_menu_title_font, g_menu_big_font}) {
     if (!font) {
       continue;
     }
@@ -1099,6 +1150,18 @@ void UpdateLauncherFonts(rex::ui::ImGuiDrawer* drawer, rex::ui::ImmediateDrawer*
   drawer->SetImmediateDrawer(nullptr);
   drawer->SetImmediateDrawer(immediate_drawer);
   g_font_density = density;
+}
+
+ImFont* LauncherMenuFont() {
+  return g_menu_font;
+}
+
+ImFont* LauncherMenuTitleFont() {
+  return g_menu_title_font;
+}
+
+ImFont* LauncherMenuBigFont() {
+  return g_menu_big_font;
 }
 
 ImFont* LauncherRegularFont() {
