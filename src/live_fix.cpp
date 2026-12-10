@@ -100,6 +100,19 @@ bool CreateStatsEnumerator(PPCContext& ctx, uint8_t* base, StatsQuery::Kind kind
   return true;
 }
 
+// Whether the replay of a finished round is kept. Signed in with the server's boards known: the round has to beat the
+// server's score for the mode (not the old best on this PC) and the best of this run, so a worse round never replaces
+// a replay. Signed in without boards (server not reached yet): the best on this PC decides. Offline never gets here.
+bool BeatsReplayBar(Services* services, uint32_t view, int64_t score, bool beats_local, bool beats_run) {
+  online::BoardCache* cache = services->cache.load(std::memory_order_acquire);
+  const auto boards = cache ? cache->Snapshot() : nullptr;
+  if (!boards) return beats_local;
+  if (!beats_run) return false;
+  const auto board = boards->views.find(view);
+  if (board == boards->views.end() || !board->second.mine) return true;
+  return score > board->second.mine->score;
+}
+
 // One detector per controller the game reads.
 OptionsComboDetector g_options_combo[4];
 
@@ -330,11 +343,12 @@ REX_HOOK_RAW(sub_820E88F8) {
     if (recorded == RecordResult::kNotSaved) {
       REXLOG_WARN("New best score in view {} kept in memory: the stats file could not be written", write.view);
     }
-    if (recorded != RecordResult::kUnchanged && write.score > 0 && write.score <= UINT32_MAX) {
+    const bool clean_better =
+        client && services->clean.Record(xuid, write.view, write.score) != RecordResult::kUnchanged;
+    if (clean_better) clean_changed = true;
+    if (client && write.score > 0 && write.score <= UINT32_MAX &&
+        BeatsReplayBar(services, write.view, write.score, recorded != RecordResult::kUnchanged, clean_better)) {
       gw2::replay::OnNewBest(write.view, static_cast<uint32_t>(write.score));
-    }
-    if (client && services->clean.Record(xuid, write.view, write.score) != RecordResult::kUnchanged) {
-      clean_changed = true;
     }
   }
   if (clean_changed) client->ScoresChanged();
