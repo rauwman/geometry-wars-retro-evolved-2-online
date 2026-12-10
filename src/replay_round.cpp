@@ -187,6 +187,10 @@ class RoundDiag {
     block_writes_ = false;
   }
   bool ViewerRoundEnded() const { return viewer_round_ended_.load(std::memory_order_relaxed); }
+  bool Viewing() {
+    std::lock_guard lock(mutex_);
+    return viewer_;
+  }
   bool AbortRequested() const { return abort_requested_.load(std::memory_order_relaxed); }
   void RequestAbort() { abort_requested_ = true; }  // test only (GW2_REPLAY_VIEWTEST_ABORT); the pad's Back does the same
   // Once a round is played back, the process writes nothing of the player's: no score, no progress, no upload. The
@@ -1245,6 +1249,28 @@ REX_EXTERN(__imp__sub_82078520);
 REX_HOOK_RAW(sub_82078520) {
   __imp__sub_82078520(ctx, base);
   if (Diag().enabled()) ctx.f1.f64 = Diag().VoiceProgress(ctx.f1.f64);
+}
+
+// A watched replay ends without the Game Over screen. sub_820338D8 ends every round: it reports the score and then
+// picks the next screen by the end reason at 0x821993D8 (2 = Game Over, 0 = back to the menu). Its last call before
+// that choice is sub_8207E1D0, so the reason is changed there, after the score has been seen.
+thread_local bool g_ending_viewed_round = false;
+
+REX_EXTERN(__imp__sub_820338D8);
+REX_HOOK_RAW(sub_820338D8) {
+  g_ending_viewed_round = Diag().Viewing();
+  __imp__sub_820338D8(ctx, base);
+  g_ending_viewed_round = false;
+}
+
+REX_EXTERN(__imp__sub_8207E1D0);
+REX_HOOK_RAW(sub_8207E1D0) {
+  __imp__sub_8207E1D0(ctx, base);
+  if (g_ending_viewed_round) {
+    REXLOG_INFO("Viewer: round over (end reason {}), going to the menu without the Game Over screen",
+                gw2::LoadBE32(base, 0x821993D8));
+    gw2::StoreBE32(base, 0x821993D8, 0);
+  }
 }
 
 namespace gw2::replay {
