@@ -1034,7 +1034,7 @@ class Viewer {
       return gw2::replay::ViewStart::kWrongBuild;
     }
     std::lock_guard lock(mutex_);
-    if (phase_ != Phase::kIdle) return gw2::replay::ViewStart::kBusy;
+    if (phase_ != Phase::kIdle && phase_ != Phase::kSettling) return gw2::replay::ViewStart::kBusy;
     replay_ = std::move(replay);
     result_ = {};
     result_.mode = replay_.mode;
@@ -1047,9 +1047,10 @@ class Viewer {
     return gw2::replay::ViewStart::kOk;
   }
 
+  // Not busy while settling: the menu is back and the next screen can open, only the writes stay blocked a moment longer.
   bool Busy() {
     std::lock_guard lock(mutex_);
-    return phase_ != Phase::kIdle;
+    return phase_ != Phase::kIdle && phase_ != Phase::kSettling;
   }
 
   bool TakeResult(gw2::replay::ViewerResult* out) {
@@ -1122,6 +1123,9 @@ class Viewer {
         if (flow == 0 && reads_ > 5) {
           phase_ = Phase::kSettling;
           reads_ = 0;
+          have_result_ = true;
+          REXLOG_INFO("Viewer: playback over (reached score {}, header score {})", result_.reached_score,
+                      result_.header_score);
         }
         return;
       case Phase::kSettling:
@@ -1129,9 +1133,7 @@ class Viewer {
         if (reads_ < kSettleReads) return;
         Diag().EndViewer();
         phase_ = Phase::kIdle;
-        have_result_ = true;
-        REXLOG_INFO("Viewer: playback over (reached score {}, header score {}); the writes are open again",
-                    result_.reached_score, result_.header_score);
+        REXLOG_INFO("Viewer: the writes are open again");
         return;
       case Phase::kIdle:
         return;

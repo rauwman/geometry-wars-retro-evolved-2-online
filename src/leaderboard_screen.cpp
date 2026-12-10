@@ -550,7 +550,7 @@ void OnPad(PPCContext& ctx, uint8_t* base, uint32_t user, uint32_t state) {
       // The round is over and the menu is back: open the board again, as the game's own handler does. The game resets its
       // active pad (0x821993DC) when the round ends; with -1 the open handler's sign-in check fails and the board shows
       // "please sign in to Xbox Live", so the pad is put back first (hand test 09.12.).
-      if (++g_wait_reads < 30 || gw2::LoadBE32(base, 0x821993F0) != 0) return;
+      if (++g_wait_reads < 3 || gw2::LoadBE32(base, 0x821993F0) != 0) return;
       g_stage = Stage::kIdle;
       const uint32_t pad_now = gw2::LoadBE32(base, kActivePad);
       REXLOG_INFO("Leaderboard: active pad before the replay {}, now {}", static_cast<int32_t>(g_return_pad),
