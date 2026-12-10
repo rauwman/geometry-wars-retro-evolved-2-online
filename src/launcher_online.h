@@ -4,10 +4,12 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "online_board.h"
 #include "online_client.h"
+#include "player_profile.h"
 #include "trg/launcher.h"
 #include "trg/platform.h"
 
@@ -15,8 +17,8 @@ namespace gw2 {
 
 class GameSettings;
 
-// The launcher's Online page: the player's name on the global leaderboard and their friends. A free name is enough to
-// sign up; the account key is kept in the player settings. Friends need consent: a player is asked by name and has to
+// The launcher's Online page. Signed in, it shows the player's card and three tabs: the leaderboards, the friends and
+// the account. A free name is enough to sign up; the account key is kept in the player settings. Friends need consent: a player is asked by name and has to
 // accept. Every network call runs on a worker thread; the page only draws and polls.
 class OnlinePage {
  public:
@@ -59,6 +61,14 @@ class OnlinePage {
     std::map<uint32_t, int64_t> scores;  // kRestoreSave: the own best per view
   };
 
+  // What the card and the leaderboard tab show. Loaded on its own task, so a reload never greys out the buttons.
+  struct Loaded {
+    std::string token;  // the account it was asked for
+    std::shared_ptr<const online::BoardsSnapshot> boards;
+    std::optional<online::PlayerProfile> profile;
+    std::string message;
+  };
+
   void LoadBuffers();
   std::string ServerUrl() const;
   void StartCheck();
@@ -72,7 +82,17 @@ class OnlinePage {
   void StartRestoreSave();
   void SignOut();
   void Say(std::string text, bool good);
+  void StartBoards();
+  void ForgetBoards();
+  // The name field with the server's word on it. True when the typed name is free to take.
+  bool DrawNameField(trg::Ui& ui, const char* label, const char* help, bool signed_in, const std::string& account_name,
+                     bool busy);
+  void DrawSignedOut(trg::Ui& ui, bool busy);
+  void DrawCard(trg::Ui& ui, const std::string& account_name);
+  void DrawLeaderboard(trg::Ui& ui);
   void DrawFriends(trg::Ui& ui, bool busy);
+  void DrawAccount(trg::Ui& ui, const std::string& account_name, bool busy);
+  void DrawMessage();
 
   GameSettings& settings_;
   RestoreSave restore_save_;
@@ -95,6 +115,18 @@ class OnlinePage {
 
   std::string message_;
   bool message_good_ = false;
+
+  int tab_ = 0;        // 0 leaderboard, 1 friends, 2 account
+  int board_view_ = 0;  // 0 my records, 1 friends, 2 global
+  int board_mode_ = 0;  // index into the modes in the order of the game's menu
+  std::shared_ptr<const online::BoardsSnapshot> boards_;
+  std::optional<online::PlayerProfile> profile_;
+  std::string boards_token_;      // the account boards_ and profile_ belong to
+  std::string boards_error_;
+  bool boards_stale_ = true;
+  double boards_asked_at_ = -1e9;
+  trg::Task board_task_;
+  std::shared_ptr<Loaded> loading_;
 
   trg::Task task_;
   std::shared_ptr<Outcome> outcome_;

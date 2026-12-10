@@ -43,6 +43,9 @@ ImFont* LauncherSemiboldFont();
 ImFont* LauncherMenuFont();
 ImFont* LauncherMenuTitleFont();
 ImFont* LauncherMenuBigFont();
+// The player's name on the Online page's card, baked at the size it is drawn in.
+inline constexpr float kCardNameFontSize = 26.0f;
+ImFont* LauncherCardNameFont();
 ImVec4 LauncherAccent();
 
 struct LauncherPaths {

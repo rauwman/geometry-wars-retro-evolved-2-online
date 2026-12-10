@@ -160,6 +160,7 @@ float g_font_density = 1.0f;
 ImFont* g_menu_font = nullptr;
 ImFont* g_menu_title_font = nullptr;
 ImFont* g_menu_big_font = nullptr;
+ImFont* g_card_name_font = nullptr;
 
 const char* StateName(GameFileState state) {
   switch (state) {
@@ -654,7 +655,7 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
       case PageId::kControls:
         return {name, "Controller and keyboard.", [this](trg::Ui& ui) { PageControls(ui); }, nullptr};
       case PageId::kOnline:
-        return {name, "Your name on the global leaderboard.", [this](trg::Ui& ui) { online_.Draw(ui); }, nullptr};
+        return {name, "", [this](trg::Ui& ui) { online_.Draw(ui); }, nullptr};  // the page needs the room
       case PageId::kAchievements:
         return {name, "Your achievements on this PC.", [this](trg::Ui& ui) { PageAchievements(ui); }, nullptr};
       case PageId::kAbout:
@@ -1173,12 +1174,17 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
 }  // namespace
 
 void LoadLauncherFonts(ImFontAtlas* atlas, float density, float menu_size) {
+  // The atlas holds one size per font, and other sizes are stretched from it. The bold font is used for the big header
+  // title, so it is loaded in the title's size at the default window; PLAY shrinks it, which stays clean.
+  constexpr float kHeaderTitleFontSize = 41.0f;
   // Latin-1 plus General Punctuation.
   static const ImWchar kRanges[] = {0x0020, 0x00FF, 0x2010, 0x205E, 0};
   density = ValidDpiScale(density);
   g_font_density = density;
   ImFontConfig config;
   config.RasterizerDensity = density;
+  // Whole-pixel letter widths: without hinting, fractions make the spacing of small text uneven.
+  config.PixelSnapH = true;
   const auto load = [&](const std::filesystem::path& path, float size) -> ImFont* {
     std::error_code ec;
     if (path.empty() || !std::filesystem::exists(path, ec)) {
@@ -1189,10 +1195,16 @@ void LoadLauncherFonts(ImFontAtlas* atlas, float density, float menu_size) {
   const UiFontFiles fonts = FindUiFonts();
   g_fonts.regular = load(fonts.regular, g_fonts.size);
   g_fonts.semibold = load(fonts.semibold, g_fonts.size);
-  g_fonts.bold = load(fonts.bold, g_fonts.size);
+  g_fonts.bold = load(fonts.bold, kHeaderTitleFontSize);
   g_menu_font = load(fonts.regular, menu_size);
   g_menu_title_font = load(fonts.semibold, menu_size * kOptionsMenuTitleScale);
   g_menu_big_font = load(fonts.semibold, menu_size * kOptionsMenuBigScale);
+  g_card_name_font = load(fonts.semibold, kCardNameFontSize);
+  g_fonts.help_size = 17.0f;
+  g_fonts.help = load(fonts.regular, g_fonts.help_size);
+  g_fonts.label_size = 20.0f;
+  g_fonts.label = load(fonts.semibold, g_fonts.label_size);
+  g_fonts.heading = g_card_name_font;  // the page title is drawn at about the same size
 }
 
 void UpdateLauncherFonts(rex::ui::ImGuiDrawer* drawer, rex::ui::ImmediateDrawer* immediate_drawer, float density) {
@@ -1205,7 +1217,8 @@ void UpdateLauncherFonts(rex::ui::ImGuiDrawer* drawer, rex::ui::ImmediateDrawer*
   }
 
   ImGuiIO& io = drawer->GetIO();
-  for (ImFont* font : {g_fonts.regular, g_fonts.semibold, g_fonts.bold, g_menu_font, g_menu_title_font, g_menu_big_font}) {
+  for (ImFont* font : {g_fonts.regular, g_fonts.semibold, g_fonts.bold, g_menu_font, g_menu_title_font, g_menu_big_font,
+                       g_card_name_font, g_fonts.help, g_fonts.label}) {
     if (!font) {
       continue;
     }
@@ -1236,6 +1249,10 @@ ImFont* LauncherMenuTitleFont() {
 
 ImFont* LauncherMenuBigFont() {
   return g_menu_big_font;
+}
+
+ImFont* LauncherCardNameFont() {
+  return g_card_name_font;
 }
 
 ImFont* LauncherRegularFont() {

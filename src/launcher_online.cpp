@@ -1,5 +1,6 @@
 #include "launcher_online.h"
 
+#include <algorithm>
 #include <cfloat>
 #include <cstdio>
 #include <utility>
@@ -20,6 +21,7 @@
 
 #include <rex/logging.h>
 
+#include "launcher.h"
 #include "launcher_settings.h"
 
 namespace gw2 {
@@ -30,6 +32,81 @@ constexpr double kReloadFriendsSeconds = 20.0;
 
 const ImVec4 kGood(0.35f, 0.85f, 0.45f, 1.0f);
 const ImVec4 kBad(0.95f, 0.40f, 0.35f, 1.0f);
+
+constexpr double kReloadBoardsSeconds = 30.0;
+constexpr const char* kWebsite = "https://gw2.rauwman.org";
+constexpr const char* kNoValue = "\xE2\x80\x94";  // an em dash
+
+// The modes in the order of the game's menu, with the server's view number of each.
+struct Mode {
+  const char* name;
+  uint32_t view;
+};
+constexpr Mode kModes[] = {{"Deadline", 0}, {"King", 5},  {"Evolved", 1},
+                           {"Pacifism", 4}, {"Waves", 3}, {"Sequence", 2}};
+
+// Buttons side by side, the chosen one in the accent colour. `width` is that of the whole switch; 0 takes the row.
+void Switch(trg::Ui& ui, const char* id, const std::vector<std::string>& labels, int& selected, float width = 0.0f) {
+  if (width > 0.0f) ImGui::BeginChild(id, ImVec2(width, ImGui::GetFrameHeight()), ImGuiChildFlags_NavFlattened);
+  if (const int clicked = ui.Segmented(id, labels, selected); clicked >= 0) selected = clicked;
+  if (width > 0.0f) ImGui::EndChild();
+}
+
+// A small caption in the accent colour above a group of rows.
+void Caption(trg::Ui& ui, const char* text) {
+  ui.EndRows();
+  ui.Spacer(10);
+  ImGui::PushFont(ui.fonts().semibold, 0.0f);
+  ImGui::TextColored(ui.theme().accent_hot, "%s", text);
+  ImGui::PopFont();
+}
+
+// The rank, the mode or player, and the score. False when the table cannot be drawn.
+bool BeginBoardTable(trg::Ui& ui, const char* id, const char* middle) {
+  if (!ImGui::BeginTable(id, 3, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) return false;
+  ImGui::TableSetupColumn("RANK", ImGuiTableColumnFlags_WidthFixed, 80.0f * ui.scale());
+  ImGui::TableSetupColumn(middle, ImGuiTableColumnFlags_WidthStretch, 1.0f);
+  ImGui::TableSetupColumn("SCORE", ImGuiTableColumnFlags_WidthFixed, 160.0f * ui.scale());
+  ImGui::PushStyleColor(ImGuiCol_Text, ui.theme().dim);
+  ImGui::TableNextRow();
+  const char* titles[] = {"RANK", middle, "SCORE"};
+  for (int column = 0; column < 3; ++column) {
+    ImGui::TableSetColumnIndex(column);
+    if (column == 2) {
+      ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("SCORE").x);
+    }
+    ImGui::TextUnformatted(titles[column]);
+  }
+  ImGui::PopStyleColor();
+  return true;
+}
+
+// One line of a board. It is selectable, so a controller can walk down a long list.
+void BoardLine(trg::Ui& ui, int id, uint32_t rank, const char* text, const std::optional<int64_t>& score, bool own) {
+  ImGui::TableNextRow();
+  if (own) {
+    const ImVec4& accent = ui.theme().accent;
+    ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0,
+                           ImGui::GetColorU32(ImVec4(accent.x, accent.y, accent.z, 0.35f)));
+  }
+  ImGui::TableSetColumnIndex(0);
+  ImGui::PushID(id);
+  ImGui::Selectable("##line", false, ImGuiSelectableFlags_SpanAllColumns);
+  ImGui::PopID();
+  ImGui::SameLine(0.0f, 0.0f);
+  if (rank) {
+    ImGui::Text("#%u", rank);
+  } else {
+    ImGui::TextUnformatted(kNoValue);
+  }
+  ImGui::TableSetColumnIndex(1);
+  ImGui::TextUnformatted(text);
+  ImGui::TableSetColumnIndex(2);
+  const std::string value = score ? online::ScoreText(*score) : std::string(kNoValue);
+  ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x -
+                       ImGui::CalcTextSize(value.c_str()).x);
+  ImGui::TextUnformatted(value.c_str());
+}
 
 void CopyInto(char* out, size_t size, const std::string& text) {
   std::snprintf(out, size, "%s", text.c_str());
@@ -296,6 +373,34 @@ void OnlinePage::StartRestoreSave() {
   if (started) outcome_ = std::move(outcome);
 }
 
+void OnlinePage::StartBoards() {
+  auto loaded = std::make_shared<Loaded>();
+  loaded->token = settings_.Get(kOnlineTokenKey);
+  const std::string url = ServerUrl();
+  const bool started = board_task_.Start("Loading leaderboard...", [loaded, url](trg::Task&) {
+    const auto transport = online::MakeSystemTransport();
+    const online::FetchResult result = online::FetchBoards(*transport, url, loaded->token, {});
+    loaded->message = result.message;
+    if (result.kind == online::FetchKind::kUpdated && result.snapshot) {
+      loaded->boards = result.snapshot;
+      loaded->profile = online::FetchProfile(*transport, url, loaded->token, result.snapshot->me);
+    }
+    return std::string();
+  });
+  if (started) {
+    loading_ = std::move(loaded);
+    boards_stale_ = false;
+    boards_asked_at_ = ImGui::GetTime();
+  }
+}
+
+void OnlinePage::ForgetBoards() {
+  boards_.reset();
+  profile_.reset();
+  boards_error_.clear();
+  boards_stale_ = true;
+}
+
 void OnlinePage::SignOut() {
   if (settings_.SaveNow({{kOnlineNameKey, ""}, {kOnlineTokenKey, ""}})) {
     name_[0] = '\0';
@@ -304,6 +409,8 @@ void OnlinePage::SignOut() {
     overview_loaded_ = false;
     overview_stale_ = true;
     overview_error_.clear();
+    ForgetBoards();
+    tab_ = 0;
     Say("Signed out. Your scores stay on this PC.", true);
   } else {
     Say("Could not save the settings.", false);
@@ -312,6 +419,20 @@ void OnlinePage::SignOut() {
 
 void OnlinePage::Poll() {
   std::string error;
+  if (board_task_.Finish(&error) != trg::Task::State::kIdle) {
+    const std::shared_ptr<Loaded> loaded = std::move(loading_);
+    // An answer for an account that has signed out in the meantime is dropped.
+    if (loaded && loaded->token == settings_.Get(kOnlineTokenKey)) {
+      if (loaded->boards) {
+        boards_ = loaded->boards;
+        if (loaded->profile) profile_ = loaded->profile;
+        boards_token_ = loaded->token;
+        boards_error_.clear();
+      } else {
+        boards_error_ = loaded->message.empty() ? "Could not reach the server." : loaded->message;
+      }
+    }
+  }
   if (task_.Finish(&error) == trg::Task::State::kIdle) return;
   const std::shared_ptr<Outcome> outcome = std::move(outcome_);
   if (!outcome) return;
@@ -353,6 +474,7 @@ void OnlinePage::Poll() {
       }
       checked_name_.clear();
       overview_stale_ = true;
+      ForgetBoards();
       break;
     case Kind::kRestore:
       if (failed) {
@@ -369,6 +491,7 @@ void OnlinePage::Poll() {
       }
       checked_name_.clear();
       overview_stale_ = true;
+      ForgetBoards();
       break;
     case Kind::kRename:
       if (failed) {
@@ -381,6 +504,7 @@ void OnlinePage::Poll() {
         Say("The name was changed but could not be saved here.", false);
       }
       checked_name_.clear();
+      boards_stale_ = true;
       break;
     case Kind::kFriends:
       if (failed) {
@@ -417,6 +541,7 @@ void OnlinePage::Poll() {
         case online::FriendAction::kRemove: Say(outcome->name + " is no longer your friend.", true); break;
       }
       overview_stale_ = true;
+      boards_stale_ = true;  // the friends board changes with the friends
       break;
     case Kind::kDelete:
       if (failed) {
@@ -428,6 +553,8 @@ void OnlinePage::Poll() {
         overview_ = {};
         overview_loaded_ = false;
         overview_stale_ = true;
+        ForgetBoards();
+        tab_ = 0;
         Say("Your online account is deleted. Your scores stay on this PC.", true);
         REXLOG_INFO("Online: the account was deleted");
       } else {
@@ -438,8 +565,154 @@ void OnlinePage::Poll() {
   }
 }
 
+void OnlinePage::DrawMessage() {
+  if (message_.empty()) return;
+  ImGui::PushTextWrapPos(0.0f);
+  ImGui::TextColored(message_good_ ? kGood : kBad, "%s", message_.c_str());
+  ImGui::PopTextWrapPos();
+}
+
+void OnlinePage::DrawCard(trg::Ui& ui, const std::string& account_name) {
+  const float s = ui.scale();
+  const float base = ui.fonts().size;
+  const trg::Theme& theme = ui.theme();
+
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  const ImVec2 top = ImGui::GetCursorScreenPos();
+  const float width = ImGui::GetContentRegionAvail().x;
+  const float height = 68.0f * s;
+  const ImVec2 end(top.x + width, top.y + height);
+  const ImVec4& a = theme.accent;
+  const ImU32 left = ImGui::GetColorU32(ImVec4(a.x, a.y, a.z, 0.55f));
+  const ImU32 right = ImGui::GetColorU32(theme.frame);
+  // A gradient cannot be rounded, so the two ends are rounded strips in the colour the gradient has there.
+  const float round = 8.0f * s;  // like the buttons below
+  const float strip = round + 1.0f;
+  draw->AddRectFilled(top, ImVec2(top.x + strip, end.y), left, round, ImDrawFlags_RoundCornersLeft);
+  draw->AddRectFilledMultiColor(ImVec2(top.x + strip, top.y), ImVec2(end.x - strip, end.y), left, right, right, left);
+  draw->AddRectFilled(ImVec2(end.x - strip, top.y), end, right, round, ImDrawFlags_RoundCornersRight);
+
+  const float radius = 24.0f * s;
+  const ImVec2 centre(top.x + 12.0f * s + radius, top.y + height * 0.5f);
+  draw->AddCircleFilled(centre, radius, ImGui::GetColorU32(ImVec4(a.x * 0.45f, a.y * 0.45f, a.z * 0.45f, 1.0f)), 48);
+  draw->AddCircle(centre, radius, ImGui::GetColorU32(theme.accent_hot), 48, 2.0f * s);
+
+  // The first character of the name, which may take several bytes.
+  size_t length = 1;
+  while (length < account_name.size() && (static_cast<unsigned char>(account_name[length]) & 0xC0) == 0x80) ++length;
+  std::string initial = account_name.substr(0, length);
+  if (initial.size() == 1 && initial[0] >= 'a' && initial[0] <= 'z') initial[0] = static_cast<char>(initial[0] - 32);
+
+  ImFont* bold = ui.fonts().semibold ? ui.fonts().semibold : ImGui::GetFont();
+  ImFont* regular = ui.fonts().regular ? ui.fonts().regular : ImGui::GetFont();
+  const ImU32 text = ImGui::GetColorU32(theme.text);
+  const ImU32 dim = ImGui::GetColorU32(theme.dim);
+  const auto put = [&](ImFont* font, float size, float x, float y, ImU32 color, const std::string& value) {
+    draw->AddText(font, size, ImVec2(x, y), color, value.c_str());
+  };
+  const auto measure = [&](ImFont* font, float size, const std::string& value) {
+    return font->CalcTextSizeA(size, FLT_MAX, 0.0f, value.c_str()).x;
+  };
+
+  const float big = base;  // the only size the fonts are loaded in, so the sharp one
+  ImFont* large = LauncherCardNameFont() ? LauncherCardNameFont() : bold;
+  const float name_size = kCardNameFontSize;
+  put(large, name_size, centre.x - measure(large, name_size, initial) * 0.5f, centre.y - name_size * 0.52f, text, initial);
+
+  const bool dated = profile_ && profile_->member_since > 0;
+  const float name_x = centre.x + radius + 12.0f * s;
+  const float name_y = top.y + (height - name_size - (dated ? base * 1.15f : 0.0f)) * 0.5f;
+  put(large, name_size, name_x, name_y, text, account_name);
+  if (dated) {
+    // Brighter than the help texts: it stands on the coloured card.
+    put(regular, base, name_x, name_y + name_size * 1.1f, IM_COL32(222, 214, 246, 255),
+        "Member since " + online::MemberSinceText(profile_->member_since));
+  }
+
+  const std::string caption = "OVERALL RANK";
+  const std::string rank = profile_ && profile_->overall_rank ? "#" + std::to_string(*profile_->overall_rank)
+                                                              : std::string(kNoValue);
+  // The rank in its box at the right: the caption, then the number.
+  const float small = base;
+  const float number_width = measure(bold, big, rank);
+  const float caption_width = measure(regular, small, caption);
+  const ImVec2 max(end.x - 10.0f * s, end.y - 11.0f * s);
+  const ImVec2 min(max.x - caption_width - number_width - 30.0f * s, top.y + 11.0f * s);
+  draw->AddRectFilled(min, max, ImGui::GetColorU32(theme.bg), 6.0f * s);
+  draw->AddRect(min, max, ImGui::GetColorU32(theme.accent), 6.0f * s);
+  const float mid = (min.y + max.y) * 0.5f;
+  put(regular, small, min.x + 10.0f * s, mid - small * 0.5f, dim, caption);
+  put(bold, big, max.x - 10.0f * s - number_width, mid - big * 0.5f, text, rank);
+
+  // The website, left of the rank.
+  const char* shown = "gw2.rauwman.org";
+  const ImVec2 link = ImGui::CalcTextSize(shown);
+  ImGui::SetCursorScreenPos(ImVec2(min.x - link.x - 18.0f * s, mid - link.y * 0.5f));
+  ImGui::PushStyleColor(ImGuiCol_TextLink, theme.text);
+  if (ImGui::TextLink(shown)) trg::OpenUrl(kWebsite);
+  ImGui::PopStyleColor();
+  ImGui::SetCursorScreenPos(top);
+
+  ImGui::Dummy(ImVec2(width, height));
+}
+
+void OnlinePage::DrawLeaderboard(trg::Ui& ui) {
+  const float switch_width = ImGui::GetContentRegionAvail().x * 0.34f;
+  Switch(ui, "boardview", {"My records", "Friends", "Global"}, board_view_, switch_width);
+  if (board_view_ != 0) {
+    std::vector<std::string> names;
+    for (const Mode& mode : kModes) names.emplace_back(mode.name);
+    ImGui::SameLine(0.0f, 16.0f * ui.scale());
+    Switch(ui, "boardmode", names, board_mode_, ImGui::GetContentRegionAvail().x);
+  }
+
+  if (!boards_) {
+    ImGui::TextDisabled("%s", boards_error_.empty() ? "..." : boards_error_.c_str());
+    return;
+  }
+
+  if (board_view_ == 0) {
+    if (!BeginBoardTable(ui, "##records", "MODE")) return;
+    int line = 0;
+    for (const Mode& mode : kModes) {
+      const auto found = boards_->views.find(mode.view);
+      const online::OwnRank* mine =
+          found != boards_->views.end() && found->second.mine ? &*found->second.mine : nullptr;
+      BoardLine(ui, line++, mine ? mine->rank : 0, mode.name,
+                mine ? std::optional<int64_t>(mine->score) : std::nullopt, false);
+    }
+    ImGui::EndTable();
+    return;
+  }
+
+  const auto found = boards_->views.find(kModes[board_mode_].view);
+  const bool friends = board_view_ == 1;
+  const std::vector<online::BoardRow>* rows = nullptr;
+  if (found != boards_->views.end()) rows = friends ? &found->second.friends : &found->second.rows;
+  if (!rows || rows->empty()) {
+    ImGui::TextDisabled("No scores yet.");
+    return;
+  }
+  if (!BeginBoardTable(ui, friends ? "##friendsboard" : "##globalboard", "PLAYER")) return;
+  int line = 0;
+  uint32_t position = 0;
+  for (const online::BoardRow& row : *rows) {
+    ++position;
+    BoardLine(ui, line++, row.rank ? row.rank : position, row.name.c_str(), row.score, row.xuid == boards_->me);
+  }
+  // A player below the top of the global board: their neighbourhood follows after a gap.
+  if (!friends && !found->second.around.empty()) {
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex(1);
+    ImGui::TextDisabled("...");
+    for (const online::BoardRow& row : found->second.around) {
+      BoardLine(ui, line++, row.rank, row.name.c_str(), row.score, row.xuid == boards_->me);
+    }
+  }
+  ImGui::EndTable();
+}
+
 void OnlinePage::DrawFriends(trg::Ui& ui, bool busy) {
-  // -- add a friend
   ui.Row("Add a friend", "Enter the name of a player. They get a request and have to accept it.");
   PasteField("friendname", "player name", friend_name_, sizeof friend_name_, false);
   ui.Row("", nullptr);
@@ -448,56 +721,53 @@ void OnlinePage::DrawFriends(trg::Ui& ui, bool busy) {
   if (ui.AccentButton("Send request")) StartSendRequest();
   ImGui::EndDisabled();
 
-  // -- requests
+  // Two buttons that share the control column.
+  const auto half = [] { return ImVec2((ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f, 0.0f); };
+
   if (!overview_.incoming.empty()) {
-    ui.Row("Requests", "These players want to be your friend.");
+    Caption(ui, "REQUESTS");
     for (const online::Person& person : overview_.incoming) {
       ImGui::PushID(person.xuid.c_str());
-      ImGui::TextUnformatted(person.name.c_str());
-      ImGui::SameLine();
+      ui.Row(person.name.c_str(), nullptr);
       ImGui::BeginDisabled(busy);
-      if (ImGui::SmallButton("Accept")) StartAnswer(online::FriendAction::kAccept, person);
+      const ImVec2 size = half();
+      if (ui.AccentButton("Accept", size)) StartAnswer(online::FriendAction::kAccept, person);
       ImGui::SameLine();
-      if (ImGui::SmallButton("Decline")) StartAnswer(online::FriendAction::kDecline, person);
+      if (ImGui::Button("Decline", size)) StartAnswer(online::FriendAction::kDecline, person);
       ImGui::EndDisabled();
       ImGui::PopID();
     }
   }
   if (!overview_.outgoing.empty()) {
-    ui.Row("Sent requests", "Waiting for an answer.");
+    Caption(ui, "SENT REQUESTS");
     for (const online::Person& person : overview_.outgoing) {
       ImGui::PushID(person.xuid.c_str());
-      ImGui::TextUnformatted(person.name.c_str());
-      ImGui::SameLine();
+      ui.Row(person.name.c_str(), nullptr);
       ImGui::BeginDisabled(busy);
-      if (ImGui::SmallButton("Take back")) StartAnswer(online::FriendAction::kCancel, person);
+      if (ImGui::Button("Take back", ImVec2(-FLT_MIN, 0.0f))) StartAnswer(online::FriendAction::kCancel, person);
       ImGui::EndDisabled();
       ImGui::PopID();
     }
   }
 
-  // -- friends
-  ui.Row("Friends", "The Friends board in the game shows them and you. New friends appear when the game starts.");
-  if (overview_.friends.empty()) {
-    ImGui::TextDisabled("%s", overview_loaded_ ? "No friends yet." : "");
-  }
+  Caption(ui, "FRIENDS");
+  if (overview_.friends.empty() && overview_loaded_) ImGui::TextDisabled("No friends yet.");
   for (const online::Person& person : overview_.friends) {
     ImGui::PushID(person.xuid.c_str());
-    ImGui::TextUnformatted(person.name.c_str());
-    ImGui::SameLine();
+    ui.Row(person.name.c_str(), nullptr);
     ImGui::BeginDisabled(busy);
     if (confirm_remove_ == person.xuid) {
-      ImGui::TextUnformatted("Remove?");
+      const ImVec2 size = half();
+      if (ui.AccentButton("Remove?", size)) StartAnswer(online::FriendAction::kRemove, person);
       ImGui::SameLine();
-      if (ImGui::SmallButton("Yes")) StartAnswer(online::FriendAction::kRemove, person);
-      ImGui::SameLine();
-      if (ImGui::SmallButton("No")) confirm_remove_.clear();
-    } else if (ImGui::SmallButton("Remove")) {
+      if (ImGui::Button("No", size)) confirm_remove_.clear();
+    } else if (ImGui::Button("Remove", ImVec2(-FLT_MIN, 0.0f))) {
       confirm_remove_ = person.xuid;
     }
     ImGui::EndDisabled();
     ImGui::PopID();
   }
+  ui.EndRows();
   if (!overview_error_.empty()) {
     ImGui::PushTextWrapPos(0.0f);
     ImGui::TextColored(kBad, "Could not refresh the friends: %s", overview_error_.c_str());
@@ -505,33 +775,10 @@ void OnlinePage::DrawFriends(trg::Ui& ui, bool busy) {
   }
 }
 
-void OnlinePage::Draw(trg::Ui& ui) {
-  LoadBuffers();
-  const std::string account_name = settings_.Get(kOnlineNameKey);
-  const bool signed_in = !account_name.empty() && !settings_.Get(kOnlineTokenKey).empty();
-  const bool busy = task_.running();
+bool OnlinePage::DrawNameField(trg::Ui& ui, const char* label, const char* help, bool signed_in,
+                               const std::string& account_name, bool busy) {
   const std::string url = ServerUrl();
-
-  ui.Help(signed_in ? "You are on the global leaderboard. Your best scores are uploaded when a game ends. Friends are "
-                      "players you and they both agreed on."
-                    : "Pick a name for the global leaderboard. It is shown in the game and on the website.");
-  ui.Spacer(8);
-
-  if (signed_in) {
-    // Ask for the friends when the page opens, after every change, and now and then while it stays open.
-    if (!busy && (overview_stale_ || ImGui::GetTime() - overview_asked_at_ >= kReloadFriendsSeconds)) StartFriends();
-    if (ui.ButtonRow("Account key", "Private. Keep it: with it a reinstalled game gets this name back.",
-                     "Copy account key")) {
-      Say(SetClipboardText(settings_.Get(kOnlineTokenKey)) ? "Account key copied. Keep it somewhere safe and private."
-                                                            : "Could not use the clipboard.",
-          true);
-    }
-  } else {
-    overview_stale_ = true;  // load right away after signing in
-  }
-
-  // -- name
-  ui.Row("Online name", signed_in ? "Change it any time." : "Letters, digits, space, . _ -   Up to 15 characters.");
+  ui.Row(label, help);
   if (PasteField("name", "your name", name_, sizeof name_, false) != 0) {
     edited_at_ = ImGui::GetTime();
     message_.clear();
@@ -579,63 +826,126 @@ void OnlinePage::Draw(trg::Ui& ui) {
       (checked_name_ != typed || checked_url_ != url) && !busy && ImGui::GetTime() - edited_at_ >= kCheckDelaySeconds) {
     StartCheck();
   }
-  ui.Row("", nullptr);
-  if (!status.empty()) ImGui::TextColored(color, "%s", status.c_str());
-
-  // -- actions
-  ui.Row("", nullptr);
-  if (!signed_in) {
-    const bool can = name_ok && !busy;
-    ImGui::BeginDisabled(!can);
-    if (ui.AccentButton("Create online name")) StartRegister();
-    ImGui::EndDisabled();
-
+  if (!status.empty()) {
     ui.Row("", nullptr);
-    ui.Row("Restore", "Name from before a reinstall? Paste your account key.");
-    PasteField("key", "account key", key_, sizeof key_, false, ImGuiInputTextFlags_Password);
-    ui.Row("", nullptr);
-    const bool can_restore = !busy && !url.empty() && key_[0] != '\0';
-    ImGui::BeginDisabled(!can_restore);
-    if (ui.AccentButton("Restore account")) StartRestore();
-    ImGui::EndDisabled();
-  } else {
-    const bool can = name_ok && !busy && !unchanged;
-    ImGui::BeginDisabled(!can);
-    if (ui.AccentButton("Change name")) StartRename();
-    ImGui::EndDisabled();
+    ImGui::TextColored(color, "%s", status.c_str());
+  }
+  return name_ok;
+}
 
-    ui.Spacer(8);
-    DrawFriends(ui, busy);
-    ui.Spacer(8);
+void OnlinePage::DrawSignedOut(trg::Ui& ui, bool busy) {
+  ui.Help("Pick a name for the global leaderboard. It is shown in the game and on the website.");
+  ui.Spacer(8);
+  const bool name_ok = DrawNameField(ui, "Online name", "Letters, digits, space, . _ -   Up to 15 characters.", false,
+                                     std::string(), busy);
+  ui.Row("", nullptr);
+  ImGui::BeginDisabled(!name_ok || busy);
+  if (ui.AccentButton("Create online name")) StartRegister();
+  ImGui::EndDisabled();
 
-    if (restore_save_) {
-      ImGui::BeginDisabled(busy);
-      if (ui.ConfirmRow("Restore from server", "Brings back your scores and unlocked modes.", "Restore from server",
-                        "Replace the saved scores on this PC with the ones\nfrom the server? A backup is kept.",
-                        "Restore")) {
-        StartRestoreSave();
-      }
-      ImGui::EndDisabled();
-    }
-    if (ui.ConfirmRow("Sign out", "Stops uploading scores. Your name stays reserved on the server.", "Sign out",
-                      "Sign out of the leaderboard on this PC?")) {
-      SignOut();
-    }
+  ui.Row("", nullptr);
+  ui.Row("Restore", "Name from before a reinstall? Paste your account key.");
+  PasteField("key", "account key", key_, sizeof key_, false, ImGuiInputTextFlags_Password);
+  ui.Row("", nullptr);
+  ImGui::BeginDisabled(busy || ServerUrl().empty() || key_[0] == '\0');
+  if (ui.AccentButton("Restore account")) StartRestore();
+  ImGui::EndDisabled();
+  ui.EndRows();
+  DrawMessage();
+}
+
+void OnlinePage::DrawAccount(trg::Ui& ui, const std::string& account_name, bool busy) {
+  Caption(ui, "NAME");
+  const bool name_ok = DrawNameField(ui, "Online name", "Change it any time.", true, account_name, busy);
+  ui.Row("", nullptr);
+  ImGui::BeginDisabled(!name_ok || busy || std::string(name_) == account_name);
+  if (ui.AccentButton("Change name")) StartRename();
+  ImGui::EndDisabled();
+
+  Caption(ui, "BACKUP");
+  if (ui.ButtonRow("Account key", "Private. Keep it: with it a reinstalled game gets this name back.",
+                   "Copy account key")) {
+    Say(SetClipboardText(settings_.Get(kOnlineTokenKey)) ? "Account key copied. Keep it somewhere safe and private."
+                                                          : "Could not use the clipboard.",
+        true);
+  }
+  if (restore_save_) {
     ImGui::BeginDisabled(busy);
-    if (ui.ConfirmRow("Delete account",
-                      "Removes your name, scores and friendships from the server for good. Scores on this PC stay.",
-                      "Delete account", "Delete your online account for good?")) {
-      StartDelete();
+    if (ui.ConfirmRow("Restore from server", "Brings back your scores and unlocked modes.", "Restore from server",
+                      "Replace the saved scores on this PC with the ones\nfrom the server? A backup is kept.",
+                      "Restore")) {
+      StartRestoreSave();
     }
     ImGui::EndDisabled();
   }
-  if (!message_.empty()) {
-    ui.Row("", nullptr);
-    ImGui::PushTextWrapPos(0.0f);
-    ImGui::TextColored(message_good_ ? kGood : kBad, "%s", message_.c_str());
-    ImGui::PopTextWrapPos();
+
+  Caption(ui, "ACCOUNT");
+  if (ui.ConfirmRow("Sign out", "Stops uploading scores. Your name stays reserved on the server.", "Sign out",
+                    "Sign out of the leaderboard on this PC?")) {
+    SignOut();
+  }
+  ImGui::BeginDisabled(busy);
+  if (ui.ConfirmRow("Delete account",
+                    "Removes your name, scores and friendships from the server for good. Scores on this PC stay.",
+                    "Delete account", "Delete your online account for good?")) {
+    StartDelete();
+  }
+  ImGui::EndDisabled();
+  ui.EndRows();
+}
+
+void OnlinePage::Draw(trg::Ui& ui) {
+  LoadBuffers();
+  const std::string account_name = settings_.Get(kOnlineNameKey);
+  const std::string token = settings_.Get(kOnlineTokenKey);
+  const bool busy = task_.running();
+
+  if (account_name.empty() || token.empty()) {
+    overview_stale_ = true;  // load right away after signing in
+    boards_stale_ = true;
+    DrawSignedOut(ui, busy);
+    return;
+  }
+
+  if (boards_ && boards_token_ != token) ForgetBoards();
+  // Ask when the page opens, after every change, and now and then while it stays open.
+  if (!busy && (overview_stale_ || ImGui::GetTime() - overview_asked_at_ >= kReloadFriendsSeconds)) StartFriends();
+  if (!board_task_.running() && (boards_stale_ || ImGui::GetTime() - boards_asked_at_ >= kReloadBoardsSeconds)) {
+    StartBoards();
+  }
+
+  // The signed-in page holds more than the others, so it is set tighter than the rest of the launcher.
+  const ImGuiStyle& style = ImGui::GetStyle();
+  const ImVec2 frame(style.FramePadding.x * 0.7f, style.FramePadding.y * 0.6f);
+  const ImVec2 cell(style.CellPadding.x, style.CellPadding.y * 0.55f);
+  const ImVec2 spacing(style.ItemSpacing.x * 0.7f, style.ItemSpacing.y * 0.65f);
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, frame);
+  ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, cell);
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, spacing);
+
+  DrawCard(ui, account_name);
+  ui.Spacer(2);
+  // An open request shows as a number on its tab.
+  const std::string friends_tab =
+      overview_.incoming.empty() ? "Friends" : "Friends (" + std::to_string(overview_.incoming.size()) + ")";
+  const int before = tab_;
+  Switch(ui, "onlinetabs", {"Leaderboard", friends_tab, "Account"}, tab_);
+  if (tab_ != before) {
+    message_.clear();
+    confirm_remove_.clear();
+  }
+  DrawMessage();
+  ui.Spacer(2);
+
+  if (tab_ == 0) {
+    DrawLeaderboard(ui);
+  } else if (tab_ == 1) {
+    DrawFriends(ui, busy);
+  } else {
+    DrawAccount(ui, account_name, busy);
   }
   ui.EndRows();
+  ImGui::PopStyleVar(3);
 }
 
 }  // namespace gw2

@@ -1,0 +1,89 @@
+Help texts, row labels and the page title can use faces loaded in their own size.
+
+--- a/include/trg/launcher.h
++++ b/include/trg/launcher.h
+@@ -79,6 +79,13 @@
+   ImFont* semibold = nullptr;  // labels and page names (nullptr: bold)
+   ImFont* bold = nullptr;      // titles and PLAY (nullptr: regular)
+   float size = 18.0f;          // base size the layout is designed around
++  // Optional faces loaded in the size they are drawn in, for hosts whose font texture holds one size per font: other
++  // sizes are stretched from it and look uneven. A null face keeps the scaled one of the faces above.
++  ImFont* help = nullptr;      // help texts and the hints at the bottom
++  float help_size = 0.0f;
++  ImFont* label = nullptr;     // the label of a row
++  float label_size = 0.0f;
++  ImFont* heading = nullptr;   // the page title, drawn at 1.45 times the base size
+ };
+ 
+ // Adds Segoe UI (Windows), DejaVu Sans (Linux) or Arial (macOS) to the
+--- a/src/launcher.cpp
++++ b/src/launcher.cpp
+@@ -235,6 +235,10 @@
+ 
+ void Ui::EndPage() { LeaveRows(); }
+ 
++static void PushHelpFont(const Fonts& fonts) {
++  ImGui::PushFont(fonts.help, fonts.help ? fonts.help_size : fonts.size * 0.84f);
++}
++
+ void Ui::Row(const char* label, const char* help) {
+   if (!in_rows_) {
+     char id[32];
+@@ -250,13 +254,13 @@
+     ImGui::TableSetColumnIndex(0);
+   }
+   if (label && *label) {
+-    ImGui::PushFont(fonts().semibold, 0.0f);
++    ImGui::PushFont(fonts().label ? fonts().label : fonts().semibold, fonts().label ? fonts().label_size : 0.0f);
+     ImGui::TextUnformatted(label);
+     ImGui::PopFont();
+   }
+   if (help && *help) {
+     ImGui::PushStyleColor(ImGuiCol_Text, theme().dim);
+-    ImGui::PushFont(nullptr, fonts().size * 0.84f);
++    PushHelpFont(fonts());
+     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - 24 * scale_);
+     ImGui::TextUnformatted(help);
+     ImGui::PopTextWrapPos();
+@@ -563,7 +567,7 @@
+ 
+ void Ui::Help(const char* text) {
+   ImGui::PushStyleColor(ImGuiCol_Text, theme().dim);
+-  ImGui::PushFont(nullptr, fonts().size * 0.84f);
++  PushHelpFont(fonts());
+   ImGui::PushTextWrapPos(0.0f);
+   ImGui::TextUnformatted(text);
+   ImGui::PopTextWrapPos();
+@@ -573,7 +577,7 @@
+ 
+ void Ui::Link(const char* text, const std::string& url) {
+   ImGui::PushStyleColor(ImGuiCol_Text, theme().dim);
+-  ImGui::PushFont(nullptr, fonts().size * 0.84f);
++  PushHelpFont(fonts());
+   LinkText(ImGui::GetWindowDrawList(), text, ImGui::GetCursorScreenPos(), ImGui::GetFont(), ImGui::GetFontSize(),
+            ImGui::GetColorU32(ImGuiCol_Text), text, url);
+   ImGui::PopFont();
+@@ -1015,7 +1019,7 @@
+   const float pad = 26 * s_;
+   ImGui::SetCursorPos(ImVec2(pad, pad * 0.8f));
+   ImGui::BeginGroup();
+-  ImGui::PushFont(config_.fonts.semibold, config_.fonts.size * 1.45f);
++  ImGui::PushFont(config_.fonts.heading ? config_.fonts.heading : config_.fonts.semibold, config_.fonts.size * 1.45f);
+   ImGui::TextUnformatted(page.name.c_str());
+   ImGui::PopFont();
+   if (!page.blurb.empty()) {
+@@ -1073,10 +1077,11 @@
+   const float bw = 130 * s_, play_w = 210 * s_, bh = 48 * s_;
+   const float cy = origin.y + h * 0.5f;
+   ImDrawList* dl = ImGui::GetWindowDrawList();
+-  const float small = config_.fonts.size * 0.84f * s_;
+-  dl->AddText(config_.fonts.regular, small, ImVec2(origin.x, cy - 20 * s_), Col(t.dim), config_.hints.c_str());
++  ImFont* hint_font = config_.fonts.help ? config_.fonts.help : config_.fonts.regular;
++  const float small = (config_.fonts.help ? config_.fonts.help_size : config_.fonts.size * 0.84f) * s_;
++  dl->AddText(hint_font, small, ImVec2(origin.x, cy - 20 * s_), Col(t.dim), config_.hints.c_str());
+   const bool show_status = !status_.empty() && ImGui::GetTime() < status_until_;
+-  dl->AddText(show_status ? config_.fonts.semibold : config_.fonts.regular, small, ImVec2(origin.x, cy + 2 * s_),
++  dl->AddText(show_status ? config_.fonts.semibold : hint_font, small, ImVec2(origin.x, cy + 2 * s_),
+               Col(show_status ? t.accent : t.dim), show_status ? status_.c_str() : config_.note.c_str());
+ 
+   const float right = origin.x + w;

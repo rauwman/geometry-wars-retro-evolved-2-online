@@ -1,0 +1,22 @@
+A flatter header: the space under the subtitle goes to the pages, the title keeps nearly its size.
+
+--- a/src/launcher.cpp
++++ b/src/launcher.cpp
+@@ -817,7 +817,7 @@
+                    ImGuiWindowFlags_NoBringToFrontOnFocus);
+   ImGui::PopStyleVar();
+   const float w = vp->Size.x, h = vp->Size.y;
+-  const float header = std::clamp(h * 0.2f, 120 * s_, 190 * s_);
++  const float header = std::clamp(h * 0.14f, 100 * s_, 150 * s_);
+   const float footer = 78 * s_;
+   const float margin = 22 * s_;
+ 
+@@ -938,7 +938,7 @@
+                         IM_COL32_WHITE, 10 * s_);
+     x += icon + 20 * s_;
+   }
+-  const float title_size = std::clamp(h * 0.27f, 30 * s_, 46 * s_);
++  const float title_size = std::clamp(h * 0.36f, 30 * s_, 44 * s_);
+   const float title_y = origin.y + h * 0.5f - title_size * 0.85f;
+   const char* title = b.title.c_str();
+   dl->AddText(config_.fonts.bold, title_size, ImVec2(x + 2 * s_, title_y + 3 * s_), b.title_shadow, title);
