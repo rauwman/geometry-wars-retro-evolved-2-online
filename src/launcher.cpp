@@ -246,11 +246,24 @@ void DrawFailure(trg::Ui& ui, const std::string& title, const std::string& text)
 // Keeps the keys Steam types along with the controller away from Dear ImGui (see steam_key_filter.h): while a
 // controller is connected, the keys Steam uses are taken here and handed on by Forward a moment later, unless the
 // controller turned out to be their source. Typing in a text field is left alone.
+// Tab and Shift+Tab take the same way and arrive as RB and LB, which switch between the launcher's areas.
 class SteamKeyBlock final : public rex::ui::WindowInputListener {
  public:
   std::function<bool()> active;
+  // Whether Tab switches areas; not while it is typed into a text field or captured as a key binding.
+  std::function<bool()> tab_switches;
 
   void OnKeyDown(rex::ui::KeyEvent& e) override {
+    if (e.virtual_key() == rex::ui::VirtualKey::kTab) {
+      if (tab_switches && tab_switches()) {
+        // One step per press.
+        if (!e.prev_state()) {
+          filter_.Hold(e.is_shift_pressed() ? kShiftTab : int(e.virtual_key()), true, Now());
+        }
+        e.set_handled(true);
+      }
+      return;
+    }
     if (ImGuiKeyFor(e.virtual_key()) != ImGuiKey_None && active && active()) {
       filter_.Hold(int(e.virtual_key()), true, Now());
       e.set_handled(true);
@@ -272,6 +285,13 @@ class SteamKeyBlock final : public rex::ui::WindowInputListener {
       filter_.PadUsed(now);
     }
     for (const SteamKeyFilter::Key& key : filter_.Take(now)) {
+      if (key.code == kShiftTab || key.code == int(rex::ui::VirtualKey::kTab)) {
+        // The release needs nothing: the gamepad lets go of both buttons on the next frame.
+        if (key.down) {
+          io.AddKeyEvent(key.code == kShiftTab ? ImGuiKey_GamepadL1 : ImGuiKey_GamepadR1, true);
+        }
+        continue;
+      }
       const auto vk = rex::ui::VirtualKey(key.code);
       io.AddKeyEvent(ImGuiKeyFor(vk), key.down);
       // As the ImGui drawer does for the modifiers.
@@ -284,6 +304,9 @@ class SteamKeyBlock final : public rex::ui::WindowInputListener {
   }
 
  private:
+  // Not a virtual key: Tab pressed with Shift.
+  static constexpr int kShiftTab = 0x10000;
+
   // ImGuiKey_None: not a key Steam types.
   static ImGuiKey ImGuiKeyFor(rex::ui::VirtualKey key) {
     using VK = rex::ui::VirtualKey;
@@ -335,6 +358,9 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     online_.SetRestoreSave(callbacks_.restore_save);
     if (callbacks_.window) {
       steam_keys_.active = [this] { return gamepad_.AnyConnected() && !GetIO().WantTextInput; };
+      steam_keys_.tab_switches = [this] {
+        return !GetIO().WantTextInput && !(launcher_ && launcher_->capturing_key());
+      };
       // Above the ImGui drawer (64).
       callbacks_.window->AddInputListener(&steam_keys_, 1002);
     }
