@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -57,6 +58,7 @@
 #include "launcher_settings.h"
 #include "log_filter.h"
 #include "player_names.h"
+#include "steam_key_filter.h"
 #include "update_config.h"
 #include "updater/update_ui.h"
 
@@ -241,36 +243,81 @@ void DrawFailure(trg::Ui& ui, const std::string& title, const std::string& text)
   ui.Spacer(4);
 }
 
-// With Steam running, its desktop layout types along with the controller: arrows for the D-pad and the stick (often two
-// at once), Enter for A, Escape for B, Alt for RB and Ctrl for LB. Dear ImGui would act on both, so while a controller
-// is connected these keys do not reach it. Typing in a text field is left alone.
+// Keeps the keys Steam types along with the controller away from Dear ImGui (see steam_key_filter.h): while a
+// controller is connected, the keys Steam uses are taken here and handed on by Forward a moment later, unless the
+// controller turned out to be their source. Typing in a text field is left alone.
 class SteamKeyBlock final : public rex::ui::WindowInputListener {
  public:
   std::function<bool()> active;
 
   void OnKeyDown(rex::ui::KeyEvent& e) override {
-    using VK = rex::ui::VirtualKey;
-    switch (e.virtual_key()) {
-      case VK::kUp:
-      case VK::kDown:
-      case VK::kLeft:
-      case VK::kRight:
-      case VK::kReturn:
-      case VK::kSpace:
-      case VK::kEscape:
-      case VK::kBack:
-      case VK::kControl:
-      case VK::kLControl:
-      case VK::kMenu:
-      case VK::kLMenu:
-        if (active && active()) {
-          e.set_handled(true);
-        }
-        break;
-      default:
-        break;
+    if (ImGuiKeyFor(e.virtual_key()) != ImGuiKey_None && active && active()) {
+      filter_.Hold(int(e.virtual_key()), true, Now());
+      e.set_handled(true);
     }
   }
+
+  void OnKeyUp(rex::ui::KeyEvent& e) override {
+    // Behind its press, if that one still waits; otherwise straight on.
+    if (filter_.Holding(int(e.virtual_key()))) {
+      filter_.Hold(int(e.virtual_key()), false, Now());
+      e.set_handled(true);
+    }
+  }
+
+  // Once a frame.
+  void Forward(ImGuiIO& io, bool pad_in_use) {
+    const double now = Now();
+    if (pad_in_use) {
+      filter_.PadUsed(now);
+    }
+    for (const SteamKeyFilter::Key& key : filter_.Take(now)) {
+      const auto vk = rex::ui::VirtualKey(key.code);
+      io.AddKeyEvent(ImGuiKeyFor(vk), key.down);
+      // As the ImGui drawer does for the modifiers.
+      if (vk == rex::ui::VirtualKey::kControl) {
+        io.KeyCtrl = key.down;
+      } else if (vk == rex::ui::VirtualKey::kMenu) {
+        io.KeyAlt = key.down;
+      }
+    }
+  }
+
+ private:
+  // ImGuiKey_None: not a key Steam types.
+  static ImGuiKey ImGuiKeyFor(rex::ui::VirtualKey key) {
+    using VK = rex::ui::VirtualKey;
+    switch (key) {
+      case VK::kUp:
+        return ImGuiKey_UpArrow;
+      case VK::kDown:
+        return ImGuiKey_DownArrow;
+      case VK::kLeft:
+        return ImGuiKey_LeftArrow;
+      case VK::kRight:
+        return ImGuiKey_RightArrow;
+      case VK::kReturn:
+        return ImGuiKey_Enter;
+      case VK::kSpace:
+        return ImGuiKey_Space;
+      case VK::kEscape:
+        return ImGuiKey_Escape;
+      case VK::kBack:
+        return ImGuiKey_Backspace;
+      case VK::kControl:
+        return ImGuiKey_LeftCtrl;
+      case VK::kMenu:
+        return ImGuiKey_LeftAlt;
+      default:
+        return ImGuiKey_None;
+    }
+  }
+
+  static double Now() {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  }
+
+  SteamKeyFilter filter_;
 };
 
 class LauncherDialog final : public rex::ui::ImGuiDialog {
@@ -329,6 +376,7 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
       nav_taken_ = true;
     }
     gamepad_.Update(io);
+    steam_keys_.Forward(io, gamepad_.InUse());
     if (play_.starting() && ImGui::GetTime() - play_started_ >= kPlayFeedbackSeconds) {
       StartGame();
       return;

@@ -123,6 +123,7 @@ void ImGuiGamepad::Update(ImGuiIO& io) {
   for (size_t i = 0; i < std::size(kButtons); ++i) {
     held_ |= uint32_t(down[i]) << i;
   }
+  in_use_ = held_ != 0 || std::any_of(amount.begin(), amount.end(), [](float a) { return a > 0.0f; });
   if (left_stick_selects_) {
     // kSticks is left, right, up, down. ImGui would repeat a held key and skips entries that way, so it gets the D-pad
     // key for the one frame in which the D-pad or the stick was newly pushed. It gets no left stick, so it does not
@@ -172,6 +173,7 @@ bool ImGuiGamepad::Held(ImGuiKey key) const {
 
 void ImGuiGamepad::Release(ImGuiIO& io) {
   held_ = 0;
+  in_use_ = false;
   stick_.Reset();
   dpad_before_ = 0;
   for (const ButtonKey& b : kButtons) {

@@ -32,6 +32,8 @@ class ImGuiGamepad {
   // a frame later, since AddKeyEvent queues it for the next NewFrame.
   bool Held(ImGuiKey key) const;
   bool AnyConnected() const { return !pads_.empty(); }
+  // Whether any button is down or the left stick is pushed, as of the last Update.
+  bool InUse() const { return in_use_; }
 
  private:
   void DrainEvents();
@@ -40,6 +42,7 @@ class ImGuiGamepad {
   std::vector<SDL_Gamepad*> pads_;
   uint32_t held_ = 0;  // bit i: kButtons[i] is down
   bool subsystem_ = false;
+  bool in_use_ = false;
   bool left_stick_selects_ = false;
   StickSelection stick_;
   uint32_t dpad_before_ = 0;  // bit i: D-pad direction i was down on the last Update

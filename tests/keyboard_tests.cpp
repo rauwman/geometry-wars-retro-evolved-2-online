@@ -13,6 +13,7 @@
 #include <imgui.h>
 
 #include "keybinds.h"
+#include "steam_key_filter.h"
 
 namespace {
 
@@ -280,6 +281,42 @@ void TestHotkeySeparation() {
   }
 }
 
+void TestSteamKeys() {
+  std::printf("keys Steam types along with the controller\n");
+  constexpr int kDown = 40;
+  constexpr int kEnter = 13;
+
+  // The keyboard alone: handed on after the wait, press before release.
+  gw2::SteamKeyFilter keyboard;
+  keyboard.Hold(kDown, true, 10.00);
+  CHECK(keyboard.Holding(kDown));
+  CHECK(!keyboard.Holding(kEnter));
+  keyboard.Hold(kDown, false, 10.02);
+  CHECK(keyboard.Take(10.05).empty());
+  auto keys = keyboard.Take(10.20);
+  CHECK(keys.size() == 2);
+  CHECK(keys.size() == 2 && keys[0].code == kDown && keys[0].down && !keys[1].down);
+  CHECK(!keyboard.Holding(kDown));
+
+  // Steam's copy: the pad shows up just after the key. The press is dropped, the release is not.
+  gw2::SteamKeyFilter steam;
+  steam.Hold(kDown, true, 10.00);
+  steam.PadUsed(10.01);
+  steam.Hold(kDown, false, 10.05);
+  keys = steam.Take(10.20);
+  CHECK(keys.size() == 1 && !keys[0].down);
+
+  // A key that comes just after a short tap on the pad.
+  gw2::SteamKeyFilter late;
+  late.PadUsed(10.00);
+  late.Hold(kEnter, true, 10.10);
+  CHECK(late.Take(10.30).empty());
+
+  // The keyboard again, well after the pad was last used.
+  late.Hold(kEnter, true, 11.00);
+  CHECK(late.Take(11.10).size() == 1);
+}
+
 }  // namespace
 
 int main() {
@@ -294,6 +331,7 @@ int main() {
   TestSerialization();
   TestSources();
   TestHotkeySeparation();
+  TestSteamKeys();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }
