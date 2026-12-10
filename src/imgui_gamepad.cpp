@@ -81,6 +81,23 @@ void ClosePad(std::vector<SDL_Gamepad*>& pads, SDL_JoystickID id) {
   }
 }
 
+// Opens the controllers that appeared and drops those that are gone, by asking SDL for its list. The events alone are
+// not enough: on Linux the runtime reads the same queue and can take a controller's arrival before it is seen here.
+void SyncPads(std::vector<SDL_Gamepad*>& pads) {
+  for (size_t i = pads.size(); i-- > 0;) {
+    if (!SDL_GamepadConnected(pads[i])) {
+      SDL_CloseGamepad(pads[i]);
+      pads.erase(pads.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+  }
+  int count = 0;
+  SDL_JoystickID* ids = SDL_GetGamepads(&count);
+  for (int i = 0; ids && i < count; ++i) {
+    OpenPad(pads, ids[i]);
+  }
+  SDL_free(ids);
+}
+
 }  // namespace
 
 ImGuiGamepad::~ImGuiGamepad() {
@@ -94,15 +111,9 @@ void ImGuiGamepad::Update(ImGuiIO& io) {
     if (!(subsystem_ = SDL_InitSubSystem(SDL_INIT_GAMEPAD))) {
       return;
     }
-    // Controllers connected before this started do not arrive as events; take the ones already there.
-    int count = 0;
-    SDL_JoystickID* ids = SDL_GetGamepads(&count);
-    for (int i = 0; ids && i < count; ++i) {
-      OpenPad(pads_, ids[i]);
-    }
-    SDL_free(ids);
   }
   DrainEvents();
+  SyncPads(pads_);
   io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
   // The union of every connected pad, so any of them navigates. All-false when none is connected, which is what
   // releases the keys of a pad that was unplugged while a button was held.
