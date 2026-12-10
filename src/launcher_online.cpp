@@ -259,23 +259,6 @@ void OnlinePage::StartRestore() {
   if (started) outcome_ = std::move(outcome);
 }
 
-void OnlinePage::StartRename() {
-  auto outcome = std::make_shared<Outcome>();
-  outcome->kind = Kind::kRename;
-  outcome->name = name_;
-  outcome->url = ServerUrl();
-  const std::string token = settings_.Get(kOnlineTokenKey);
-  Say("Changing your name...", true);
-  const bool started = task_.Start("Changing online name...", [outcome, token](trg::Task&) {
-    const auto transport = online::MakeSystemTransport();
-    const online::RenameResult result = online::Rename(*transport, outcome->url, token, outcome->name);
-    outcome->error = result.error;
-    outcome->message = result.message;
-    return std::string();
-  });
-  if (started) outcome_ = std::move(outcome);
-}
-
 void OnlinePage::StartFriends() {
   auto outcome = std::make_shared<Outcome>();
   outcome->kind = Kind::kFriends;
@@ -492,19 +475,6 @@ void OnlinePage::Poll() {
       checked_name_.clear();
       overview_stale_ = true;
       ForgetBoards();
-      break;
-    case Kind::kRename:
-      if (failed) {
-        failure();
-        break;
-      }
-      if (settings_.SaveNow(kOnlineNameKey, outcome->name)) {
-        Say("Your name is now " + outcome->name + ".", true);
-      } else {
-        Say("The name was changed but could not be saved here.", false);
-      }
-      checked_name_.clear();
-      boards_stale_ = true;
       break;
     case Kind::kFriends:
       if (failed) {
@@ -775,8 +745,7 @@ void OnlinePage::DrawFriends(trg::Ui& ui, bool busy) {
   }
 }
 
-bool OnlinePage::DrawNameField(trg::Ui& ui, const char* label, const char* help, bool signed_in,
-                               const std::string& account_name, bool busy) {
+bool OnlinePage::DrawNameField(trg::Ui& ui, const char* label, const char* help, bool busy) {
   const std::string url = ServerUrl();
   ui.Row(label, help);
   if (PasteField("name", "your name", name_, sizeof name_, false) != 0) {
@@ -785,14 +754,11 @@ bool OnlinePage::DrawNameField(trg::Ui& ui, const char* label, const char* help,
   }
 
   const std::string typed = name_;
-  const bool unchanged = signed_in && typed == account_name;
   std::string status;
   ImVec4 color = ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
   bool name_ok = false;
   if (typed.empty()) {
-    status = signed_in ? "" : "Type the name you want.";
-  } else if (unchanged) {
-    status = "This is your name.";
+    status = "Type the name you want.";
   } else if (const std::string problem = online::NameProblem(typed); !problem.empty()) {
     status = problem;
     color = kBad;
@@ -822,7 +788,7 @@ bool OnlinePage::DrawNameField(trg::Ui& ui, const char* label, const char* help,
     status = "Checking...";
   }
   // Ask the server once the typing has paused, and again when an answer is about a name no longer typed.
-  if (!typed.empty() && !unchanged && !url.empty() && online::NameProblem(typed).empty() &&
+  if (!typed.empty() && !url.empty() && online::NameProblem(typed).empty() &&
       (checked_name_ != typed || checked_url_ != url) && !busy && ImGui::GetTime() - edited_at_ >= kCheckDelaySeconds) {
     StartCheck();
   }
@@ -836,8 +802,7 @@ bool OnlinePage::DrawNameField(trg::Ui& ui, const char* label, const char* help,
 void OnlinePage::DrawSignedOut(trg::Ui& ui, bool busy) {
   ui.Help("Pick a name for the global leaderboard. It is shown in the game and on the website.");
   ui.Spacer(8);
-  const bool name_ok = DrawNameField(ui, "Online name", "Letters, digits, space, . _ -   Up to 15 characters.", false,
-                                     std::string(), busy);
+  const bool name_ok = DrawNameField(ui, "Online name", "Letters, digits, space, . _ -   Up to 15 characters.", busy);
   ui.Row("", nullptr);
   ImGui::BeginDisabled(!name_ok || busy);
   if (ui.AccentButton("Create online name")) StartRegister();
@@ -855,13 +820,6 @@ void OnlinePage::DrawSignedOut(trg::Ui& ui, bool busy) {
 }
 
 void OnlinePage::DrawAccount(trg::Ui& ui, const std::string& account_name, bool busy) {
-  Caption(ui, "NAME");
-  const bool name_ok = DrawNameField(ui, "Online name", "Change it any time.", true, account_name, busy);
-  ui.Row("", nullptr);
-  ImGui::BeginDisabled(!name_ok || busy || std::string(name_) == account_name);
-  if (ui.AccentButton("Change name")) StartRename();
-  ImGui::EndDisabled();
-
   Caption(ui, "BACKUP");
   if (ui.ButtonRow("Account key", "Private. Keep it: with it a reinstalled game gets this name back.",
                    "Copy account key")) {

@@ -54,7 +54,7 @@ void TestHeaderBranding() {
   CHECK(Has(launcher, "constexpr char kAuthorUrl[] = \"https://github.com/saulob\";"));
   CHECK(Has(launcher,
             "constexpr char kRepositoryUrl[] = "
-            "\"https://github.com/rauwman/geometry-wars-retro-evolved-2-recompiled\";"));
+            "\"https://github.com/rauwman/geometry-wars-retro-evolved-2-online\";"));
 }
 
 void TestEscapeDecision() {

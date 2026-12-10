@@ -109,10 +109,6 @@ struct ActionResult {
   std::string message;
   bool ok() const { return error == AccountError::kNone; }
 };
-using RenameResult = ActionResult;
-
-RenameResult Rename(HttpTransport& transport, const std::string& base_url, const std::string& token,
-                    std::string_view name);
 
 // -- Friends. A player asks another by name; the other one has to accept.
 

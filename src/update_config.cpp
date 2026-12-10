@@ -16,7 +16,7 @@ namespace gw2 {
 namespace {
 
 constexpr const char* kReleasesUrl =
-    "https://api.github.com/repos/rauwman/geometry-wars-retro-evolved-2-recompiled/releases/latest";
+    "https://api.github.com/repos/rauwman/geometry-wars-retro-evolved-2-online/releases/latest";
 
 std::optional<std::string> Environment(const char* name) {
 #if defined(_WIN32)

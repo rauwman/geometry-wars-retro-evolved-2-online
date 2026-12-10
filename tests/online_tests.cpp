@@ -290,26 +290,6 @@ static void TestDeleteAccount() {
   Check(d.error == AccountError::kUnreachable && !d.message.empty(), "no connection: nothing is deleted, the player is told");
 }
 
-static void TestRename() {
-  Section("rename");
-  FakeTransport ok([](const HttpRequest&, int) { return Answer(200, R"({"xuid":"E000","name":"New"})"); });
-  Check(Rename(ok, "https://s", "tok", "New").ok(), "success");
-  const auto sent = ok.Requests();
-  Check(sent.size() == 1 && sent[0].method == "PUT" && sent[0].url == "https://s/v1/me" && sent[0].bearer == "tok" &&
-            sent[0].body == R"({"name":"New"})",
-        "PUT /v1/me with the token");
-  const auto code = [](int status) {
-    FakeTransport t([=](const HttpRequest&, int) { return Answer(status); });
-    return Rename(t, "https://s", "tok", "New").error;
-  };
-  Check(code(401) == AccountError::kBadToken, "unknown token");
-  Check(code(409) == AccountError::kNameTaken, "name taken");
-  Check(code(422) == AccountError::kInvalidName, "invalid name");
-  Check(code(0) == AccountError::kUnreachable, "no connection");
-  Check(code(502) == AccountError::kServer, "bad gateway");
-  Check(Rename(ok, "https://s", "tok", "").error == AccountError::kInvalidName, "an empty name is refused locally");
-}
-
 static void TestRestore() {
   Section("restore");
   FakeTransport ok([](const HttpRequest&, int) { return Answer(200, R"({"xuid":"E00000000000002A","name":"Zed R"})"); });
@@ -661,7 +641,6 @@ int main() {
   TestJson();
   TestCheckName();
   TestRegister();
-  TestRename();
   TestFriends();
   TestDeleteAccount();
   TestRestore();

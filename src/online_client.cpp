@@ -381,35 +381,6 @@ RegisterResult Restore(HttpTransport& transport, const std::string& base_url, co
   return result;
 }
 
-RenameResult Rename(HttpTransport& transport, const std::string& base_url, const std::string& token,
-                    std::string_view name) {
-  RenameResult result;
-  if (const std::string problem = NameProblem(name); !problem.empty()) {
-    result.error = AccountError::kInvalidName;
-    result.message = problem;
-    return result;
-  }
-  HttpRequest request;
-  request.method = "PUT";
-  request.url = base_url + "/v1/me";
-  request.bearer = token;
-  request.body = "{\"name\":\"" + JsonEscape(name) + "\"}";
-  const HttpResponse response = transport.Send(request);
-  switch (response.status) {
-    case 200: result.error = AccountError::kNone; return result;
-    case 0: result.error = AccountError::kUnreachable; break;
-    case 401: result.error = AccountError::kBadToken; break;
-    case 409: result.error = AccountError::kNameTaken; break;
-    case 422:
-      result.error = AccountError::kInvalidName;
-      result.message = Detail(response);
-      break;
-    default: result.error = AccountError::kServer; break;
-  }
-  if (result.message.empty()) result.message = DescribeError(result.error);
-  return result;
-}
-
 namespace {
 
 // The error of a friend call from its status. 404, 409, 422 and 429 carry a sentence of the server's for the player.

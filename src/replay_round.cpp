@@ -133,7 +133,11 @@ class RoundDiag {
   // The folder the replays of the signed-in account go to; from here on rounds are recorded.
   void ConfigureSave(const std::filesystem::path& dir) {
     std::lock_guard lock(mutex_);
-    if (dir.empty()) return;
+    if (dir.empty()) {  // signed out since the last call: stop recording (a test run is left as it is)
+      if (prod_ && mode_ == Mode::kRecord) mode_ = Mode::kOff;
+      prod_ = false;
+      return;
+    }
     save_dir_ = dir;
     prod_ = true;
     if (mode_ == Mode::kOff) mode_ = Mode::kRecord;  // from now on every read before a round is remembered too

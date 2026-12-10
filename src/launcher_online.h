@@ -36,7 +36,6 @@ class OnlinePage {
   enum class Kind {
     kCheck,
     kRegister,
-    kRename,
     kRestore,
     kFriends,      // load the friends and the requests
     kSendRequest,
@@ -73,7 +72,6 @@ class OnlinePage {
   std::string ServerUrl() const;
   void StartCheck();
   void StartRegister();
-  void StartRename();
   void StartRestore();
   void StartFriends();
   void StartSendRequest();
@@ -85,8 +83,7 @@ class OnlinePage {
   void StartBoards();
   void ForgetBoards();
   // The name field with the server's word on it. True when the typed name is free to take.
-  bool DrawNameField(trg::Ui& ui, const char* label, const char* help, bool signed_in, const std::string& account_name,
-                     bool busy);
+  bool DrawNameField(trg::Ui& ui, const char* label, const char* help, bool busy);
   void DrawSignedOut(trg::Ui& ui, bool busy);
   void DrawCard(trg::Ui& ui, const std::string& account_name);
   void DrawLeaderboard(trg::Ui& ui);
