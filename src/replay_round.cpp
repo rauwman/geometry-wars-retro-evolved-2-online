@@ -104,7 +104,6 @@ class RoundDiag {
       exit_reads_ = std::string(exit_after) == "end" ? 0 : std::strtoull(exit_after, nullptr, 0);
     }
     if (const char* jitter = std::getenv("GW2_REPLAY_JITTER"); jitter && *jitter >= '1') { jitter_ = true; jitter_control_ = *jitter == '2'; }
-    if (const char* save = std::getenv("GW2_REPLAY_SAVE"); save && *save == '1') save_enabled_ = true;
     if (const char* synth = std::getenv("GW2_REPLAY_SYNTH"); synth && *synth) synth_ = std::atoi(synth);
     if (const char* extra = std::getenv("GW2_REPLAY_EXTRA_PAD"); extra && *extra >= '1') extra_pad_ = *extra - '0';
     const char* skip = std::getenv("GW2_REPLAY_ROUND_SKIP");
@@ -131,10 +130,10 @@ class RoundDiag {
 
   bool enabled() const { return mode_ != Mode::kOff; }
 
-  // The folder the replays of the signed-in account go to. Only with GW2_REPLAY_SAVE=1 for now (development gate).
+  // The folder the replays of the signed-in account go to; from here on rounds are recorded.
   void ConfigureSave(const std::filesystem::path& dir) {
     std::lock_guard lock(mutex_);
-    if (!save_enabled_ || dir.empty()) return;
+    if (dir.empty()) return;
     save_dir_ = dir;
     prod_ = true;
     if (mode_ == Mode::kOff) mode_ = Mode::kRecord;  // from now on every read before a round is remembered too
@@ -750,9 +749,8 @@ class RoundDiag {
   bool jitter_ = false;
   bool jitter_control_ = false;  // GW2_REPLAY_JITTER=2: negative control, the replay does not replace the pad
   uint32_t jitter_state_ = 1;
-  // The saved replay of a new record (GW2_REPLAY_SAVE=1 and a signed-in account, see ConfigureSave): the round is kept
+  // The saved replay of a new record (with a signed-in account, see ConfigureSave): the round is kept
   // in memory and written when the game reports a new best for its mode.
-  bool save_enabled_ = false;
   bool prod_ = false;
   std::atomic<bool> block_writes_{false};
   int extra_pad_ = 0;  // test only (GW2_REPLAY_EXTRA_PAD): 1 = pad 2 connected and idle, 2 = connected, presses everything

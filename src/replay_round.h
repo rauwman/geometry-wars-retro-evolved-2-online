@@ -13,8 +13,8 @@ namespace gw2::replay {
 // (the fixed-step code, the reseed rules, the hooks that make a round deterministic): a replay only plays on an equal one.
 constexpr uint32_t kEngineRevision = 1;
 
-// Rounds are recorded and a new record's replay is saved to `dir` (the signed-in account's replay folder). Development
-// gate: only with the environment variable GW2_REPLAY_SAVE=1.
+// Rounds are recorded and a new record's replay is saved to `dir` (the signed-in account's replay folder). Without a
+// signed-in account this is not called and nothing is recorded.
 void ConfigureSave(const std::filesystem::path& dir);
 
 // The game has written a new best score for the mode `view` (the view ids are the mode numbers).
