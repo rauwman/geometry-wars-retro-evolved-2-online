@@ -164,6 +164,13 @@ void Install(InstallParams params) {
 std::string g_replay_url;    // set once by ConfigureOnline before the game starts
 std::string g_replay_token;
 
+void ReloadStats(const std::filesystem::path& file) {
+  Services* services = Active();
+  if (services && services->stats.Reopen(file) == LoadResult::kCorrupt) {
+    REXLOG_WARN("Local Live: the stats file could not be read after a restore");
+  }
+}
+
 void ConfigureOnline(const OnlineParams& params) {
   Services* services = Active();
   if (!services) return;

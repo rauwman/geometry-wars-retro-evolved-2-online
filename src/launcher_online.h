@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cstdint>
+#include <functional>
+#include <map>
 #include <memory>
 #include <string>
 
@@ -19,6 +22,10 @@ class OnlinePage {
  public:
   explicit OnlinePage(GameSettings& settings) : settings_(settings) {}
 
+  using RestoreSave = std::function<bool(const std::map<uint32_t, int64_t>&)>;
+  // Without it the page does not offer "Restore from server".
+  void SetRestoreSave(RestoreSave restore) { restore_save_ = std::move(restore); }
+
   void Draw(trg::Ui& ui);
   // Once per frame, whichever page is open, so a finished call is applied.
   void Poll();
@@ -33,6 +40,7 @@ class OnlinePage {
     kSendRequest,
     kAnswer,       // accept, decline, cancel or remove
     kDelete,
+    kRestoreSave,  // fetch the own scores and write them into the save
   };
 
   struct Outcome {
@@ -47,6 +55,8 @@ class OnlinePage {
     online::FriendAction action = online::FriendAction::kAccept;
     std::string xuid;  // the player an answer was about
     bool friends_now = false;
+    bool fetched = false;               // kRestoreSave: the server answered with its boards
+    std::map<uint32_t, int64_t> scores;  // kRestoreSave: the own best per view
   };
 
   void LoadBuffers();
@@ -59,11 +69,13 @@ class OnlinePage {
   void StartSendRequest();
   void StartAnswer(online::FriendAction action, const online::Person& person);
   void StartDelete();
+  void StartRestoreSave();
   void SignOut();
   void Say(std::string text, bool good);
   void DrawFriends(trg::Ui& ui, bool busy);
 
   GameSettings& settings_;
+  RestoreSave restore_save_;
   bool loaded_ = false;
   char name_[64] = {};
   char key_[256] = {};

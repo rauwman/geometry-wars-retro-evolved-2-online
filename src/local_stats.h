@@ -26,6 +26,8 @@ class LocalStats {
 
   // A file that cannot be parsed is moved aside to <file>.corrupt and the store starts empty.
   LoadResult Load();
+  // Switches to another file (or the same one after it was rewritten from outside) and loads it.
+  LoadResult Reopen(std::filesystem::path file);
 
   std::optional<int64_t> Best(uint64_t xuid, uint32_t view) const;
 

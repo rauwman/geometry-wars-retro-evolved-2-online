@@ -246,6 +246,7 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
         callbacks_(std::move(callbacks)),
         monitors_(ListMonitors()),
         graphics_adapters_(ListGraphicsAdapters()) {
+    online_.SetRestoreSave(callbacks_.restore_save);
     files_ = CheckAndLogGameFiles(paths_.game_dir);
     if (game_.achievements) {
       entries_ = LoadAchievementEntries(*game_.achievements);

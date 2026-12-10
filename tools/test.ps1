@@ -43,6 +43,7 @@ $OnlineBoardExe = Join-Path $OutDir 'online_board_tests.exe'
 $ProfileNameExe = Join-Path $OutDir 'profile_name_tests.exe'
 $ProfileSyncExe = Join-Path $OutDir 'profile_sync_tests.exe'
 $AccountDataExe = Join-Path $OutDir 'account_data_tests.exe'
+$SaveRestoreExe = Join-Path $OutDir 'save_restore_tests.exe'
 $ReplayFileExe = Join-Path $OutDir 'replay_file_tests.exe'
 $ReplayUploadExe = Join-Path $OutDir 'replay_upload_tests.exe'
 $AdapterExe = Join-Path $OutDir 'graphics_adapter_tests.exe'
@@ -144,6 +145,10 @@ try {
         (Join-Path $Root 'tests\account_data_tests.cpp') -o $AccountDataExe
     if ($LASTEXITCODE) { throw "Test build failed ($LASTEXITCODE)" }
     & $ClangXX -std=c++23 -O1 -Wall -Wextra -I (Join-Path $Root 'src') `
+        (Join-Path $Root 'tests\save_restore_tests.cpp') (Join-Path $Root 'src\save_restore.cpp') `
+        (Join-Path $Root 'src\local_stats.cpp') -o $SaveRestoreExe
+    if ($LASTEXITCODE) { throw "Test build failed ($LASTEXITCODE)" }
+    & $ClangXX -std=c++23 -O1 -Wall -Wextra -I (Join-Path $Root 'src') `
         (Join-Path $Root 'tests\graphics_adapter_tests.cpp') (Join-Path $Root 'src\graphics_adapters.cpp') `
         -ladvapi32 -ldxgi -ld3d12 -o $AdapterExe
     if ($LASTEXITCODE) { throw "Test build failed ($LASTEXITCODE)" }
@@ -215,6 +220,8 @@ if ($LASTEXITCODE) { throw "Profile name tests failed ($LASTEXITCODE)" }
 if ($LASTEXITCODE) { throw "Profile sync tests failed ($LASTEXITCODE)" }
 & $AccountDataExe
 if ($LASTEXITCODE) { throw "Account data tests failed ($LASTEXITCODE)" }
+& $SaveRestoreExe
+if ($LASTEXITCODE) { throw "Save restore tests failed ($LASTEXITCODE)" }
 & $ReplayFileExe
 if ($LASTEXITCODE) { throw "Replay file tests failed ($LASTEXITCODE)" }
 & $ReplayUploadExe

@@ -83,6 +83,14 @@ LoadResult LocalStats::Load() {
   return LoadResult::kCorrupt;
 }
 
+LoadResult LocalStats::Reopen(std::filesystem::path file) {
+  {
+    std::lock_guard lock(mutex_);
+    file_ = std::move(file);
+  }
+  return Load();
+}
+
 bool LocalStats::Parse(std::string_view text, std::map<uint64_t, Views>& out) const {
   constexpr std::string_view kSectionPrefix = "[users.";
   constexpr std::string_view kViewPrefix = "view_";

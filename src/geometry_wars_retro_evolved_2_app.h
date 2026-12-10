@@ -32,6 +32,7 @@
 #include "live_fix.h"
 #include "profile_name.h"
 #include "account_data.h"
+#include "save_restore.h"
 #include "replay_round.h"
 #include "profile_sync.h"
 #include "log_filter.h"
@@ -232,7 +233,8 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
                        },
                        .window_handle = [this] { return window() ? window()->GetNativeWindowHandle() : nullptr; },
                        .window_fullscreen = [this] { return window() && window()->IsFullscreen(); },
-                       .set_window_fullscreen = [this](bool on) { if (window()) window()->SetFullscreen(on); }});
+                       .set_window_fullscreen = [this](bool on) { if (window()) window()->SetFullscreen(on); },
+                       .restore_save = [this](const std::map<uint32_t, int64_t>& scores) { return RestoreSave(scores); }});
   }
 
   void OnPostSetup() override {
@@ -370,6 +372,27 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
     const std::string account = ActiveAccount();
     if (account.empty()) return gw2::StatsFilePath(std::filesystem::absolute(user_data_root()), kernel->title_id());
     return gw2::AccountStatsFile(LiveDir(kernel), account);
+  }
+
+  // "Restore from server" on the launcher's Online page. The game has not started yet, so it reads the restored
+  // profile; the stats are already loaded and are read again.
+  bool RestoreSave(const std::map<uint32_t, int64_t>& scores) {
+    auto* kernel = runtime() ? runtime()->kernel_state() : nullptr;
+    const auto* profile = kernel ? kernel->user_profile() : nullptr;
+    const std::string account = ActiveAccount();
+    if (!profile || account.empty()) return false;
+    const auto live_dir = LiveDir(kernel);
+    const auto profile_root = live_dir.parent_path() / "profile";
+    // An account that signed in just now takes over the installation's data first, so that is not lost either.
+    gw2::ClaimInstallationData(live_dir, profile_root, account);
+    const auto stats = gw2::AccountStatsFile(live_dir, account);
+    if (!gw2::RestoreSave({stats, profile_root / account / "63E83FFF", stats.parent_path()}, profile->xuid(), scores)) {
+      REXLOG_WARN("Online: the save of \"{}\" could not be restored from the server", account);
+      return false;
+    }
+    gw2::live::ReloadStats(stats);
+    REXLOG_INFO("Online: restored {} score(s) of \"{}\" from the server", scores.size(), account);
+    return true;
   }
 
   bool account_prepared_ = false;

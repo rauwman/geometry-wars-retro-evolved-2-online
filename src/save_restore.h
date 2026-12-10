@@ -1,0 +1,36 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <map>
+
+// "Restore from server": rebuilds the saved scores and the unlocked modes of one account from the scores the server
+// has. Nothing here touches the runtime, so tests\save_restore_tests.cpp covers all of it.
+namespace gw2 {
+
+// The game's 48-byte profile (title setting 0x63E83FFF), twelve big-endian words:
+//   0-3   options (never changed here)
+//   4     mask of unlocked modes, bit i = mode i
+//   5-10  progress of mode i; at kFullProgress the next mode of the unlock chain opens
+//   11    mask of modes with a score above kMillion
+// Mode i: 0 Evolved, 1 Deadline, 2 Pacifism, 3 Waves, 4 King, 5 Sequence.
+using GameProfile = std::array<uint8_t, 48>;
+
+// What the game writes on its first start.
+GameProfile DefaultGameProfile();
+
+// Opens what the scores (leaderboard view -> best score) prove was open: every mode with a score and the modes before
+// it in the unlock chain. Only ever adds; options and anything already unlocked stay.
+void UnlockFromScores(GameProfile& profile, const std::map<uint32_t, int64_t>& scores);
+
+struct RestoreTargets {
+  std::filesystem::path stats_file;    // replaced by the server's scores
+  std::filesystem::path profile_file;  // unlocks added; created when missing
+  std::filesystem::path backup_dir;    // the old files go here first, earlier backups are kept
+};
+
+// False when something could not be read, backed up or written. A file is only changed after its backup exists.
+bool RestoreSave(const RestoreTargets& targets, uint64_t xuid, const std::map<uint32_t, int64_t>& scores);
+
+}  // namespace gw2

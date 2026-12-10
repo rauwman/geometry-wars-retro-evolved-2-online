@@ -36,6 +36,9 @@ struct OnlineParams {
 };
 void ConfigureOnline(const OnlineParams& params);
 
+// Reads the scores again from `file`, after "Restore from server" rewrote it. Only before the game starts.
+void ReloadStats(const std::filesystem::path& file);
+
 // Downloads the replay of the player the game knows as `game_xuid` (its own id for the signed-in player, the server's id
 // as a number for everybody else, see online_board.cpp) for the mode `view`. Blocks on the network:
 // never call it from a game thread. False when there is none (or no connection); `why` says which.

@@ -208,6 +208,7 @@ set(GW2_SOURCES
     src/imgui_gamepad.cpp
     src/live_stats.cpp
     src/local_stats.cpp
+    src/save_restore.cpp
     src/online_board.cpp
     src/online_client.cpp
     src/online_http.cpp
@@ -413,6 +414,7 @@ gw2_add_test(online_board_tests src/online_board.cpp src/online_client.cpp src/l
 gw2_add_test(profile_name_tests)
 gw2_add_test(profile_sync_tests)
 gw2_add_test(account_data_tests)
+gw2_add_test(save_restore_tests src/save_restore.cpp src/local_stats.cpp)
 gw2_add_test(replay_file_tests src/replay_file.cpp src/updater/third_party/miniz/miniz.c)
 gw2_add_test(replay_upload_tests src/replay_upload.cpp src/replay_file.cpp src/online_client.cpp src/updater/third_party/miniz/miniz.c)
 gw2_add_test(achievements_overlay_rules_tests)

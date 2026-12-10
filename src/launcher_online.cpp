@@ -275,6 +275,27 @@ void OnlinePage::StartDelete() {
   if (started) outcome_ = std::move(outcome);
 }
 
+void OnlinePage::StartRestoreSave() {
+  auto outcome = std::make_shared<Outcome>();
+  outcome->kind = Kind::kRestoreSave;
+  outcome->url = ServerUrl();
+  const std::string token = settings_.Get(kOnlineTokenKey);
+  message_.clear();
+  const bool started = task_.Start("Restore from server", [outcome, token](trg::Task&) {
+    const auto transport = online::MakeSystemTransport();
+    const online::FetchResult result = online::FetchBoards(*transport, outcome->url, token, {});
+    outcome->fetched = result.kind == online::FetchKind::kUpdated && result.snapshot != nullptr;
+    outcome->message = result.message;
+    if (outcome->fetched) {
+      for (const auto& [view, board] : result.snapshot->views) {
+        if (board.mine && board.mine->score > 0) outcome->scores[view] = board.mine->score;
+      }
+    }
+    return std::string();
+  });
+  if (started) outcome_ = std::move(outcome);
+}
+
 void OnlinePage::SignOut() {
   if (settings_.SaveNow({{kOnlineNameKey, ""}, {kOnlineTokenKey, ""}})) {
     name_[0] = '\0';
@@ -301,6 +322,17 @@ void OnlinePage::Poll() {
   const bool failed = outcome->error != online::AccountError::kNone;
 
   switch (outcome->kind) {
+    case Kind::kRestoreSave:
+      if (!outcome->fetched) {
+        Say(outcome->message.empty() ? "Could not reach the server." : outcome->message, false);
+      } else if (outcome->scores.empty()) {
+        Say("The server has no scores for this account.", false);
+      } else if (restore_save_ && restore_save_(outcome->scores)) {
+        Say("Restored. The old files are saved as backup.", true);
+      } else {
+        Say("Could not save the settings.", false);
+      }
+      break;
     case Kind::kCheck:
       checked_name_ = outcome->name;
       checked_url_ = outcome->url;
@@ -576,6 +608,15 @@ void OnlinePage::Draw(trg::Ui& ui) {
     DrawFriends(ui, busy);
     ui.Spacer(8);
 
+    if (restore_save_) {
+      ImGui::BeginDisabled(busy);
+      if (ui.ConfirmRow("Restore from server", "Brings back your scores and unlocked modes.", "Restore from server",
+                        "Replace the saved scores on this PC with the ones\nfrom the server? A backup is kept.",
+                        "Restore")) {
+        StartRestoreSave();
+      }
+      ImGui::EndDisabled();
+    }
     if (ui.ConfirmRow("Sign out", "Stops uploading scores. Your name stays reserved on the server.", "Sign out",
                       "Sign out of the leaderboard on this PC?")) {
       SignOut();
