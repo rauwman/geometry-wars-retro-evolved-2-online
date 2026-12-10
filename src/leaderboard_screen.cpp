@@ -232,10 +232,10 @@ uint8_t g_return_filter = 0;
 uint32_t g_return_pad = 0;  // the game's active pad (0x821993DC) when Y was pressed; -1 means "nobody signed in" to the game
 uint32_t g_wait_reads = 0;
 
-// The board screen counts its views in the order of the mode menu (Deadline, King, Evolved, Pacifism, Waves, Sequence); the
-// stats views, the replay files and the server use the mode numbers (0 Deadline, 1 Evolved, 2 Sequence, 3 Waves, 4 Pacifism,
-// 5 King). Hypothesis from one hand test (Pacifism board showed 3), to be confirmed with the "first view id" of the read.
-constexpr uint32_t kModeOfBoardView[6] = {0, 5, 1, 4, 3, 2};
+// The board screen's view numbers are the mode numbers of the stats views, the replay files and the server (0 Deadline,
+// 1 Evolved, 2 Sequence, 3 Waves, 4 Pacifism, 5 King), except that Pacifism and Waves are swapped. Measured on all six
+// boards against the view id of the read each one starts.
+constexpr uint32_t kModeOfBoardView[6] = {0, 1, 2, 4, 3, 5};
 
 std::string HexId(uint64_t id) {
   char text[20];
