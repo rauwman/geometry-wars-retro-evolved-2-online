@@ -5,7 +5,7 @@ Geometry Wars: Retro Evolved 2 for Xbox Live Arcade, statically recompiled to
 run natively on Windows with the ReXGlue SDK.
 
 Source code and issue tracker:
-https://github.com/rauwman/geometry-wars-retro-evolved-2-recompiled
+https://github.com/rauwman/geometry-wars-retro-evolved-2-online
 
 
 NO GAME FILES ARE INCLUDED
@@ -71,10 +71,14 @@ used for that run.
 GLOBAL LEADERBOARD AND FRIENDS (OPTIONAL)
 -----------------------------------------
 Open the Online page in the launcher, pick a name and press "Create online name".
-Your best scores are then uploaded when a game ends, and the game's leaderboard
-screens show the global board and, under "Friends", you and your friends.
+A new record is then uploaded with its replay when a game ends, and the game's
+leaderboard screens show the global board and, under "Friends", you and your
+friends. On a leaderboard, Y watches a replay and A opens the player's card.
+No replay is recorded with the frame rate set to 30 or Unlimited, so scores set
+that way do not count online.
 Friends: enter a player's name on the Online page and press
-"Send request". They have to accept before you see each other. "Delete account" removes your name, scores and friendships from the server.
+"Send request". They have to accept before you see each other. "Delete account" removes your
+name, scores, replays and friendships from the server.
 Before you delete or reinstall the game, press "Copy account key" on the Online
 page and keep the key somewhere private: with it you get your name back
 ("Restore account"). Without an online name the game stays fully offline.
@@ -126,7 +130,7 @@ deleting the old folder deletes "user_data" with it.
 
 If the game does not start or crashes, please attach the newest file from the
 "logs" folder to a report at
-https://github.com/rauwman/geometry-wars-retro-evolved-2-recompiled/issues
+https://github.com/rauwman/geometry-wars-retro-evolved-2-online/issues
 
 
 LICENSE

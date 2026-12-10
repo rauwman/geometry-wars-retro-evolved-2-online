@@ -4,11 +4,11 @@
 
 # Geometry Wars: Retro Evolved 2 - PC Port (full manual)
 
-### Geometry Wars: Retro Evolved 2 running natively on Windows, and experimentally on Linux and Steam Deck, through static recompilation, with the TRG launcher, high frame rate support and modern PC options
+### Geometry Wars: Retro Evolved 2 running natively on Windows, Linux and Steam Deck, through static recompilation, with the TRG launcher, high frame rate support and modern PC options
 
-[![Latest release](https://img.shields.io/github/v/release/rauwman/geometry-wars-retro-evolved-2-recompiled?style=for-the-badge&label=release&color=943cff&labelColor=07101f&cacheSeconds=300)](https://github.com/rauwman/geometry-wars-retro-evolved-2-recompiled/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/rauwman/geometry-wars-retro-evolved-2-recompiled/total?style=for-the-badge&color=943cff&labelColor=07101f&cacheSeconds=300)](https://github.com/rauwman/geometry-wars-retro-evolved-2-recompiled/releases)
-![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20experimental%20%7C%20Steam%20Deck%20experimental-00acc1?style=for-the-badge&labelColor=07101f)
+[![Latest release](https://img.shields.io/github/v/release/rauwman/geometry-wars-retro-evolved-2-online?style=for-the-badge&label=release&color=943cff&labelColor=07101f&cacheSeconds=300)](https://github.com/rauwman/geometry-wars-retro-evolved-2-online/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/rauwman/geometry-wars-retro-evolved-2-online/total?style=for-the-badge&color=943cff&labelColor=07101f&cacheSeconds=300)](https://github.com/rauwman/geometry-wars-retro-evolved-2-online/releases)
+![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20Steam%20Deck-00acc1?style=for-the-badge&labelColor=07101f)
 
 <sub>The original Xbox 360 game code, statically recompiled to native PC code with the <a href="https://github.com/rexglue/rexglue-sdk">ReXGlue SDK</a>. <b>No game files included</b>: bring your own Geometry Wars: Retro Evolved 2 Xbox Live Arcade package.</sub>
 
@@ -22,20 +22,12 @@
 > [docs/online.md](online.md). Without an online name the game stays fully offline, as before.
 
 
-## What's new in v0.4.0
+What is new in each version is in the [release notes](https://github.com/rauwman/geometry-wars-retro-evolved-2-online/releases).
 
-- **Controller vibration** for gameplay events (bombs, deaths, shield hits, gates and more). It is **Off by default**: turn it on under **Controls > Vibration**.
-- **Aspect Ratio** options, including 21:9 Ultrawide and 32:9 Super Ultrawide
-- **Internal render resolution** at 100%, 75% or 50%
-- **Graphics card** selection on Windows
-- optional **render resolution in the window title**
-- a Linux game-timing change for [Issue #1](https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled/issues/1), and an AppImage that starts by itself when FUSE cannot mount it
-
-The full list is in the [v0.4.0 release notes](https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled/releases/tag/v0.4.0).
 ## Features
 
 - Controller vibration for gameplay events, off by default (Controls > Vibration). It is a PC-port addition, not a restored original feature
-- Native static recompilation for Windows, plus an experimental native Linux / Steam Deck AppImage
+- Native static recompilation for Windows, plus a native Linux / Steam Deck AppImage
 - TRG launcher that installs the game from your own package and remembers its window position, size, maximized and fullscreen state
 - High frame rate support: the game follows your screen's refresh rate, without speeding up the game
 - Render resolution up to 4x (5120×2880), internal render resolution (100%, 75% or 50%), graphics card choice on Windows, FXAA, 2x or 4x (Compatibility) multisampling, texture filtering up to 16x, VSync and native aspect ratios (16:9, 16:10, 21:9, 32:9, 4:3, 5:4)
@@ -43,7 +35,7 @@ The full list is in the [v0.4.0 release notes](https://github.com/saulob/geometr
 - Automatic discrete-GPU preference on hybrid systems, and a more reliable Exit Game
 - Frame rate in the window title, and an in-game frame rate counter (**F2**)
 - Local profile and progression, local scores, offline leaderboards, and all 12 achievements (**F7** overlay), with no Xbox Live connection
-- Optional online leaderboard (this fork): pick an online name in the launcher, and your best scores show up in the game's Overall, My score and Friends boards. The server is hosted and built in; see [docs/online.md](online.md)
+- Optional online leaderboard (this fork): pick an online name in the launcher, and your best scores show up in the game's Overall, My score and Friends boards, with replays and player cards. The server is hosted and built in; see [docs/online.md](online.md)
 - Portable `user_data` folder next to the program, with automatic migration of v0.1.0 data
 - **F11** in the launcher and **F11** in the game are independent: the launcher's fullscreen never changes the game's Display mode
 - The mouse cursor hides after about 5 seconds without movement during fullscreen gameplay
@@ -51,7 +43,7 @@ The full list is in the [v0.4.0 release notes](https://github.com/saulob/geometr
 
 ## What you need
 
-- Windows 10 or 11, 64-bit, and a DirectX 12 graphics card, **or** 64-bit Linux / a Steam Deck with Vulkan (experimental)
+- Windows 10 or 11, 64-bit, and a DirectX 12 graphics card, **or** 64-bit Linux / a Steam Deck with Vulkan
 - **Your own Geometry Wars: Retro Evolved 2 Xbox Live Arcade package**, this exact game version:
 
 | | |
@@ -67,7 +59,7 @@ The launcher checks the Title ID and content type when you pick the package, and
 
 ## Installing
 
-1. Download **GeometryWarsRetroEvolved2-v1.0.0-windows-x64.zip** from the [latest release](https://github.com/rauwman/geometry-wars-retro-evolved-2-recompiled/releases/latest) and extract it anywhere you can write to.
+1. Download **GeometryWarsRetroEvolved2-v…-windows-x64.zip** from the [latest release](https://github.com/rauwman/geometry-wars-retro-evolved-2-online/releases/latest) and extract it anywhere you can write to.
 2. Run **geometry_wars_retro_evolved_2.exe**. The launcher opens.
 3. On the **Play** page click **Install from package...** and pick your package. It is one file with a long hexadecimal name and no extension. On an Xbox 360 drive it is in `Content\0000000000000000\584108FF\000D0000\`.
 4. Wait until **Ready to play** appears. The game files are copied into the `game` folder next to the program. The package file itself is not copied there.
@@ -85,7 +77,7 @@ Your settings, profile, scores, achievements, saves and progression, and the sha
 
 ### Linux and Steam Deck
 
-**Experimental.** This is a native Linux build (ReXGlue's Linux runtime with Vulkan), not Proton or Wine. Real-hardware testing so far is one report from a Steam Machine ([#1](https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled/issues/1)), which found a very dark image and slow motion while the frame rate shows 60. The dark image was fixed in v0.2.3, and the reporter confirmed it. At about 30 FPS the game speed was mostly correct in v0.3.1, but short speed-ups were still seen when the frame rate rose toward about 45 FPS. v0.4.0 changes the game's timing to address that, but **it has not been confirmed on the affected Linux machine yet**, and why some Linux systems render around 30 FPS is still under investigation.
+This is a native Linux build (ReXGlue's Linux runtime with Vulkan), not Proton or Wine. It has been tested on a Steam Deck, where it runs well at the original render resolution (1280x720).
 
 If FUSE cannot mount the AppImage (for example in a restricted environment), it unpacks itself into a private temporary folder and runs from there. You do not need `APPIMAGE_EXTRACT_AND_RUN=1`.
 1. Download **GeometryWarsRetroEvolved2Recompiled-v…-x86_64.AppImage** from the release and mark it executable (right-click > **Properties** > **Permissions** > **Is executable**, or `chmod +x`).
@@ -139,9 +131,9 @@ Window size, monitor, VSync, Aspect Ratio and graphics card take effect when you
 The launcher's **Achievements** page lists the game's 12 achievements (200G in total) with their icons, gamerscore and unlocked state, and a progress summary. The list appears after you have pressed **PLAY** once, from the next time the launcher opens.
 
 ### Achievements, leaderboards and Xbox Live
-Everything stays offline: there is no Xbox Live connection, Microsoft sign-in or online player.
+There is no Xbox Live connection and no Microsoft sign-in. Without an online name ([docs/online.md](online.md)) everything stays offline.
 - **Achievements**: the game's achievements menu item and **F7** open the same list in game. B, Escape or F7 closes it. Unlocks show the usual notification and are kept between runs on this PC, with no synchronization with Xbox Live.
-- **Leaderboards**: the leaderboard screens work with your own scores only. Finished games are kept in a local file, and the boards show your row or no rows, never other players.
+- **Leaderboards**: without an online name the leaderboard screens show your own scores only, kept in a local file. With one they show the global and friends boards.
 - **Profile**: the game's profile and options are saved locally.
 
 [docs/offline-live.md](offline-live.md) and [docs/offline-profile.md](offline-profile.md) have the details.
@@ -159,14 +151,14 @@ Everything stays offline: there is no Xbox Live connection, Microsoft sign-in or
 
 ## Reporting problems
 
-If the game does not start or crashes, please open an [issue](https://github.com/rauwman/geometry-wars-retro-evolved-2-recompiled/issues). Attach the newest `geometry_wars_retro_evolved_2_*.log` file from the `logs` folder next to the program, and say what you were doing when the problem happened.
+If the game does not start or crashes, please open an [issue](https://github.com/rauwman/geometry-wars-retro-evolved-2-online/issues). Attach the newest `geometry_wars_retro_evolved_2_*.log` file from the `logs` folder next to the program, and say what you were doing when the problem happened.
 
 ## Building it yourself
 
 The recompiled C++ is generated from your own game files, so the repository does not contain it. Clone with submodules, so the TRG launcher is included:
 
 ```powershell
-git clone --recurse-submodules https://github.com/rauwman/geometry-wars-retro-evolved-2-recompiled.git
+git clone --recurse-submodules https://github.com/rauwman/geometry-wars-retro-evolved-2-online.git
 ```
 
 In an existing clone, run `git submodule update --init --recursive`.

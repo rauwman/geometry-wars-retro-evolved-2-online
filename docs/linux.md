@@ -1,7 +1,8 @@
 # Linux and Steam Deck
 
-> **Experimental.** The Linux build is a native x86_64 program, not a Windows build under Proton or Wine. It has been
-> tested on one Steam Deck, where it runs cleanly at 60 FPS and also at 90 Hz (see [Known limits](#known-limits)). Reports are welcome.
+The Linux build is a native x86_64 program, not a Windows build under Proton or Wine. It has been tested on a
+Steam Deck, where it runs well at the original render resolution (1280x720) at 60 FPS and also at 90 Hz (see
+[Known limits](#known-limits)). Reports from other systems are welcome.
 
 The Linux build uses the same code as the Windows build: ReXGlue SDK 0.10.0's Linux runtime, the Xenos GPU
 plugin's Vulkan backend, and the same TRG launcher. It ships as one AppImage, which is also the Steam Deck build.
@@ -46,8 +47,8 @@ rate below). If busy scenes stutter on a faster screen, choose **60 - Original**
 3. Return to **Game Mode** and start it from your library.
 
 The launcher takes mouse, keyboard and controller input: the D-pad or left stick moves the selection, **A**
-selects, **A** or right on a sidebar entry goes into its page, **B** goes back to the sidebar, the right stick
-scrolls, and **Start** presses Play.
+selects, **A** or right on a sidebar entry goes into its page, **B** goes back to the sidebar, **LB** / **RB**
+switch between the sidebar, the page and the bottom buttons, the right stick scrolls, and **Start** presses Play.
 
 ## Where things are
 
@@ -102,6 +103,7 @@ failure rules.
 
 ## Known limits
 
+- On the Steam Deck, render resolutions above 1280x720 can drop below 60 FPS.
 - On a Steam Machine the game was reported to render around 30 FPS and to run slowly with it
   ([#1](https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled/issues/1)). v0.3.1 keeps the game's speed
   at 60 FPS when frames miss vblanks (see [launcher.md](launcher.md)), so a slow frame rate no longer slows

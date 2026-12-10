@@ -1,0 +1,53 @@
+## Geometry Wars: Retro Evolved 2 v1.4.0 - Replays and player cards
+
+This is an unofficial fork of [saulob/geometry-wars-retro-evolved-2-recompiled](https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled), based on **upstream v0.6.1**.
+
+**Update to keep your place on the leaderboard:** from this release on, a score only counts on the global leaderboard together with its replay. Older versions can no longer add scores. Scores already on the board stay.
+
+### New in this release
+
+- **Replays:** when you are signed in and beat your record, the run is saved and uploaded. On a leaderboard, select a row and press **Y** to watch it; **B** stops it. After watching someone else's replay to the end, **R3** reports it. Replays are recorded from this version on, so older records have none.
+- **Player cards:** press **A** on a leaderboard row to see when the player joined, their overall rank and their records, watch their replays, and add or remove them as a friend.
+- **New Online page:** your player card with overall rank, and three tabs: the leaderboards (your records, friends, everyone), your friends and your account. The launcher's header is flatter and its title sharp.
+- **Restore from server:** a new button on the launcher's Online page brings your server scores back to this PC and opens the modes they show you had unlocked. Your old files are backed up first.
+- **Names are final:** an online name can no longer be changed. For another name, create a new account.
+- **One save per account:** each online account now keeps its own stats. The first account that signs in takes over your existing ones, further accounts start empty.
+- **Launcher controls:** **RB** / **LB** (or **Tab** / **Shift+Tab**) switch between the sidebar, the page and the bottom buttons, and the keyboard works while a controller is connected.
+- **Fixed:** the Options menu no longer skips two entries per press with a Steam controller layout, and its text is sharp.
+- **Fixed:** a controller switched on after the launcher has opened now works there.
+
+No replay is recorded with the frame rate set to 30 or Unlimited, so **scores set that way do not count online**. A run is recorded when it beats your best on this PC, so records you set before this version appear online only once you beat them. Deleting your account also deletes your replays from the server.
+
+### Updating
+
+The launcher offers the update itself (**UPDATE NOW**). Or extract the ZIP over your old folder; your `game` and `user_data` folders are kept.
+
+### Downloads
+
+- **GeometryWarsRetroEvolved2-v1.4.0-windows-x64.zip**: Windows 10 or 11 (64-bit), DirectX 12 graphics card, latest Microsoft Visual C++ 2015-2022 Redistributable (x64). Extract anywhere you can write to and run `geometry_wars_retro_evolved_2.exe`. The build is not digitally signed, so SmartScreen may warn the first time: choose **More info**, then **Run anyway**.
+- **GeometryWarsRetroEvolved2Recompiled-v1.4.0-x86_64.tar.gz** (Linux / Steam Deck): unpack it and start the AppImage with a double click. The bare `.AppImage` is attached too.
+
+Each download has a matching `.sha256` file. Compare the SHA-256 of the file you downloaded with it.
+
+### Virus scan
+
+(filled in from tools\scan-release.ps1)
+
+### Steam Deck and Linux
+
+The Linux version is no longer experimental. On the Steam Deck it runs well at the original render resolution (1280x720), and the launcher, the overlay and controller input have had many fixes.
+
+### Fair play
+
+Scores come from players' own machines, so cheating cannot be ruled out. There are hurdles, though: every new score needs its replay, which anyone signed in can watch and report with **R3**, and the operator can remove scores and suspend players.
+
+### Known limitations
+
+- Render resolutions above 1280x720 can drop below 60 FPS on the Steam Deck.
+- Linux has only been tested on the Steam Deck.
+- A way to get your account back without the key is not in this release.
+- Everything in [upstream's known limitations](https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled/releases/tag/v0.6.1) applies as well.
+
+### Reporting problems
+
+Attach the newest `geometry_wars_retro_evolved_2_*.log` file from the `logs` folder, and for update problems also the log of the update helper, to an [issue](https://github.com/rauwman/geometry-wars-retro-evolved-2-online/issues).

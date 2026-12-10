@@ -11,8 +11,9 @@ GeometryWarsRetroEvolved2\
     logs\
     user_data\
         584108FF\
-            profile\            the game's profile and options
+            profile\            the game's profile and options, one folder per name
             live\               local scores and offline leaderboards (stats.toml)
+                accounts\       per online account: its scores (stats.toml) and replays
         achievements\           unlocked achievements
         cache\                  ReXGlue's shader cache
         launcher\               launcher settings and window placement (settings.toml)
