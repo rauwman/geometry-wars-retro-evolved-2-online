@@ -802,7 +802,7 @@ bool OnlinePage::DrawNameField(trg::Ui& ui, const char* label, const char* help,
 void OnlinePage::DrawSignedOut(trg::Ui& ui, bool busy) {
   ui.Help("Pick a name for the global leaderboard. It is shown in the game and on the website.");
   ui.Spacer(8);
-  const bool name_ok = DrawNameField(ui, "Online name", "Letters, digits, space, . _ -   Up to 15 characters.", busy);
+  const bool name_ok = DrawNameField(ui, "Online name", "Up to 15 characters. Choose carefully: it cannot be changed.", busy);
   ui.Row("", nullptr);
   ImGui::BeginDisabled(!name_ok || busy);
   if (ui.AccentButton("Create online name")) StartRegister();
