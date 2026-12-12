@@ -30,6 +30,13 @@ time it is needed and is never part of a release download.
 | Windows | the folder that holds `geometry_wars_retro_evolved_2.exe` |
 | Linux AppImage | the folder that holds the AppImage file (never inside its read-only mount) |
 | Linux, outside an AppImage | the folder that holds the program |
+| Started by [RecompLauncher](https://recomplauncher.com) | the `recompdata` folder inside the game's folder (`RECOMPLAUNCHER_DATA`) |
+
+RecompLauncher gives the game one folder for everything it writes and passes it in `RECOMPLAUNCHER_DATA`. Then `game`,
+`user_data` and `logs` all live in that folder, and the launcher's own update check is off, because RecompLauncher
+installs the updates. A game folder that already has a `user_data` next to the program does not carry it over: copy
+`user_data` (and `game`, if you like) into `recompdata` once, or restore your scores with the account key. The file
+`recomplauncher.json` in the release tells RecompLauncher which parts of it to back up.
 
 This is the same folder as `game` and `logs` (`PortFolder()` in `src/launcher_platform.cpp`). `--user_data_root=<folder>`
 still wins over everything: when it is given, that folder is used as it is, nothing is migrated and `user_data` is not

@@ -97,7 +97,7 @@ echo "$XEX_SHA256  $XEX" | sha256sum -c --status - || fail "unsupported $XEX"
 
 echo "== Source -> $WORK"
 mkdir -p "$WORK/game/extracted" "$WORK/third_party" "$WORK/tools"
-for f in CMakeLists.txt CMakePresets.json geometry_wars_retro_evolved_2_manifest.toml LICENSE tools/build-patched-rexruntime.sh; do
+for f in CMakeLists.txt CMakePresets.json geometry_wars_retro_evolved_2_manifest.toml LICENSE recomplauncher.json tools/build-patched-rexruntime.sh; do
   rsync -a "$ROOT/$f" "$WORK/$f"
 done
 for d in assets config src tests generated packaging patches/rexglue-sdk patches/trg-launcher third_party/trg-launcher; do
@@ -179,6 +179,8 @@ CXX_COPYRIGHT=/usr/share/doc/libstdc++6/copyright
 [ -f "$CXX_COPYRIGHT" ] || fail "missing $CXX_COPYRIGHT (the license of the bundled C++ runtime)"
 cp "$CXX_COPYRIGHT" "$DOC/libstdc++-copyright.txt"
 cp "$WORK/packaging/linux/AppRun" "$WORK/packaging/linux/$APP_ID.desktop" "$APPDIR/"
+# RecompLauncher reads this file from the AppImage root (and next to the AppImage in the .tar.gz).
+cp "$WORK/recomplauncher.json" "$APPDIR/recomplauncher.json"
 # The icon is the root file the .desktop names, the .DirIcon file managers show, and the theme the desktop integrates.
 ICONS="$WORK/packaging/icons"
 THEME="$APPDIR/usr/share/icons/hicolor"
@@ -191,7 +193,7 @@ cp "$ICONS/app-icon.svg" "$THEME/scalable/apps/geometry_wars_retro_evolved_2.svg
 cp "$ICONS/app-icon-256.png" "$APPDIR/geometry_wars_retro_evolved_2.png"
 cp "$ICONS/app-icon-256.png" "$APPDIR/.DirIcon"
 chmod 755 "$APPDIR/AppRun" "$APPDIR/usr/bin/geometry_wars_retro_evolved_2"
-chmod 644 "$APPDIR/"*.desktop "$APPDIR/"*.png "$APPDIR/.DirIcon" "$APPDIR/usr/bin/"*.so \
+chmod 644 "$APPDIR/"*.desktop "$APPDIR/recomplauncher.json" "$APPDIR/"*.png "$APPDIR/.DirIcon" "$APPDIR/usr/bin/"*.so \
   "$APPDIR/usr/bin/geometry_wars_retro_evolved_2.toml" "$APPDIR/usr/bin/assets/launcher/header-art.png" \
   "$APPDIR/usr/lib/"* "$DOC/"*
 find "$THEME" -type f -exec chmod 644 {} +
@@ -231,6 +233,7 @@ EXPECTED=".DirIcon
 AppRun
 geometry_wars_retro_evolved_2.png
 $APP_ID.desktop
+recomplauncher.json
 usr/bin/assets/launcher/header-art.png
 usr/bin/geometry_wars_retro_evolved_2
 usr/bin/geometry_wars_retro_evolved_2.toml
@@ -304,6 +307,7 @@ trap 'rm -rf "$CHECK" "$BUNDLE"' EXIT
 INNER="GeometryWarsRetroEvolved2Recompiled"
 mkdir -p "$BUNDLE/$INNER"
 cp "$OUT" "$BUNDLE/$INNER/$INNER.AppImage"
+cp "$WORK/recomplauncher.json" "$BUNDLE/$INNER/recomplauncher.json"
 cat > "$BUNDLE/$INNER/README.txt" <<EOF
 Geometry Wars: Retro Evolved 2 Recompiled v$MOD_VERSION, based on upstream $VERSION (Linux x86_64)
 
@@ -315,7 +319,7 @@ If the AppImage does not start, make it executable: right-click > Properties > P
 Steam Deck: do this in Desktop Mode, then add the game with Games > Add a Non-Steam Game to My Library.
 EOF
 chmod 755 "$BUNDLE/$INNER" "$BUNDLE/$INNER/$INNER.AppImage"
-chmod 644 "$BUNDLE/$INNER/README.txt"
+chmod 644 "$BUNDLE/$INNER/README.txt" "$BUNDLE/$INNER/recomplauncher.json"
 TARBALL="$OUT_DIR/$NAME.tar.gz"
 tar -C "$BUNDLE" --sort=name --owner=0 --group=0 --numeric-owner -cf - "$INNER" | gzip -9n > "$TARBALL"
 (cd "$OUT_DIR" && sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256")

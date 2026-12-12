@@ -39,7 +39,7 @@ $Sdk = Join-Path $SdkRoot 'bin'
 . (Join-Path $PSScriptRoot 'rexruntime-patch.ps1')
 
 $Utf8NoBom = New-Object System.Text.UTF8Encoding $false
-$RootFiles = @('geometry_wars_retro_evolved_2.exe', 'trg-updater.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'geometry_wars_retro_evolved_2.toml', 'README.txt', 'LICENSE')
+$RootFiles = @('geometry_wars_retro_evolved_2.exe', 'trg-updater.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'geometry_wars_retro_evolved_2.toml', 'README.txt', 'LICENSE', 'recomplauncher.json')
 $LicenseFiles = @('ReXGlue-LICENSE.txt', 'THIRD-PARTY-LICENSES.txt')
 $AssetFiles = @('assets\launcher\header-art.png')
 # Names that mean game data, a package, saves, settings, caches, logs, symbols, updater leftovers or debugging tools.
@@ -198,6 +198,9 @@ foreach ($leaf in @('rexruntime.dll', 'rexgpu-xenos.dll')) {
 $RootLicense = Join-Path $Root 'LICENSE'
 if (-not (Test-Path -LiteralPath $RootLicense -PathType Leaf)) { throw "Missing project license: $RootLicense" }
 Copy-Item -LiteralPath $RootLicense $Stage
+$RecompLauncherFile = Join-Path $Root 'recomplauncher.json'
+if (-not (Test-Path -LiteralPath $RecompLauncherFile -PathType Leaf)) { throw "Missing RecompLauncher file: $RecompLauncherFile" }
+Copy-Item -LiteralPath $RecompLauncherFile $Stage
 foreach ($leaf in $LicenseFiles) {
     $source = Join-Path $Packaging "licenses\$leaf"
     if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Missing license file: $source" }

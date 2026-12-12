@@ -289,7 +289,7 @@ $releaseFailures = 0
 foreach ($case in $ReleaseCases.Keys) {
     $stage = Join-Path $StageRoot ($case -replace '\W', '_')
     New-Item -ItemType Directory -Force (Join-Path $stage 'licenses') | Out-Null
-    foreach ($leaf in 'geometry_wars_retro_evolved_2.exe', 'trg-updater.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'geometry_wars_retro_evolved_2.toml', 'README.txt', 'LICENSE',
+    foreach ($leaf in 'geometry_wars_retro_evolved_2.exe', 'trg-updater.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'geometry_wars_retro_evolved_2.toml', 'README.txt', 'LICENSE', 'recomplauncher.json',
         'licenses\ReXGlue-LICENSE.txt', 'licenses\THIRD-PARTY-LICENSES.txt', 'assets\launcher\header-art.png') {
         $file = Join-Path $stage $leaf
         New-Item -ItemType Directory -Force (Split-Path $file) | Out-Null
