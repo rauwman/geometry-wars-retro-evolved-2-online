@@ -1,0 +1,81 @@
+diff --git a/include/rex/graphics/pipeline/shader/dxbc_translator.h b/include/rex/graphics/pipeline/shader/dxbc_translator.h
+index bb1a61a..24310aa 100644
+--- a/include/rex/graphics/pipeline/shader/dxbc_translator.h
++++ b/include/rex/graphics/pipeline/shader/dxbc_translator.h
+@@ -118,7 +118,7 @@ class DxbcShaderTranslator : public ShaderTranslator {
+     // If anything in this is structure is changed in a way not compatible with
+     // the previous layout, invalidate the pipeline storages by increasing this
+     // version number (0xYYYYMMDD)!
+-    static constexpr uint32_t kVersion = 0x20260226;
++    static constexpr uint32_t kVersion = 0x20261212;
+ 
+     enum class DepthStencilMode : uint32_t {
+       kNoModifiers,
+@@ -183,6 +183,9 @@ class DxbcShaderTranslator : public ShaderTranslator {
+       uint32_t dynamic_addressable_register_count : 8;
+       // Non-ROV - depth / stencil output mode.
+       DepthStencilMode depth_stencil_mode : 2;
++      // Every component of every texture the shader samples is plain unsigned: no signed, biased or
++      // gamma handling is needed in the shader.
++      uint32_t textures_unsigned : 1;
+     } pixel;
+ 
+     explicit Modification(uint64_t modification_value = 0) : value(modification_value) {
+diff --git a/src/graphics/d3d12/pipeline_cache.cpp b/src/graphics/d3d12/pipeline_cache.cpp
+index 76d1bc6..24fdfd3 100644
+--- a/src/graphics/d3d12/pipeline_cache.cpp
++++ b/src/graphics/d3d12/pipeline_cache.cpp
+@@ -33,6 +33,7 @@
+ #include <rex/filesystem.h>
+ #include <rex/graphics/d3d12/command_processor.h>
+ #include <rex/graphics/d3d12/pipeline_cache.h>
++#include <rex/graphics/pipeline/texture/util.h>
+ #include <rex/graphics/d3d12/render_target_cache.h>
+ #include <rex/graphics/flags.h>
+ #include <rex/graphics/format/dxbc.h>
+@@ -63,6 +64,11 @@ REXCVAR_DEFINE_INT32(d3d12_pipeline_creation_threads, -1, "GPU/D3D12",
+ REXCVAR_DEFINE_BOOL(d3d12_tessellation_wireframe, false, "GPU/D3D12",
+                     "Render tessellation as wireframe");
+ 
++REXCVAR_DEFINE_BOOL(gw2_shader_specialization, true, "GPU",
++                    "Build the texture signs that are the same for a whole draw into the pixel "
++                    "shader instead of checking them for every texture access")
++    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
++
+ namespace rex::graphics::d3d12 {
+ 
+ // Generated with `xb buildshaders`.
+@@ -939,6 +945,18 @@ DxbcShaderTranslator::Modification PipelineCache::GetCurrentPixelShaderModificat
+     }
+   }
+ 
++  if (REXCVAR_GET(gw2_shader_specialization)) {
++    bool textures_unsigned = true;
++    // xenos::TextureSign::kUnsigned is 0.
++    for (const Shader::TextureBinding& binding : shader.texture_bindings()) {
++      if (texture_util::SwizzleSigns(regs.GetTextureFetch(binding.fetch_constant)) != 0) {
++        textures_unsigned = false;
++        break;
++      }
++    }
++    modification.pixel.textures_unsigned = uint32_t(textures_unsigned);
++  }
++
+   return modification;
+ }
+ 
+diff --git a/src/graphics/pipeline/shader/dxbc_translator_fetch.cpp b/src/graphics/pipeline/shader/dxbc_translator_fetch.cpp
+index 31de175..93651e8 100644
+--- a/src/graphics/pipeline/shader/dxbc_translator_fetch.cpp
++++ b/src/graphics/pipeline/shader/dxbc_translator_fetch.cpp
+@@ -978,6 +978,10 @@ void DxbcShaderTranslator::ProcessTextureFetchInstruction(
+         offsetof(SystemConstants, texture_swizzled_signs) + sizeof(uint32_t) * (tfetch_index >> 2),
+         dxbc::Src::kXXXX));
+     uint32_t signs_shift = (tfetch_index & 3) * 8;
++    // As a constant when known, so that the driver removes the signed sampling and the conversions.
++    if (is_pixel_shader() && GetDxbcShaderModification().pixel.textures_unsigned) {
++      signs_uint_src = dxbc::Src::LU(0);
++    }
+     uint32_t signs_temp = UINT32_MAX;
+     if (instr.opcode == FetchOpcode::kTextureFetch) {
+       signs_temp = PushSystemTemp();

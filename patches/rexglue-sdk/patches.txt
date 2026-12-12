@@ -63,6 +63,9 @@
 0062-sdl-steam-lizard-refresh-off-polling-thread.linux.patch   linux     rexruntime
 0063-vulkan-forced-fifo-presentation.linux.patch             linux     rexruntime
 0065-follow-host-present-rate.patch                         windows,linux   rexruntime,rexgpu-xenos
+0066-native-resolve-common.patch                             windows,linux   rexgpu-xenos
 0067-posix-wait-multiple-blocking.linux.patch                linux     rexruntime
 0068-vulkan-native-resolve.linux.patch                       linux     rexruntime,rexgpu-xenos
 0069-vulkan-shader-specialization.linux.patch                linux     rexruntime,rexgpu-xenos
+0070-d3d12-native-resolve.windows.patch                      windows   rexgpu-xenos
+0071-d3d12-shader-specialization.windows.patch               windows   rexgpu-xenos

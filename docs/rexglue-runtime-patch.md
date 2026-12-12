@@ -78,14 +78,17 @@ class the game's code or `share/rexglue/rex_app.cpp` uses (`Window`, the public 
 | [0062-sdl-steam-lizard-refresh-off-polling-thread](../patches/rexglue-sdk/0062-sdl-steam-lizard-refresh-off-polling-thread.linux.patch) | Linux | runtime | - | SDL's Steam Deck and Steam Controller drivers refresh the controller's mode with blocking feature reports on the thread that polls input, which stalled a frame every few seconds in Desktop Mode. The refresh now runs on SDL's HIDAPI rumble thread (`thirdparty/sdl3/src/joystick/hidapi`). This patch changes the SDL submodule, so the build script resets that as well |
 | [0063-vulkan-forced-fifo-presentation](../patches/rexglue-sdk/0063-vulkan-forced-fifo-presentation.linux.patch) | Linux | runtime | - | adds `vulkan_force_present_mode_fifo` (`src/ui/vulkan/vulkan_presenter.cpp`): the swapchain uses FIFO, but the presenter is not told, so it keeps painting on the guest output thread instead of moving to the UI thread. In the Steam Deck's Desktop Mode immediate and mailbox presentation stuttered visibly and FIFO did not |
 | [0065-follow-host-present-rate](../patches/rexglue-sdk/0065-follow-host-present-rate.patch) | Windows, Linux | runtime, GPU plugin | - | publishes the rate at which the host takes frames as `host_present_rate`: under gamescope from `VK_GOOGLE_display_timing` (refresh rate with the frame limit applied, updated while the game runs), on Windows and on a native Wayland session from the display mode. The guest vblank follows it between 59 and 61 Hz, unless `video_mode_refresh_rate` is set |
+| [0066-native-resolve-common](../patches/rexglue-sdk/0066-native-resolve-common.patch) | Windows, Linux | GPU plugin | - | the part of `gw2_native_resolve` both backends share: which resolves can be converted straight into a texture, and the texture they go to |
 | [0067-posix-wait-multiple-blocking](../patches/rexglue-sdk/0067-posix-wait-multiple-blocking.linux.patch) | Linux | runtime | - | a wait on several objects (`WaitMultiple`, `src/core/threading_posix.cpp`) sleeps until one of them changes instead of checking them every millisecond, which kept the game's audio thread busy all the time |
-| [0068-vulkan-native-resolve](../patches/rexglue-sdk/0068-vulkan-native-resolve.linux.patch) | Linux | both | - | `gw2_native_resolve`: a resolve of a floating-point render target is converted straight into the texture that samples it by a compute shader, instead of going through the emulated EDRAM and the guest memory. The memory is written only when something else needs it |
+| [0068-vulkan-native-resolve](../patches/rexglue-sdk/0068-vulkan-native-resolve.linux.patch) | Linux | both | - | the Vulkan part of `gw2_native_resolve`: a resolve of a floating-point render target is converted straight into the texture that samples it by a compute shader, instead of going through the emulated EDRAM and the guest memory. The memory is written only when something else needs it |
 | [0069-vulkan-shader-specialization](../patches/rexglue-sdk/0069-vulkan-shader-specialization.linux.patch) | Linux | both | - | `gw2_shader_specialization`: when all textures of a draw are plain unsigned, the pixel shader is built for that and the driver removes the checks for signed, biased and gamma components from every texture access |
+| [0070-d3d12-native-resolve](../patches/rexglue-sdk/0070-d3d12-native-resolve.windows.patch) | Windows | GPU plugin | - | the D3D12 part of `gw2_native_resolve`, with the same conversion as 0068. The copies for `float_resolve_copies` are still made |
+| [0071-d3d12-shader-specialization](../patches/rexglue-sdk/0071-d3d12-shader-specialization.windows.patch) | Windows | GPU plugin | - | `gw2_shader_specialization` for D3D12, as 0069 |
 | Pins | | | | [patches/rexglue-sdk/baseline.env](../patches/rexglue-sdk/baseline.env): tag, commit and the stock runtime and plugin hashes |
 
 There is no 0034: Hard Corps' 0034 is this project's 0002. 0036 to 0038 are Hard Corps' patches with the cvar renamed
-from `hcu_internal_render_scale` to `gw2_internal_render_scale`; nothing else differs. 0039 to 0047 come from the upstream port (v0.5.0). 0058 to 0063, 0065 and 0067 to 0069 are this fork's own; see
-[Why 0067 to 0069](#why-0067-to-0069-steam-deck-power).
+from `hcu_internal_render_scale` to `gw2_internal_render_scale`; nothing else differs. 0039 to 0047 come from the upstream port (v0.5.0). 0058 to 0063 and 0065 to 0071 are this fork's own; see
+[Why 0066 to 0071](#why-0066-to-0071-power).
 
 0048 to 0053 are ported from Crackdown Recompiled's PR #13 (patches 0097 to 0102 there, head
 `7a90c373b8912a025b2d084cdc696bbd649fdfea`); see [Why 0048 to 0053](#why-0048-to-0053-gpu-command-processor-cost).
@@ -117,8 +120,8 @@ rebased onto the current chain; see [Why 0057](#why-0057).
 | Host samples of 2x MSAA logged (0028) | common | common |
 | UI drawn with the next guest frame (0029) | common; vertical blank ticks without guest frames | common; display refresh limit without guest frames |
 | Resolve memory written only when needed (0030) | 0031 | 0032 |
-| Resolve converted into a texture of another format | not yet | 0068 |
-| Pixel shaders built for plain unsigned textures | not yet | 0069 |
+| Resolve converted into a texture of another format (0066) | 0070 | 0068 |
+| Pixel shaders built for plain unsigned textures | 0071 | 0069 |
 | Title threads stopped before teardown (0033) | common | common |
 | Swapchain paint pipeline kept while the format is unchanged | not applicable: the D3D12 presenter has no such cache | 0035 |
 | Host render targets smaller than the draw resolution (0036) | 0037 | 0038 |
@@ -682,11 +685,11 @@ UI loop, window and input drivers, quits from another thread and tears down in `
 game's `OnShutdown`. A probe driver must be released exactly once, before the window is destroyed. On Linux it needs a
 display, or `SDL_VIDEO_DRIVER=offscreen`.
 
-## Why 0067 to 0069: Steam Deck power
+## Why 0066 to 0071: power
 
 Power of the Steam Deck's chip, the same replay for 60 seconds in Desktop Mode, one run each:
 
-| Resolution | v1.4.0 | with 0067 | with 0067 to 0069 |
+| Resolution | v1.4.0 | with 0067 | with 0066 to 0069 |
 |---|---|---|---|
 | 1280x720 | 9.9 W, 60 FPS | 6.8 W, 60 FPS | 6.4 W, 60 FPS |
 | 1920x1080 | 14.8 W, 58 FPS | 14.1 W, 58 FPS | 8.0 W, 60 FPS |
@@ -694,12 +697,15 @@ Power of the Steam Deck's chip, the same replay for 60 seconds in Desktop Mode, 
 
 - **0067** saves CPU time. The old code polled with a 1 ms sleep; now a waiting thread registers its objects and is
   woken by the change. A 10 ms upper bound per sleep covers a state change that doesn't notify.
-- **0068** extends 0022 and 0024, which copy a resolve into the texture, to resolves that change the format (7e3 and
+- **0066 and 0068** extend 0022 and 0024, which copy a resolve into the texture, to resolves that change the format (7e3 and
   10:10:10:2 render targets to 2_10_10_10 and 16_16_16_16 textures). The compute shader applies the render target's
   rounding, the resolve's exponent bias and the component order, so 720p pictures match within the noise of two equal
   runs. At higher resolutions the hue of the grid already depended on the resolution; with 0068 it is closer to 720p.
 - **0069** raises the shader storage version, so stored shaders are translated again once. A 15-tap blur goes from 2496
   to 423 instructions on the Deck's driver.
 
-`--gw2_native_resolve=false` and `--gw2_shader_specialization=false` turn 0068 and 0069 off. Recorded rounds play back
-identically with all three.
+- **0070 and 0071** do the same on D3D12. On an RTX 4090 at 2560x1440 and 144 FPS the board power goes from 82 to 47 W
+  (one 60-second run each).
+
+`--gw2_native_resolve=false` turns 0066, 0068 and 0070 off, `--gw2_shader_specialization=false` 0069 and 0071. Recorded
+rounds play back identically on both systems. HDR output and AMD and Intel GPUs on Windows are not tested.

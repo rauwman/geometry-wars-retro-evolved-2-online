@@ -1,0 +1,2332 @@
+diff --git a/include/rex/graphics/d3d12/render_target_cache.h b/include/rex/graphics/d3d12/render_target_cache.h
+index 56a017f..334158a 100644
+--- a/include/rex/graphics/d3d12/render_target_cache.h
++++ b/include/rex/graphics/d3d12/render_target_cache.h
+@@ -789,6 +789,7 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
+   bool DispatchResolveCopy(D3D12SharedMemory* shared_memory, D3D12TextureCache& texture_cache,
+                            const DeferredResolve& writes);
+   bool MaterializeDeferredResolve(const DeferredResolve& resolve) override;
++  D3D12SharedMemory* deferred_resolve_shared_memory_ = nullptr;
+ 
+   bool use_stencil_reference_output_ = false;
+ 
+diff --git a/include/rex/graphics/d3d12/texture_cache.h b/include/rex/graphics/d3d12/texture_cache.h
+index ac1d813..2d5f9d0 100644
+--- a/include/rex/graphics/d3d12/texture_cache.h
++++ b/include/rex/graphics/d3d12/texture_cache.h
+@@ -174,6 +174,29 @@ class D3D12TextureCache final : public TextureCache {
+   DeferredResolveTexture resolve_copy_texture(uint32_t index) const {
+     return resolve_copy_textures_[index];
+   }
++  // The same for textures of another format than the render target, written by a compute shader
++  // (gw2_native_resolve). The source SRV isn't shader-visible, and its resource must be in a shader
++  // resource state.
++  bool IsConvertedResolveAvailable() const { return converted_resolve_dump_pipeline_ != nullptr; }
++  uint32_t PrepareConvertedResolveTextureCopies(const draw_util::ResolveTextureCopy& copy);
++  bool PerformConvertedResolveTextureCopies(const draw_util::ResolveTextureCopy& copy,
++                                            D3D12_CPU_DESCRIPTOR_HANDLE source_srv,
++                                            uint32_t source_scale_quarters_x,
++                                            uint32_t source_scale_quarters_y,
++                                            float exp_bias_factor, uint32_t flags);
++  // The constants of resolve_texture_to_edram.
++  struct ConvertedResolveDumpConstants {
++    uint32_t tile_size[2];
++    uint32_t tiles[2];
++    uint32_t base_tiles;
++    uint32_t pitch_tiles;
++    float exp_bias_factor;
++    uint32_t flags;
++  };
++  // Writes such a texture into the EDRAM buffer, which must be in the unordered access state.
++  bool DumpConvertedResolveTexture(DeferredResolveTexture texture,
++                                   D3D12_GPU_DESCRIPTOR_HANDLE edram_r32_uint_uav,
++                                   const ConvertedResolveDumpConstants& constants);
+   // Makes the base level readable by compute shaders, returning the resource.
+   ID3D12Resource* UseTextureForComputeRead(DeferredResolveTexture texture);
+ 
+@@ -558,6 +581,9 @@ class D3D12TextureCache final : public TextureCache {
+   };
+   std::vector<FloatResolveCopyGarbage> float_resolve_copy_garbage_;
+   Microsoft::WRL::ComPtr<ID3D12PipelineState> float_resolve_copy_pipeline_;
++  // k_2_10_10_10, k_16_16_16_16.
++  Microsoft::WRL::ComPtr<ID3D12PipelineState> converted_resolve_copy_pipelines_[2];
++  Microsoft::WRL::ComPtr<ID3D12PipelineState> converted_resolve_dump_pipeline_;
+ 
+   static constexpr uint32_t kMaxResolveTextureCopies = 4;
+   Texture* resolve_copy_textures_[kMaxResolveTextureCopies];
+diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/command_processor.cpp
+index 86c5d5a..d8fc92c 100644
+--- a/src/graphics/d3d12/command_processor.cpp
++++ b/src/graphics/d3d12/command_processor.cpp
+@@ -2811,6 +2811,10 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
+         vertex_buffers_in_sync_[vfetch_index >> 6] |= vfetch_bit;
+         continue;
+       }
++      if (!render_target_cache_->IsDrawResolutionScaled()) {
++        render_target_cache_->MaterializeDeferredResolves(vfetch_constant.address << 2,
++                                                          vfetch_constant.size << 2);
++      }
+       if (!shared_memory_->RequestRange(vfetch_constant.address << 2, vfetch_constant.size << 2)) {
+         REXGPU_ERROR(
+             "Failed to request vertex buffer at 0x{:08X} (size {}) in the "
+diff --git a/src/graphics/d3d12/render_target_cache.cpp b/src/graphics/d3d12/render_target_cache.cpp
+index 04c3102..835699c 100644
+--- a/src/graphics/d3d12/render_target_cache.cpp
++++ b/src/graphics/d3d12/render_target_cache.cpp
+@@ -1259,6 +1259,16 @@ void D3D12RenderTargetCache::WriteEdramUintPow2UAVDescriptor(D3D12_CPU_DESCRIPTO
+ 
+ bool IsGpuFrameTraceActive();
+ 
++namespace {
++// The flags of resolve_texture_copy and resolve_texture_to_edram.
++uint32_t GetConvertedResolveFlags(const reg::RB_COPY_DEST_INFO& dest_info,
++                                  xenos::ColorRenderTargetFormat source_format) {
++  bool is_7e3 = source_format == xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT ||
++                source_format == xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT_AS_16_16_16_16;
++  return uint32_t(dest_info.copy_dest_swap != 0) | (uint32_t(is_7e3) << 1);
++}
++}  // namespace
++
+ void D3D12RenderTargetCache::WriteFloatResolveCopy(const draw_util::ResolveInfo& resolve_info,
+                                                    D3D12TextureCache& texture_cache) {
+   // The memory is being overwritten, whether or not a new float copy replaces the old one.
+@@ -1323,6 +1333,7 @@ bool D3D12RenderTargetCache::Resolve(const memory::Memory& memory, D3D12SharedMe
+     if (copy_shader != draw_util::ResolveCopyShaderIndex::kUnknown) {
+       DeferredResolve writes = GetResolveWrites(resolve_info, copy_shader, copy_shader_constants,
+                                                 copy_group_count_x, copy_group_count_y);
++      deferred_resolve_shared_memory_ = &shared_memory;
+       PrepareResolveDestination(writes);
+ 
+       // Textures sampling the destination must be found while they still match the memory.
+@@ -1346,10 +1357,18 @@ bool D3D12RenderTargetCache::Resolve(const memory::Memory& memory, D3D12SharedMe
+           texture_copy_result == ResolveTextureCopyResult::kEligible
+               ? texture_cache.PrepareResolveTextureCopies(texture_copy)
+               : 0;
++      bool converted = false;
++      if (!texture_copy_count && GetPath() == Path::kHostRenderTargets &&
++          texture_cache.IsConvertedResolveAvailable() &&
++          PlanResolveTextureCopy(resolve_info, texture_copy, texture_copy_source, true) ==
++              ResolveTextureCopyResult::kEligible) {
++        texture_copy_count = texture_cache.PrepareConvertedResolveTextureCopies(texture_copy);
++        converted = texture_copy_count != 0;
++      }
+       if (IsGpuFrameTraceActive()) {
+         REXGPU_INFO(
+             "TRACE resolve edram base={} fmt={} msaa={} depth={} -> dest={:08X} len={:X} fmt={} "
+-            "{}x{} shader={} texcopy={}",
++            "{}x{} shader={} texcopy={} converted={}",
+             uint32_t(resolve_info.color_edram_info.base_tiles),
+             uint32_t(resolve_info.color_edram_info.format),
+             uint32_t(resolve_info.color_edram_info.msaa_samples),
+@@ -1358,13 +1377,19 @@ bool D3D12RenderTargetCache::Resolve(const memory::Memory& memory, D3D12SharedMe
+             uint32_t(resolve_info.copy_dest_info.copy_dest_format),
+             uint32_t(resolve_info.coordinate_info.width_div_8) << 3,
+             uint32_t(resolve_info.height_div_8) << 3,
+-            uint32_t(copy_shader), uint32_t(texture_copy_result));
++            uint32_t(copy_shader), uint32_t(texture_copy_result), uint32_t(converted));
+       }
+       TextureCache::DeferredResolveTexture deferred_texture =
+-          texture_copy_count == 1 && CanDeferResolveWriteback(texture_copy, texture_cache,
+-                                                              texture_cache.resolve_copy_texture(0))
++          texture_copy_count == 1 &&
++                  CanDeferResolveWriteback(texture_copy, texture_cache,
++                                           texture_cache.resolve_copy_texture(0), converted)
+               ? texture_cache.resolve_copy_texture(0)
+               : nullptr;
++      // Marking the range as resolved makes the memory valid, so it must exist.
++      if (deferred_texture && !IsDrawResolutionScaled() &&
++          !shared_memory.RequestRange(writes.extent_start, writes.extent_length)) {
++        deferred_texture = nullptr;
++      }
+ 
+       if (deferred_texture) {
+         copied = true;
+@@ -1384,7 +1409,26 @@ bool D3D12RenderTargetCache::Resolve(const memory::Memory& memory, D3D12SharedMe
+         // Invalidate textures and mark the range as scaled if needed.
+         texture_cache.MarkRangeAsResolved(resolve_info.copy_dest_extent_start,
+                                           resolve_info.copy_dest_extent_length);
+-        if (texture_copy_count) {
++        if (converted) {
++          auto& source = *static_cast<D3D12RenderTarget*>(texture_copy_source);
++          constexpr D3D12_RESOURCE_STATES kSourceState =
++              D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
++          command_processor_.PushTransitionBarrier(
++              source.resource(), source.SetResourceState(kSourceState), kSourceState);
++          if (!texture_cache.PerformConvertedResolveTextureCopies(
++                  texture_copy, source.descriptor_srv().GetHandle(), host_scale_quarters_x(),
++                  host_scale_quarters_y(),
++                  std::ldexp(1.0f, int32_t(resolve_info.copy_dest_info.copy_dest_exp_bias)),
++                  GetConvertedResolveFlags(resolve_info.copy_dest_info,
++                                           source.key().GetColorFormat())) &&
++              deferred_texture) {
++            // The texture is outdated and loads the memory, which must be written then.
++            deferred_texture = nullptr;
++            copied = DumpRenderTargets(writes.dump_base, writes.dump_row_length_used,
++                                       writes.dump_rows, writes.dump_pitch) &&
++                     DispatchResolveCopy(&shared_memory, texture_cache, writes);
++          }
++        } else if (texture_copy_count) {
+           auto& source = *static_cast<D3D12RenderTarget*>(texture_copy_source);
+           command_processor_.PushTransitionBarrier(
+               source.resource(), source.SetResourceState(D3D12_RESOURCE_STATE_COPY_SOURCE),
+@@ -1394,6 +1438,7 @@ bool D3D12RenderTargetCache::Resolve(const memory::Memory& memory, D3D12SharedMe
+         if (deferred_texture) {
+           writes.source_key = texture_copy_source->key();
+           writes.texture = deferred_texture;
++          writes.converted = converted;
+           AddDeferredResolve(writes, texture_cache);
+         }
+         written_address_out = resolve_info.copy_dest_extent_start;
+@@ -6005,6 +6050,47 @@ bool D3D12RenderTargetCache::MaterializeDeferredResolve(const DeferredResolve& r
+   const ui::d3d12::D3D12Provider& provider = command_processor_.GetD3D12Provider();
+   ID3D12Device* device = provider.GetDevice();
+ 
++  if (resolve.converted) {
++    // Without resolution scaling, the CPU writes the same memory: its data is newer.
++    if (!IsDrawResolutionScaled() &&
++        texture_cache.IsDeferredResolveTextureOutdated(resolve.texture)) {
++      return true;
++    }
++    D3D12_GPU_DESCRIPTOR_HANDLE converted_edram;
++    if (bindless_resources_used_) {
++      converted_edram = command_processor_.GetEdramUintPow2BindlessUAVHandlePair(2).second;
++    } else {
++      ui::d3d12::util::DescriptorCpuGpuHandlePair descriptor;
++      if (!command_processor_.RequestOneUseSingleViewDescriptors(1, &descriptor)) {
++        return false;
++      }
++      WriteEdramUintPow2UAVDescriptor(descriptor.first, 2);
++      converted_edram = descriptor.second;
++    }
++    const reg::RB_COPY_DEST_INFO& dest_info = resolve.copy_constants.dest_relative.dest_info;
++    D3D12TextureCache::ConvertedResolveDumpConstants constants;
++    constants.tile_size[0] = xenos::kEdramTileWidthSamples * draw_resolution_scale_x();
++    constants.tile_size[1] = xenos::kEdramTileHeightSamples * draw_resolution_scale_y();
++    constants.tiles[0] = resolve.dump_row_length_used;
++    constants.tiles[1] = resolve.dump_rows;
++    constants.base_tiles = resolve.dump_base;
++    constants.pitch_tiles = resolve.dump_pitch;
++    constants.exp_bias_factor = std::ldexp(1.0f, -int32_t(dest_info.copy_dest_exp_bias));
++    constants.flags =
++        GetConvertedResolveFlags(dest_info, resolve.source_key.GetColorFormat());
++    TransitionEdramBuffer(D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
++    if (!texture_cache.DumpConvertedResolveTexture(resolve.texture, converted_edram, constants)) {
++      return false;
++    }
++    // Not the render target's contents anymore.
++    for (uint32_t row = 0; row < resolve.dump_rows; ++row) {
++      SetEdramTilesDirty(resolve.dump_base + row * resolve.dump_pitch,
++                         resolve.dump_row_length_used, true);
++    }
++    MarkEdramBufferModified();
++    return DispatchResolveCopy(deferred_resolve_shared_memory_, texture_cache, resolve);
++  }
++
+   DumpPipelineKey pipeline_key;
+   pipeline_key.msaa_samples = xenos::MsaaSamples::k1X;
+   pipeline_key.resource_format = resolve.source_key.resource_format;
+diff --git a/src/graphics/d3d12/texture_cache.cpp b/src/graphics/d3d12/texture_cache.cpp
+index 6c2956a..6e219ce 100644
+--- a/src/graphics/d3d12/texture_cache.cpp
++++ b/src/graphics/d3d12/texture_cache.cpp
+@@ -37,11 +37,16 @@ REXCVAR_DEFINE_BOOL(float_resolve_copies, false, "GPU",
+                     "to textures (D3D12, always on with hdr_output)")
+     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+ 
++REXCVAR_DECLARE(bool, gw2_native_resolve);
++
+ namespace rex::graphics::d3d12 {
+ 
+ // Generated with `xb buildshaders`.
+ namespace shaders {
+ #include "../shaders/bytecode/d3d12_5_1/resolve_float_copy_cs.h"
++#include "../shaders/bytecode/d3d12_5_1/resolve_texture_copy_rgb10a2_cs.h"
++#include "../shaders/bytecode/d3d12_5_1/resolve_texture_copy_rgba16_cs.h"
++#include "../shaders/bytecode/d3d12_5_1/resolve_texture_to_edram_cs.h"
+ #include "../shaders/bytecode/d3d12_5_1/texture_load_128bpb_cs.h"
+ #include "../shaders/bytecode/d3d12_5_1/texture_load_128bpb_scaled_cs.h"
+ #include "../shaders/bytecode/d3d12_5_1/texture_load_16bpb_cs.h"
+@@ -612,6 +617,26 @@ bool D3D12TextureCache::Initialize() {
+     }
+   }
+ 
++  if (REXCVAR_GET(gw2_native_resolve)) {
++    *(converted_resolve_copy_pipelines_[0].ReleaseAndGetAddressOf()) =
++        ui::d3d12::util::CreateComputePipeline(device, shaders::resolve_texture_copy_rgb10a2_cs,
++                                               sizeof(shaders::resolve_texture_copy_rgb10a2_cs),
++                                               load_root_signature_.Get());
++    *(converted_resolve_copy_pipelines_[1].ReleaseAndGetAddressOf()) =
++        ui::d3d12::util::CreateComputePipeline(device, shaders::resolve_texture_copy_rgba16_cs,
++                                               sizeof(shaders::resolve_texture_copy_rgba16_cs),
++                                               load_root_signature_.Get());
++    if (converted_resolve_copy_pipelines_[0] && converted_resolve_copy_pipelines_[1]) {
++      // Created last: tells whether converting is available.
++      *(converted_resolve_dump_pipeline_.ReleaseAndGetAddressOf()) =
++          ui::d3d12::util::CreateComputePipeline(device, shaders::resolve_texture_to_edram_cs,
++                                                 sizeof(shaders::resolve_texture_to_edram_cs),
++                                                 load_root_signature_.Get());
++    }
++    REXGPU_INFO("D3D12TextureCache: converting resolves {}",
++                converted_resolve_dump_pipeline_ ? "enabled" : "unavailable");
++  }
++
+   srv_descriptor_cache_allocated_ = 0;
+ 
+   // Create a heap with null SRV descriptors, since it's faster to copy a
+@@ -1474,6 +1499,115 @@ uint32_t D3D12TextureCache::PrepareResolveTextureCopies(const draw_util::Resolve
+   return resolve_copy_texture_count_;
+ }
+ 
++uint32_t D3D12TextureCache::PrepareConvertedResolveTextureCopies(
++    const draw_util::ResolveTextureCopy& copy) {
++  Texture* found[kMaxResolveTextureCopies];
++  uint32_t found_count = FindResolveCopyTargets(copy, found, kMaxResolveTextureCopies);
++  resolve_copy_texture_count_ = 0;
++  for (uint32_t i = 0; i < found_count; ++i) {
++    if (static_cast<D3D12Texture*>(found[i])->resource()->GetDesc().Flags &
++        D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) {
++      resolve_copy_textures_[resolve_copy_texture_count_++] = found[i];
++    }
++  }
++  return resolve_copy_texture_count_;
++}
++
++bool D3D12TextureCache::PerformConvertedResolveTextureCopies(
++    const draw_util::ResolveTextureCopy& copy, D3D12_CPU_DESCRIPTOR_HANDLE source_srv,
++    uint32_t source_scale_quarters_x, uint32_t source_scale_quarters_y, float exp_bias_factor,
++    uint32_t flags) {
++  ID3D12Device* device = command_processor_.GetD3D12Provider().GetDevice();
++  constexpr D3D12_RESOURCE_STATES kReadState =
++      D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
++  bool is_rgba16 = copy.format == xenos::TextureFormat::k_16_16_16_16;
++  struct {
++    uint32_t size[2];
++    uint32_t fill[2];
++    uint32_t source_scale_quarters[2];
++    uint32_t dest_scale_x8[2];
++    float exp_bias_factor;
++    uint32_t flags;
++  } constants;
++  static_assert(sizeof(constants) <= sizeof(LoadConstants));
++  constants.fill[0] = copy.fill_x;
++  constants.fill[1] = copy.fill_y;
++  constants.source_scale_quarters[0] = source_scale_quarters_x;
++  constants.source_scale_quarters[1] = source_scale_quarters_y;
++  constants.dest_scale_x8[0] = draw_resolution_scale_x() << 3;
++  constants.dest_scale_x8[1] = draw_resolution_scale_y() << 3;
++  constants.exp_bias_factor = exp_bias_factor;
++  constants.flags = flags;
++  DeferredCommandList& command_list = command_processor_.GetDeferredCommandList();
++  for (uint32_t i = 0; i < resolve_copy_texture_count_; ++i) {
++    D3D12Texture& texture = *static_cast<D3D12Texture*>(resolve_copy_textures_[i]);
++    constants.size[0] = texture.key().GetWidth() * draw_resolution_scale_x();
++    constants.size[1] = texture.key().GetHeight() * draw_resolution_scale_y();
++    ui::d3d12::util::DescriptorCpuGpuHandlePair descriptors[2];
++    if (!command_processor_.RequestOneUseSingleViewDescriptors(2, descriptors)) {
++      return false;
++    }
++    device->CopyDescriptorsSimple(1, descriptors[0].first, source_srv,
++                                  D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
++    D3D12_UNORDERED_ACCESS_VIEW_DESC uav_desc = {};
++    uav_desc.Format = is_rgba16 ? DXGI_FORMAT_R16G16B16A16_UNORM : DXGI_FORMAT_R10G10B10A2_UNORM;
++    uav_desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
++    device->CreateUnorderedAccessView(texture.resource(), nullptr, &uav_desc,
++                                      descriptors[1].first);
++    command_processor_.PushTransitionBarrier(
++        texture.resource(), texture.SetResourceState(D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
++        D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
++    command_processor_.SetExternalPipeline(
++        converted_resolve_copy_pipelines_[size_t(is_rgba16)].Get());
++    command_list.D3DSetComputeRootSignature(load_root_signature_.Get());
++    command_list.D3DSetComputeRoot32BitConstants(0, sizeof(constants) / sizeof(uint32_t),
++                                                 &constants, 0);
++    command_list.D3DSetComputeRootDescriptorTable(1, descriptors[0].second);
++    command_list.D3DSetComputeRootDescriptorTable(2, descriptors[1].second);
++    command_processor_.SubmitBarriers();
++    command_list.D3DDispatch((constants.size[0] + 7) >> 3, (constants.size[1] + 7) >> 3, 1);
++    // Also orders the write with a next one.
++    command_processor_.PushTransitionBarrier(texture.resource(),
++                                             texture.SetResourceState(kReadState), kReadState);
++  }
++  for (uint32_t i = 0; i < resolve_copy_texture_count_; ++i) {
++    // The shader writes the component order of the memory.
++    EndResolveCopyIntoTexture(*resolve_copy_textures_[i], false);
++  }
++  resolve_copy_texture_count_ = 0;
++  return true;
++}
++
++bool D3D12TextureCache::DumpConvertedResolveTexture(
++    DeferredResolveTexture texture, D3D12_GPU_DESCRIPTOR_HANDLE edram_r32_uint_uav,
++    const ConvertedResolveDumpConstants& constants) {
++  static_assert(sizeof(constants) <= sizeof(LoadConstants));
++  ui::d3d12::util::DescriptorCpuGpuHandlePair descriptor_source;
++  if (!command_processor_.RequestOneUseSingleViewDescriptors(1, &descriptor_source)) {
++    return false;
++  }
++  bool is_rgba16 = static_cast<const Texture*>(texture)->key().format ==
++                   xenos::TextureFormat::k_16_16_16_16;
++  D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc = {};
++  srv_desc.Format = is_rgba16 ? DXGI_FORMAT_R16G16B16A16_UNORM : DXGI_FORMAT_R10G10B10A2_UNORM;
++  srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
++  srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
++  srv_desc.Texture2D.MipLevels = 1;
++  command_processor_.GetD3D12Provider().GetDevice()->CreateShaderResourceView(
++      UseTextureForComputeRead(texture), &srv_desc, descriptor_source.first);
++  DeferredCommandList& command_list = command_processor_.GetDeferredCommandList();
++  command_processor_.SetExternalPipeline(converted_resolve_dump_pipeline_.Get());
++  command_list.D3DSetComputeRootSignature(load_root_signature_.Get());
++  command_list.D3DSetComputeRoot32BitConstants(0, sizeof(constants) / sizeof(uint32_t), &constants,
++                                               0);
++  command_list.D3DSetComputeRootDescriptorTable(1, descriptor_source.second);
++  command_list.D3DSetComputeRootDescriptorTable(2, edram_r32_uint_uav);
++  command_processor_.SubmitBarriers();
++  command_list.D3DDispatch((constants.tile_size[0] * constants.tiles[0] + 7) >> 3,
++                           (constants.tile_size[1] * constants.tiles[1] + 7) >> 3, 1);
++  return true;
++}
++
+ ID3D12Resource* D3D12TextureCache::UseTextureForComputeRead(DeferredResolveTexture texture) {
+   auto& d3d12_texture =
+       *static_cast<D3D12Texture*>(static_cast<Texture*>(const_cast<void*>(texture)));
+@@ -1960,6 +2094,15 @@ std::unique_ptr<TextureCache::Texture> D3D12TextureCache::CreateTexture(TextureK
+   // Untiling through a buffer instead of using unordered access because copying
+   // is not done that often.
+   desc.Flags = D3D12_RESOURCE_FLAG_NONE;
++  // May be written by converting resolves.
++  if (converted_resolve_dump_pipeline_ && key.tiled && !key.mip_max_level &&
++      key.dimension == xenos::DataDimension::k2DOrStacked && !key.depth_or_array_size_minus_1 &&
++      ((key.format == xenos::TextureFormat::k_2_10_10_10 &&
++        desc.Format == DXGI_FORMAT_R10G10B10A2_TYPELESS) ||
++       (key.format == xenos::TextureFormat::k_16_16_16_16 &&
++        desc.Format == DXGI_FORMAT_R16G16B16A16_TYPELESS))) {
++    desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
++  }
+   const ui::d3d12::D3D12Provider& provider = command_processor_.GetD3D12Provider();
+   ID3D12Device* device = provider.GetDevice();
+   // Assuming untiling will be the next operation.
+diff --git a/src/graphics/shaders/bytecode/d3d12_5_1/resolve_texture_copy_rgb10a2_cs.h b/src/graphics/shaders/bytecode/d3d12_5_1/resolve_texture_copy_rgb10a2_cs.h
+new file mode 100644
+index 0000000..4fb358d
+--- /dev/null
++++ b/src/graphics/shaders/bytecode/d3d12_5_1/resolve_texture_copy_rgb10a2_cs.h
+@@ -0,0 +1,606 @@
++#if 0
++//
++// Generated by Microsoft (R) HLSL Shader Compiler 10.1
++//
++//
++// Buffer Definitions:
++//
++// cbuffer XeConstants
++// {
++//
++//   uint2 xe_size;                     // Offset:    0 Size:     8
++//   uint2 xe_fill;                     // Offset:    8 Size:     8
++//   uint2 xe_source_scale_quarters;    // Offset:   16 Size:     8
++//   uint2 xe_dest_scale_x8;            // Offset:   24 Size:     8
++//   float xe_exp_bias_factor;          // Offset:   32 Size:     4
++//   uint xe_flags;                     // Offset:   36 Size:     4
++//
++// }
++//
++//
++// Resource Bindings:
++//
++// Name                                 Type  Format         Dim      ID      HLSL Bind  Count
++// ------------------------------ ---------- ------- ----------- ------- -------------- ------
++// xe_source                         texture  float4          2d      T0             t0      1
++// xe_dest                               UAV  unorm4          2d      U0             u0      1
++// XeConstants                       cbuffer      NA          NA     CB0            cb0      1
++//
++//
++//
++// Input signature:
++//
++// Name                 Index   Mask Register SysValue  Format   Used
++// -------------------- ----- ------ -------- -------- ------- ------
++// no Input
++//
++// Output signature:
++//
++// Name                 Index   Mask Register SysValue  Format   Used
++// -------------------- ----- ------ -------- -------- ------- ------
++// no Output
++cs_5_1
++dcl_globalFlags refactoringAllowed
++dcl_constantbuffer CB0[0:0][3], immediateIndexed, space=0
++dcl_resource_texture2d (float,float,float,float) T0[0:0], space=0
++dcl_uav_typed_texture2d (unorm,unorm,unorm,unorm) U0[0:0], space=0
++dcl_input vThreadID.xy
++dcl_temps 5
++dcl_thread_group 8, 8, 1
++uge r0.xy, vThreadID.xyxx, CB0[0][0].xyxx
++or r0.x, r0.y, r0.x
++if_nz r0.x
++  ret
++endif
++umax r0.xy, vThreadID.xyxx, CB0[0][0].zwzz
++bfi r0.xy, l(31, 31, 0, 0), l(1, 1, 0, 0), r0.xyxx, l(1, 1, 0, 0)
++imul null, r0.xy, r0.xyxx, CB0[0][1].xyxx
++udiv r0.xy, null, r0.xyxx, CB0[0][1].zwzz
++mov r0.zw, l(0,0,0,0)
++ld r0.xyzw, r0.xyzw, T0[0].xzyw
++and r1.xy, CB0[0][2].yyyy, l(2, 1, 0, 0)
++if_nz r1.x
++  lt r2.xyzw, l(0.000000, 0.000000, 0.000000, 0.000000), r0.xzyw
++  min r3.xyzw, r0.xzyw, l(31.875000, 31.875000, 31.875000, 1.000000)
++  and r2.xyzw, r2.xyzw, r3.xyzw
++  ult r1.xzw, r2.xxyz, l(0x3e800000, 0, 0x3e800000, 0x3e800000)
++  bfi r3.xyz, l(23, 23, 23, 0), l(0, 0, 0, 0), r2.xyzx, l(0x00800000, 0x00800000, 0x00800000, 0)
++  ushr r4.xyz, r2.xyzx, l(23, 23, 23, 0)
++  iadd r4.xyz, -r4.xyzx, l(125, 125, 125, 0)
++  umin r4.xyz, r4.xyzx, l(24, 24, 24, 0)
++  ushr r3.xyz, r3.xyzx, r4.xyzx
++  iadd r2.xyz, r2.xyzx, l(0xc2000000, 0xc2000000, 0xc2000000, 0)
++  movc r1.xzw, r1.xxzw, r3.xxyz, r2.xxyz
++  iadd r2.xyz, r1.xzwx, l(0x00007fff, 0x00007fff, 0x00007fff, 0)
++  ubfe r1.xzw, l(1, 0, 1, 1), l(16, 0, 16, 16), r1.xxzw
++  iadd r1.xzw, r1.xxzw, r2.xxyz
++  ubfe r3.xyzw, l(3, 7, 3, 7), l(23, 16, 23, 16), r1.xxzz
++  utof r1.xz, r3.yywy
++  mul r2.xy, r1.xzxx, l(0.001953, 0.001953, 0.000000, 0.000000)
++  add r1.xz, r1.xxzx, l(128.000000, 0.000000, 128.000000, 0.000000)
++  ishl r3.yw, r3.xxxz, l(0, 23, 0, 23)
++  iadd r3.yw, r3.yyyw, l(0, 0x3a800000, 0, 0x3a800000)
++  mul r1.xz, r1.xxzx, r3.yywy
++  movc r0.xz, r3.xxzx, r1.xxzx, r2.xxyx
++  ubfe r1.xz, l(3, 0, 7, 0), l(23, 0, 16, 0), r1.wwww
++  utof r1.z, r1.z
++  mul r1.w, r1.z, l(0.001953)
++  add r1.z, r1.z, l(128.000000)
++  ishl r2.x, r1.x, l(23)
++  iadd r2.x, r2.x, l(0x3a800000)
++  mul r1.z, r1.z, r2.x
++  movc r0.y, r1.x, r1.z, r1.w
++  mad r1.x, r2.w, l(3.000000), l(0.500000)
++  round_ni r1.x, r1.x
++  mul r0.w, r1.x, l(0.333333)
++endif
++if_nz r1.y
++  mov r0.xy, r0.yxyy
++endif
++mul_sat r0.xyzw, r0.xzyw, CB0[0][2].xxxx
++mad r0.xyzw, r0.xyzw, l(1023.000000, 1023.000000, 1023.000000, 3.000000), l(0.500000, 0.500000, 0.500000, 0.500000)
++round_ni r0.xyzw, r0.xyzw
++mul r0.xyzw, r0.xyzw, l(0.000978, 0.000978, 0.000978, 0.333333)
++store_uav_typed U0[0].xyzw, vThreadID.xyyy, r0.xyzw
++ret
++// Approximately 56 instruction slots used
++#endif
++
++const BYTE resolve_texture_copy_rgb10a2_cs[] =
++{
++     68,  88,  66,  67, 144,   1,
++     58,  82,  97,  45, 199, 189,
++     43, 253,  82, 249,  33, 213,
++    203,  21,   1,   0,   0,   0,
++    152,  11,   0,   0,   5,   0,
++      0,   0,  52,   0,   0,   0,
++     24,   3,   0,   0,  40,   3,
++      0,   0,  56,   3,   0,   0,
++    252,  10,   0,   0,  82,  68,
++     69,  70, 220,   2,   0,   0,
++      1,   0,   0,   0, 212,   0,
++      0,   0,   3,   0,   0,   0,
++     60,   0,   0,   0,   1,   5,
++     83,  67,   0, 133,   0,   0,
++    180,   2,   0,   0,  19,  19,
++     68,  37,  60,   0,   0,   0,
++     24,   0,   0,   0,  40,   0,
++      0,   0,  40,   0,   0,   0,
++     36,   0,   0,   0,  12,   0,
++      0,   0,   0,   0,   0,   0,
++    180,   0,   0,   0,   2,   0,
++      0,   0,   5,   0,   0,   0,
++      4,   0,   0,   0, 255, 255,
++    255, 255,   0,   0,   0,   0,
++      1,   0,   0,   0,  12,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0, 190,   0,
++      0,   0,   4,   0,   0,   0,
++      1,   0,   0,   0,   4,   0,
++      0,   0, 255, 255, 255, 255,
++      0,   0,   0,   0,   1,   0,
++      0,   0,  12,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0, 198,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   1,   0,   0,   0,
++      1,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++    120, 101,  95, 115, 111, 117,
++    114,  99, 101,   0, 120, 101,
++     95, 100, 101, 115, 116,   0,
++     88, 101,  67, 111, 110, 115,
++    116,  97, 110, 116, 115,   0,
++    171, 171, 198,   0,   0,   0,
++      6,   0,   0,   0, 236,   0,
++      0,   0,  48,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0, 220,   1,   0,   0,
++      0,   0,   0,   0,   8,   0,
++      0,   0,   2,   0,   0,   0,
++    236,   1,   0,   0,   0,   0,
++      0,   0, 255, 255, 255, 255,
++      0,   0,   0,   0, 255, 255,
++    255, 255,   0,   0,   0,   0,
++     16,   2,   0,   0,   8,   0,
++      0,   0,   8,   0,   0,   0,
++      2,   0,   0,   0, 236,   1,
++      0,   0,   0,   0,   0,   0,
++    255, 255, 255, 255,   0,   0,
++      0,   0, 255, 255, 255, 255,
++      0,   0,   0,   0,  24,   2,
++      0,   0,  16,   0,   0,   0,
++      8,   0,   0,   0,   2,   0,
++      0,   0, 236,   1,   0,   0,
++      0,   0,   0,   0, 255, 255,
++    255, 255,   0,   0,   0,   0,
++    255, 255, 255, 255,   0,   0,
++      0,   0,  49,   2,   0,   0,
++     24,   0,   0,   0,   8,   0,
++      0,   0,   2,   0,   0,   0,
++    236,   1,   0,   0,   0,   0,
++      0,   0, 255, 255, 255, 255,
++      0,   0,   0,   0, 255, 255,
++    255, 255,   0,   0,   0,   0,
++     66,   2,   0,   0,  32,   0,
++      0,   0,   4,   0,   0,   0,
++      2,   0,   0,   0,  92,   2,
++      0,   0,   0,   0,   0,   0,
++    255, 255, 255, 255,   0,   0,
++      0,   0, 255, 255, 255, 255,
++      0,   0,   0,   0, 128,   2,
++      0,   0,  36,   0,   0,   0,
++      4,   0,   0,   0,   2,   0,
++      0,   0, 144,   2,   0,   0,
++      0,   0,   0,   0, 255, 255,
++    255, 255,   0,   0,   0,   0,
++    255, 255, 255, 255,   0,   0,
++      0,   0, 120, 101,  95, 115,
++    105, 122, 101,   0, 117, 105,
++    110, 116,  50,   0, 171, 171,
++      1,   0,  19,   0,   1,   0,
++      2,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0, 228,   1,   0,   0,
++    120, 101,  95, 102, 105, 108,
++    108,   0, 120, 101,  95, 115,
++    111, 117, 114,  99, 101,  95,
++    115,  99,  97, 108, 101,  95,
++    113, 117,  97, 114, 116, 101,
++    114, 115,   0, 120, 101,  95,
++    100, 101, 115, 116,  95, 115,
++     99,  97, 108, 101,  95, 120,
++     56,   0, 120, 101,  95, 101,
++    120, 112,  95,  98, 105,  97,
++    115,  95, 102,  97,  99, 116,
++    111, 114,   0, 102, 108, 111,
++     97, 116,   0, 171,   0,   0,
++      3,   0,   1,   0,   1,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++     85,   2,   0,   0, 120, 101,
++     95, 102, 108,  97, 103, 115,
++      0, 100, 119, 111, 114, 100,
++      0, 171,   0,   0,  19,   0,
++      1,   0,   1,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0, 137,   2,
++      0,   0,  77, 105,  99, 114,
++    111, 115, 111, 102, 116,  32,
++     40,  82,  41,  32,  72,  76,
++     83,  76,  32,  83, 104,  97,
++    100, 101, 114,  32,  67, 111,
++    109, 112, 105, 108, 101, 114,
++     32,  49,  48,  46,  49,   0,
++     73,  83,  71,  78,   8,   0,
++      0,   0,   0,   0,   0,   0,
++      8,   0,   0,   0,  79,  83,
++     71,  78,   8,   0,   0,   0,
++      0,   0,   0,   0,   8,   0,
++      0,   0,  83,  72,  69,  88,
++    188,   7,   0,   0,  81,   0,
++      5,   0, 239,   1,   0,   0,
++    106,   8,   0,   1,  89,   0,
++      0,   7,  70, 142,  48,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      3,   0,   0,   0,   0,   0,
++      0,   0,  88,  24,   0,   7,
++     70, 126,  48,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,  85,  85,
++      0,   0,   0,   0,   0,   0,
++    156,  24,   0,   7,  70, 238,
++     49,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,  17,  17,   0,   0,
++      0,   0,   0,   0,  95,   0,
++      0,   2,  50,   0,   2,   0,
++    104,   0,   0,   2,   5,   0,
++      0,   0, 155,   0,   0,   4,
++      8,   0,   0,   0,   8,   0,
++      0,   0,   1,   0,   0,   0,
++     80,   0,   0,   8,  50,   0,
++     16,   0,   0,   0,   0,   0,
++     70,   0,   2,   0,  70, 128,
++     48,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,  60,   0,   0,   7,
++     18,   0,  16,   0,   0,   0,
++      0,   0,  26,   0,  16,   0,
++      0,   0,   0,   0,  10,   0,
++     16,   0,   0,   0,   0,   0,
++     31,   0,   4,   3,  10,   0,
++     16,   0,   0,   0,   0,   0,
++     62,   0,   0,   1,  21,   0,
++      0,   1,  83,   0,   0,   8,
++     50,   0,  16,   0,   0,   0,
++      0,   0,  70,   0,   2,   0,
++    230, 138,  48,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0, 140,   0,
++      0,  20,  50,   0,  16,   0,
++      0,   0,   0,   0,   2,  64,
++      0,   0,  31,   0,   0,   0,
++     31,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      2,  64,   0,   0,   1,   0,
++      0,   0,   1,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,  70,   0,  16,   0,
++      0,   0,   0,   0,   2,  64,
++      0,   0,   1,   0,   0,   0,
++      1,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++     38,   0,   0,  10,   0, 208,
++      0,   0,  50,   0,  16,   0,
++      0,   0,   0,   0,  70,   0,
++     16,   0,   0,   0,   0,   0,
++     70, 128,  48,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      1,   0,   0,   0,  78,   0,
++      0,  10,  50,   0,  16,   0,
++      0,   0,   0,   0,   0, 208,
++      0,   0,  70,   0,  16,   0,
++      0,   0,   0,   0, 230, 138,
++     48,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   1,   0,
++      0,   0,  54,   0,   0,   8,
++    194,   0,  16,   0,   0,   0,
++      0,   0,   2,  64,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,  45,   0,
++      0,   8, 242,   0,  16,   0,
++      0,   0,   0,   0,  70,  14,
++     16,   0,   0,   0,   0,   0,
++    134, 125,  32,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      1,   0,   0,  12,  50,   0,
++     16,   0,   1,   0,   0,   0,
++     86, 133,  48,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      2,   0,   0,   0,   2,  64,
++      0,   0,   2,   0,   0,   0,
++      1,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++     31,   0,   4,   3,  10,   0,
++     16,   0,   1,   0,   0,   0,
++     49,   0,   0,  10, 242,   0,
++     16,   0,   2,   0,   0,   0,
++      2,  64,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0, 134,  13,  16,   0,
++      0,   0,   0,   0,  51,   0,
++      0,  10, 242,   0,  16,   0,
++      3,   0,   0,   0, 134,  13,
++     16,   0,   0,   0,   0,   0,
++      2,  64,   0,   0,   0,   0,
++    255,  65,   0,   0, 255,  65,
++      0,   0, 255,  65,   0,   0,
++    128,  63,   1,   0,   0,   7,
++    242,   0,  16,   0,   2,   0,
++      0,   0,  70,  14,  16,   0,
++      2,   0,   0,   0,  70,  14,
++     16,   0,   3,   0,   0,   0,
++     79,   0,   0,  10, 210,   0,
++     16,   0,   1,   0,   0,   0,
++      6,   9,  16,   0,   2,   0,
++      0,   0,   2,  64,   0,   0,
++      0,   0, 128,  62,   0,   0,
++      0,   0,   0,   0, 128,  62,
++      0,   0, 128,  62, 140,   0,
++      0,  20, 114,   0,  16,   0,
++      3,   0,   0,   0,   2,  64,
++      0,   0,  23,   0,   0,   0,
++     23,   0,   0,   0,  23,   0,
++      0,   0,   0,   0,   0,   0,
++      2,  64,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,  70,   2,  16,   0,
++      2,   0,   0,   0,   2,  64,
++      0,   0,   0,   0, 128,   0,
++      0,   0, 128,   0,   0,   0,
++    128,   0,   0,   0,   0,   0,
++     85,   0,   0,  10, 114,   0,
++     16,   0,   4,   0,   0,   0,
++     70,   2,  16,   0,   2,   0,
++      0,   0,   2,  64,   0,   0,
++     23,   0,   0,   0,  23,   0,
++      0,   0,  23,   0,   0,   0,
++      0,   0,   0,   0,  30,   0,
++      0,  11, 114,   0,  16,   0,
++      4,   0,   0,   0,  70,   2,
++     16, 128,  65,   0,   0,   0,
++      4,   0,   0,   0,   2,  64,
++      0,   0, 125,   0,   0,   0,
++    125,   0,   0,   0, 125,   0,
++      0,   0,   0,   0,   0,   0,
++     84,   0,   0,  10, 114,   0,
++     16,   0,   4,   0,   0,   0,
++     70,   2,  16,   0,   4,   0,
++      0,   0,   2,  64,   0,   0,
++     24,   0,   0,   0,  24,   0,
++      0,   0,  24,   0,   0,   0,
++      0,   0,   0,   0,  85,   0,
++      0,   7, 114,   0,  16,   0,
++      3,   0,   0,   0,  70,   2,
++     16,   0,   3,   0,   0,   0,
++     70,   2,  16,   0,   4,   0,
++      0,   0,  30,   0,   0,  10,
++    114,   0,  16,   0,   2,   0,
++      0,   0,  70,   2,  16,   0,
++      2,   0,   0,   0,   2,  64,
++      0,   0,   0,   0,   0, 194,
++      0,   0,   0, 194,   0,   0,
++      0, 194,   0,   0,   0,   0,
++     55,   0,   0,   9, 210,   0,
++     16,   0,   1,   0,   0,   0,
++      6,  14,  16,   0,   1,   0,
++      0,   0,   6,   9,  16,   0,
++      3,   0,   0,   0,   6,   9,
++     16,   0,   2,   0,   0,   0,
++     30,   0,   0,  10, 114,   0,
++     16,   0,   2,   0,   0,   0,
++    134,   3,  16,   0,   1,   0,
++      0,   0,   2,  64,   0,   0,
++    255, 127,   0,   0, 255, 127,
++      0,   0, 255, 127,   0,   0,
++      0,   0,   0,   0, 138,   0,
++      0,  15, 210,   0,  16,   0,
++      1,   0,   0,   0,   2,  64,
++      0,   0,   1,   0,   0,   0,
++      0,   0,   0,   0,   1,   0,
++      0,   0,   1,   0,   0,   0,
++      2,  64,   0,   0,  16,   0,
++      0,   0,   0,   0,   0,   0,
++     16,   0,   0,   0,  16,   0,
++      0,   0,   6,  14,  16,   0,
++      1,   0,   0,   0,  30,   0,
++      0,   7, 210,   0,  16,   0,
++      1,   0,   0,   0,   6,  14,
++     16,   0,   1,   0,   0,   0,
++      6,   9,  16,   0,   2,   0,
++      0,   0, 138,   0,   0,  15,
++    242,   0,  16,   0,   3,   0,
++      0,   0,   2,  64,   0,   0,
++      3,   0,   0,   0,   7,   0,
++      0,   0,   3,   0,   0,   0,
++      7,   0,   0,   0,   2,  64,
++      0,   0,  23,   0,   0,   0,
++     16,   0,   0,   0,  23,   0,
++      0,   0,  16,   0,   0,   0,
++      6,  10,  16,   0,   1,   0,
++      0,   0,  86,   0,   0,   5,
++     82,   0,  16,   0,   1,   0,
++      0,   0,  86,   7,  16,   0,
++      3,   0,   0,   0,  56,   0,
++      0,  10,  50,   0,  16,   0,
++      2,   0,   0,   0, 134,   0,
++     16,   0,   1,   0,   0,   0,
++      2,  64,   0,   0,   0,   0,
++      0,  59,   0,   0,   0,  59,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,  10,
++     82,   0,  16,   0,   1,   0,
++      0,   0,   6,   2,  16,   0,
++      1,   0,   0,   0,   2,  64,
++      0,   0,   0,   0,   0,  67,
++      0,   0,   0,   0,   0,   0,
++      0,  67,   0,   0,   0,   0,
++     41,   0,   0,  10, 162,   0,
++     16,   0,   3,   0,   0,   0,
++      6,   8,  16,   0,   3,   0,
++      0,   0,   2,  64,   0,   0,
++      0,   0,   0,   0,  23,   0,
++      0,   0,   0,   0,   0,   0,
++     23,   0,   0,   0,  30,   0,
++      0,  10, 162,   0,  16,   0,
++      3,   0,   0,   0,  86,  13,
++     16,   0,   3,   0,   0,   0,
++      2,  64,   0,   0,   0,   0,
++      0,   0,   0,   0, 128,  58,
++      0,   0,   0,   0,   0,   0,
++    128,  58,  56,   0,   0,   7,
++     82,   0,  16,   0,   1,   0,
++      0,   0,   6,   2,  16,   0,
++      1,   0,   0,   0,  86,   7,
++     16,   0,   3,   0,   0,   0,
++     55,   0,   0,   9,  82,   0,
++     16,   0,   0,   0,   0,   0,
++      6,   2,  16,   0,   3,   0,
++      0,   0,   6,   2,  16,   0,
++      1,   0,   0,   0,   6,   1,
++     16,   0,   2,   0,   0,   0,
++    138,   0,   0,  15,  82,   0,
++     16,   0,   1,   0,   0,   0,
++      2,  64,   0,   0,   3,   0,
++      0,   0,   0,   0,   0,   0,
++      7,   0,   0,   0,   0,   0,
++      0,   0,   2,  64,   0,   0,
++     23,   0,   0,   0,   0,   0,
++      0,   0,  16,   0,   0,   0,
++      0,   0,   0,   0, 246,  15,
++     16,   0,   1,   0,   0,   0,
++     86,   0,   0,   5,  66,   0,
++     16,   0,   1,   0,   0,   0,
++     42,   0,  16,   0,   1,   0,
++      0,   0,  56,   0,   0,   7,
++    130,   0,  16,   0,   1,   0,
++      0,   0,  42,   0,  16,   0,
++      1,   0,   0,   0,   1,  64,
++      0,   0,   0,   0,   0,  59,
++      0,   0,   0,   7,  66,   0,
++     16,   0,   1,   0,   0,   0,
++     42,   0,  16,   0,   1,   0,
++      0,   0,   1,  64,   0,   0,
++      0,   0,   0,  67,  41,   0,
++      0,   7,  18,   0,  16,   0,
++      2,   0,   0,   0,  10,   0,
++     16,   0,   1,   0,   0,   0,
++      1,  64,   0,   0,  23,   0,
++      0,   0,  30,   0,   0,   7,
++     18,   0,  16,   0,   2,   0,
++      0,   0,  10,   0,  16,   0,
++      2,   0,   0,   0,   1,  64,
++      0,   0,   0,   0, 128,  58,
++     56,   0,   0,   7,  66,   0,
++     16,   0,   1,   0,   0,   0,
++     42,   0,  16,   0,   1,   0,
++      0,   0,  10,   0,  16,   0,
++      2,   0,   0,   0,  55,   0,
++      0,   9,  34,   0,  16,   0,
++      0,   0,   0,   0,  10,   0,
++     16,   0,   1,   0,   0,   0,
++     42,   0,  16,   0,   1,   0,
++      0,   0,  58,   0,  16,   0,
++      1,   0,   0,   0,  50,   0,
++      0,   9,  18,   0,  16,   0,
++      1,   0,   0,   0,  58,   0,
++     16,   0,   2,   0,   0,   0,
++      1,  64,   0,   0,   0,   0,
++     64,  64,   1,  64,   0,   0,
++      0,   0,   0,  63,  65,   0,
++      0,   5,  18,   0,  16,   0,
++      1,   0,   0,   0,  10,   0,
++     16,   0,   1,   0,   0,   0,
++     56,   0,   0,   7, 130,   0,
++     16,   0,   0,   0,   0,   0,
++     10,   0,  16,   0,   1,   0,
++      0,   0,   1,  64,   0,   0,
++    171, 170, 170,  62,  21,   0,
++      0,   1,  31,   0,   4,   3,
++     26,   0,  16,   0,   1,   0,
++      0,   0,  54,   0,   0,   5,
++     50,   0,  16,   0,   0,   0,
++      0,   0,  22,   5,  16,   0,
++      0,   0,   0,   0,  21,   0,
++      0,   1,  56,  32,   0,   9,
++    242,   0,  16,   0,   0,   0,
++      0,   0, 134,  13,  16,   0,
++      0,   0,   0,   0,   6, 128,
++     48,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   2,   0,
++      0,   0,  50,   0,   0,  15,
++    242,   0,  16,   0,   0,   0,
++      0,   0,  70,  14,  16,   0,
++      0,   0,   0,   0,   2,  64,
++      0,   0,   0, 192, 127,  68,
++      0, 192, 127,  68,   0, 192,
++    127,  68,   0,   0,  64,  64,
++      2,  64,   0,   0,   0,   0,
++      0,  63,   0,   0,   0,  63,
++      0,   0,   0,  63,   0,   0,
++      0,  63,  65,   0,   0,   5,
++    242,   0,  16,   0,   0,   0,
++      0,   0,  70,  14,  16,   0,
++      0,   0,   0,   0,  56,   0,
++      0,  10, 242,   0,  16,   0,
++      0,   0,   0,   0,  70,  14,
++     16,   0,   0,   0,   0,   0,
++      2,  64,   0,   0,   8,  32,
++    128,  58,   8,  32, 128,  58,
++      8,  32, 128,  58, 171, 170,
++    170,  62, 164,   0,   0,   7,
++    242, 224,  33,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++     70,   5,   2,   0,  70,  14,
++     16,   0,   0,   0,   0,   0,
++     62,   0,   0,   1,  83,  84,
++     65,  84, 148,   0,   0,   0,
++     56,   0,   0,   0,   5,   0,
++      0,   0,   0,   0,   0,   0,
++      1,   0,   0,   0,  15,   0,
++      0,   0,   9,   0,   0,   0,
++     10,   0,   0,   0,   2,   0,
++      0,   0,   3,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      1,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   2,   0,
++      0,   0,   3,   0,   0,   0,
++      4,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      1,   0,   0,   0
++};
+diff --git a/src/graphics/shaders/bytecode/d3d12_5_1/resolve_texture_copy_rgba16_cs.h b/src/graphics/shaders/bytecode/d3d12_5_1/resolve_texture_copy_rgba16_cs.h
+new file mode 100644
+index 0000000..3bd65d6
+--- /dev/null
++++ b/src/graphics/shaders/bytecode/d3d12_5_1/resolve_texture_copy_rgba16_cs.h
+@@ -0,0 +1,606 @@
++#if 0
++//
++// Generated by Microsoft (R) HLSL Shader Compiler 10.1
++//
++//
++// Buffer Definitions:
++//
++// cbuffer XeConstants
++// {
++//
++//   uint2 xe_size;                     // Offset:    0 Size:     8
++//   uint2 xe_fill;                     // Offset:    8 Size:     8
++//   uint2 xe_source_scale_quarters;    // Offset:   16 Size:     8
++//   uint2 xe_dest_scale_x8;            // Offset:   24 Size:     8
++//   float xe_exp_bias_factor;          // Offset:   32 Size:     4
++//   uint xe_flags;                     // Offset:   36 Size:     4
++//
++// }
++//
++//
++// Resource Bindings:
++//
++// Name                                 Type  Format         Dim      ID      HLSL Bind  Count
++// ------------------------------ ---------- ------- ----------- ------- -------------- ------
++// xe_source                         texture  float4          2d      T0             t0      1
++// xe_dest                               UAV  unorm4          2d      U0             u0      1
++// XeConstants                       cbuffer      NA          NA     CB0            cb0      1
++//
++//
++//
++// Input signature:
++//
++// Name                 Index   Mask Register SysValue  Format   Used
++// -------------------- ----- ------ -------- -------- ------- ------
++// no Input
++//
++// Output signature:
++//
++// Name                 Index   Mask Register SysValue  Format   Used
++// -------------------- ----- ------ -------- -------- ------- ------
++// no Output
++cs_5_1
++dcl_globalFlags refactoringAllowed
++dcl_constantbuffer CB0[0:0][3], immediateIndexed, space=0
++dcl_resource_texture2d (float,float,float,float) T0[0:0], space=0
++dcl_uav_typed_texture2d (unorm,unorm,unorm,unorm) U0[0:0], space=0
++dcl_input vThreadID.xy
++dcl_temps 5
++dcl_thread_group 8, 8, 1
++uge r0.xy, vThreadID.xyxx, CB0[0][0].xyxx
++or r0.x, r0.y, r0.x
++if_nz r0.x
++  ret
++endif
++umax r0.xy, vThreadID.xyxx, CB0[0][0].zwzz
++bfi r0.xy, l(31, 31, 0, 0), l(1, 1, 0, 0), r0.xyxx, l(1, 1, 0, 0)
++imul null, r0.xy, r0.xyxx, CB0[0][1].xyxx
++udiv r0.xy, null, r0.xyxx, CB0[0][1].zwzz
++mov r0.zw, l(0,0,0,0)
++ld r0.xyzw, r0.xyzw, T0[0].xzyw
++and r1.xy, CB0[0][2].yyyy, l(2, 1, 0, 0)
++if_nz r1.x
++  lt r2.xyzw, l(0.000000, 0.000000, 0.000000, 0.000000), r0.xzyw
++  min r3.xyzw, r0.xzyw, l(31.875000, 31.875000, 31.875000, 1.000000)
++  and r2.xyzw, r2.xyzw, r3.xyzw
++  ult r1.xzw, r2.xxyz, l(0x3e800000, 0, 0x3e800000, 0x3e800000)
++  bfi r3.xyz, l(23, 23, 23, 0), l(0, 0, 0, 0), r2.xyzx, l(0x00800000, 0x00800000, 0x00800000, 0)
++  ushr r4.xyz, r2.xyzx, l(23, 23, 23, 0)
++  iadd r4.xyz, -r4.xyzx, l(125, 125, 125, 0)
++  umin r4.xyz, r4.xyzx, l(24, 24, 24, 0)
++  ushr r3.xyz, r3.xyzx, r4.xyzx
++  iadd r2.xyz, r2.xyzx, l(0xc2000000, 0xc2000000, 0xc2000000, 0)
++  movc r1.xzw, r1.xxzw, r3.xxyz, r2.xxyz
++  iadd r2.xyz, r1.xzwx, l(0x00007fff, 0x00007fff, 0x00007fff, 0)
++  ubfe r1.xzw, l(1, 0, 1, 1), l(16, 0, 16, 16), r1.xxzw
++  iadd r1.xzw, r1.xxzw, r2.xxyz
++  ubfe r3.xyzw, l(3, 7, 3, 7), l(23, 16, 23, 16), r1.xxzz
++  utof r1.xz, r3.yywy
++  mul r2.xy, r1.xzxx, l(0.001953, 0.001953, 0.000000, 0.000000)
++  add r1.xz, r1.xxzx, l(128.000000, 0.000000, 128.000000, 0.000000)
++  ishl r3.yw, r3.xxxz, l(0, 23, 0, 23)
++  iadd r3.yw, r3.yyyw, l(0, 0x3a800000, 0, 0x3a800000)
++  mul r1.xz, r1.xxzx, r3.yywy
++  movc r0.xz, r3.xxzx, r1.xxzx, r2.xxyx
++  ubfe r1.xz, l(3, 0, 7, 0), l(23, 0, 16, 0), r1.wwww
++  utof r1.z, r1.z
++  mul r1.w, r1.z, l(0.001953)
++  add r1.z, r1.z, l(128.000000)
++  ishl r2.x, r1.x, l(23)
++  iadd r2.x, r2.x, l(0x3a800000)
++  mul r1.z, r1.z, r2.x
++  movc r0.y, r1.x, r1.z, r1.w
++  mad r1.x, r2.w, l(3.000000), l(0.500000)
++  round_ni r1.x, r1.x
++  mul r0.w, r1.x, l(0.333333)
++endif
++if_nz r1.y
++  mov r0.xy, r0.yxyy
++endif
++mul_sat r0.xyzw, r0.xzyw, CB0[0][2].xxxx
++mad r0.xyzw, r0.xyzw, l(65535.000000, 65535.000000, 65535.000000, 65535.000000), l(0.500000, 0.500000, 0.500000, 0.500000)
++round_ni r0.xyzw, r0.xyzw
++mul r0.xyzw, r0.xyzw, l(0.000015, 0.000015, 0.000015, 0.000015)
++store_uav_typed U0[0].xyzw, vThreadID.xyyy, r0.xyzw
++ret
++// Approximately 56 instruction slots used
++#endif
++
++const BYTE resolve_texture_copy_rgba16_cs[] =
++{
++     68,  88,  66,  67, 212, 146,
++     69,  69, 219, 242,  72, 207,
++    201,  65, 181,  52, 141, 210,
++     61, 134,   1,   0,   0,   0,
++    152,  11,   0,   0,   5,   0,
++      0,   0,  52,   0,   0,   0,
++     24,   3,   0,   0,  40,   3,
++      0,   0,  56,   3,   0,   0,
++    252,  10,   0,   0,  82,  68,
++     69,  70, 220,   2,   0,   0,
++      1,   0,   0,   0, 212,   0,
++      0,   0,   3,   0,   0,   0,
++     60,   0,   0,   0,   1,   5,
++     83,  67,   0, 133,   0,   0,
++    180,   2,   0,   0,  19,  19,
++     68,  37,  60,   0,   0,   0,
++     24,   0,   0,   0,  40,   0,
++      0,   0,  40,   0,   0,   0,
++     36,   0,   0,   0,  12,   0,
++      0,   0,   0,   0,   0,   0,
++    180,   0,   0,   0,   2,   0,
++      0,   0,   5,   0,   0,   0,
++      4,   0,   0,   0, 255, 255,
++    255, 255,   0,   0,   0,   0,
++      1,   0,   0,   0,  12,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0, 190,   0,
++      0,   0,   4,   0,   0,   0,
++      1,   0,   0,   0,   4,   0,
++      0,   0, 255, 255, 255, 255,
++      0,   0,   0,   0,   1,   0,
++      0,   0,  12,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0, 198,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   1,   0,   0,   0,
++      1,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++    120, 101,  95, 115, 111, 117,
++    114,  99, 101,   0, 120, 101,
++     95, 100, 101, 115, 116,   0,
++     88, 101,  67, 111, 110, 115,
++    116,  97, 110, 116, 115,   0,
++    171, 171, 198,   0,   0,   0,
++      6,   0,   0,   0, 236,   0,
++      0,   0,  48,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0, 220,   1,   0,   0,
++      0,   0,   0,   0,   8,   0,
++      0,   0,   2,   0,   0,   0,
++    236,   1,   0,   0,   0,   0,
++      0,   0, 255, 255, 255, 255,
++      0,   0,   0,   0, 255, 255,
++    255, 255,   0,   0,   0,   0,
++     16,   2,   0,   0,   8,   0,
++      0,   0,   8,   0,   0,   0,
++      2,   0,   0,   0, 236,   1,
++      0,   0,   0,   0,   0,   0,
++    255, 255, 255, 255,   0,   0,
++      0,   0, 255, 255, 255, 255,
++      0,   0,   0,   0,  24,   2,
++      0,   0,  16,   0,   0,   0,
++      8,   0,   0,   0,   2,   0,
++      0,   0, 236,   1,   0,   0,
++      0,   0,   0,   0, 255, 255,
++    255, 255,   0,   0,   0,   0,
++    255, 255, 255, 255,   0,   0,
++      0,   0,  49,   2,   0,   0,
++     24,   0,   0,   0,   8,   0,
++      0,   0,   2,   0,   0,   0,
++    236,   1,   0,   0,   0,   0,
++      0,   0, 255, 255, 255, 255,
++      0,   0,   0,   0, 255, 255,
++    255, 255,   0,   0,   0,   0,
++     66,   2,   0,   0,  32,   0,
++      0,   0,   4,   0,   0,   0,
++      2,   0,   0,   0,  92,   2,
++      0,   0,   0,   0,   0,   0,
++    255, 255, 255, 255,   0,   0,
++      0,   0, 255, 255, 255, 255,
++      0,   0,   0,   0, 128,   2,
++      0,   0,  36,   0,   0,   0,
++      4,   0,   0,   0,   2,   0,
++      0,   0, 144,   2,   0,   0,
++      0,   0,   0,   0, 255, 255,
++    255, 255,   0,   0,   0,   0,
++    255, 255, 255, 255,   0,   0,
++      0,   0, 120, 101,  95, 115,
++    105, 122, 101,   0, 117, 105,
++    110, 116,  50,   0, 171, 171,
++      1,   0,  19,   0,   1,   0,
++      2,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0, 228,   1,   0,   0,
++    120, 101,  95, 102, 105, 108,
++    108,   0, 120, 101,  95, 115,
++    111, 117, 114,  99, 101,  95,
++    115,  99,  97, 108, 101,  95,
++    113, 117,  97, 114, 116, 101,
++    114, 115,   0, 120, 101,  95,
++    100, 101, 115, 116,  95, 115,
++     99,  97, 108, 101,  95, 120,
++     56,   0, 120, 101,  95, 101,
++    120, 112,  95,  98, 105,  97,
++    115,  95, 102,  97,  99, 116,
++    111, 114,   0, 102, 108, 111,
++     97, 116,   0, 171,   0,   0,
++      3,   0,   1,   0,   1,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++     85,   2,   0,   0, 120, 101,
++     95, 102, 108,  97, 103, 115,
++      0, 100, 119, 111, 114, 100,
++      0, 171,   0,   0,  19,   0,
++      1,   0,   1,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0, 137,   2,
++      0,   0,  77, 105,  99, 114,
++    111, 115, 111, 102, 116,  32,
++     40,  82,  41,  32,  72,  76,
++     83,  76,  32,  83, 104,  97,
++    100, 101, 114,  32,  67, 111,
++    109, 112, 105, 108, 101, 114,
++     32,  49,  48,  46,  49,   0,
++     73,  83,  71,  78,   8,   0,
++      0,   0,   0,   0,   0,   0,
++      8,   0,   0,   0,  79,  83,
++     71,  78,   8,   0,   0,   0,
++      0,   0,   0,   0,   8,   0,
++      0,   0,  83,  72,  69,  88,
++    188,   7,   0,   0,  81,   0,
++      5,   0, 239,   1,   0,   0,
++    106,   8,   0,   1,  89,   0,
++      0,   7,  70, 142,  48,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      3,   0,   0,   0,   0,   0,
++      0,   0,  88,  24,   0,   7,
++     70, 126,  48,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,  85,  85,
++      0,   0,   0,   0,   0,   0,
++    156,  24,   0,   7,  70, 238,
++     49,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,  17,  17,   0,   0,
++      0,   0,   0,   0,  95,   0,
++      0,   2,  50,   0,   2,   0,
++    104,   0,   0,   2,   5,   0,
++      0,   0, 155,   0,   0,   4,
++      8,   0,   0,   0,   8,   0,
++      0,   0,   1,   0,   0,   0,
++     80,   0,   0,   8,  50,   0,
++     16,   0,   0,   0,   0,   0,
++     70,   0,   2,   0,  70, 128,
++     48,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,  60,   0,   0,   7,
++     18,   0,  16,   0,   0,   0,
++      0,   0,  26,   0,  16,   0,
++      0,   0,   0,   0,  10,   0,
++     16,   0,   0,   0,   0,   0,
++     31,   0,   4,   3,  10,   0,
++     16,   0,   0,   0,   0,   0,
++     62,   0,   0,   1,  21,   0,
++      0,   1,  83,   0,   0,   8,
++     50,   0,  16,   0,   0,   0,
++      0,   0,  70,   0,   2,   0,
++    230, 138,  48,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0, 140,   0,
++      0,  20,  50,   0,  16,   0,
++      0,   0,   0,   0,   2,  64,
++      0,   0,  31,   0,   0,   0,
++     31,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      2,  64,   0,   0,   1,   0,
++      0,   0,   1,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,  70,   0,  16,   0,
++      0,   0,   0,   0,   2,  64,
++      0,   0,   1,   0,   0,   0,
++      1,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++     38,   0,   0,  10,   0, 208,
++      0,   0,  50,   0,  16,   0,
++      0,   0,   0,   0,  70,   0,
++     16,   0,   0,   0,   0,   0,
++     70, 128,  48,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      1,   0,   0,   0,  78,   0,
++      0,  10,  50,   0,  16,   0,
++      0,   0,   0,   0,   0, 208,
++      0,   0,  70,   0,  16,   0,
++      0,   0,   0,   0, 230, 138,
++     48,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   1,   0,
++      0,   0,  54,   0,   0,   8,
++    194,   0,  16,   0,   0,   0,
++      0,   0,   2,  64,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,  45,   0,
++      0,   8, 242,   0,  16,   0,
++      0,   0,   0,   0,  70,  14,
++     16,   0,   0,   0,   0,   0,
++    134, 125,  32,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      1,   0,   0,  12,  50,   0,
++     16,   0,   1,   0,   0,   0,
++     86, 133,  48,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      2,   0,   0,   0,   2,  64,
++      0,   0,   2,   0,   0,   0,
++      1,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++     31,   0,   4,   3,  10,   0,
++     16,   0,   1,   0,   0,   0,
++     49,   0,   0,  10, 242,   0,
++     16,   0,   2,   0,   0,   0,
++      2,  64,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0, 134,  13,  16,   0,
++      0,   0,   0,   0,  51,   0,
++      0,  10, 242,   0,  16,   0,
++      3,   0,   0,   0, 134,  13,
++     16,   0,   0,   0,   0,   0,
++      2,  64,   0,   0,   0,   0,
++    255,  65,   0,   0, 255,  65,
++      0,   0, 255,  65,   0,   0,
++    128,  63,   1,   0,   0,   7,
++    242,   0,  16,   0,   2,   0,
++      0,   0,  70,  14,  16,   0,
++      2,   0,   0,   0,  70,  14,
++     16,   0,   3,   0,   0,   0,
++     79,   0,   0,  10, 210,   0,
++     16,   0,   1,   0,   0,   0,
++      6,   9,  16,   0,   2,   0,
++      0,   0,   2,  64,   0,   0,
++      0,   0, 128,  62,   0,   0,
++      0,   0,   0,   0, 128,  62,
++      0,   0, 128,  62, 140,   0,
++      0,  20, 114,   0,  16,   0,
++      3,   0,   0,   0,   2,  64,
++      0,   0,  23,   0,   0,   0,
++     23,   0,   0,   0,  23,   0,
++      0,   0,   0,   0,   0,   0,
++      2,  64,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,  70,   2,  16,   0,
++      2,   0,   0,   0,   2,  64,
++      0,   0,   0,   0, 128,   0,
++      0,   0, 128,   0,   0,   0,
++    128,   0,   0,   0,   0,   0,
++     85,   0,   0,  10, 114,   0,
++     16,   0,   4,   0,   0,   0,
++     70,   2,  16,   0,   2,   0,
++      0,   0,   2,  64,   0,   0,
++     23,   0,   0,   0,  23,   0,
++      0,   0,  23,   0,   0,   0,
++      0,   0,   0,   0,  30,   0,
++      0,  11, 114,   0,  16,   0,
++      4,   0,   0,   0,  70,   2,
++     16, 128,  65,   0,   0,   0,
++      4,   0,   0,   0,   2,  64,
++      0,   0, 125,   0,   0,   0,
++    125,   0,   0,   0, 125,   0,
++      0,   0,   0,   0,   0,   0,
++     84,   0,   0,  10, 114,   0,
++     16,   0,   4,   0,   0,   0,
++     70,   2,  16,   0,   4,   0,
++      0,   0,   2,  64,   0,   0,
++     24,   0,   0,   0,  24,   0,
++      0,   0,  24,   0,   0,   0,
++      0,   0,   0,   0,  85,   0,
++      0,   7, 114,   0,  16,   0,
++      3,   0,   0,   0,  70,   2,
++     16,   0,   3,   0,   0,   0,
++     70,   2,  16,   0,   4,   0,
++      0,   0,  30,   0,   0,  10,
++    114,   0,  16,   0,   2,   0,
++      0,   0,  70,   2,  16,   0,
++      2,   0,   0,   0,   2,  64,
++      0,   0,   0,   0,   0, 194,
++      0,   0,   0, 194,   0,   0,
++      0, 194,   0,   0,   0,   0,
++     55,   0,   0,   9, 210,   0,
++     16,   0,   1,   0,   0,   0,
++      6,  14,  16,   0,   1,   0,
++      0,   0,   6,   9,  16,   0,
++      3,   0,   0,   0,   6,   9,
++     16,   0,   2,   0,   0,   0,
++     30,   0,   0,  10, 114,   0,
++     16,   0,   2,   0,   0,   0,
++    134,   3,  16,   0,   1,   0,
++      0,   0,   2,  64,   0,   0,
++    255, 127,   0,   0, 255, 127,
++      0,   0, 255, 127,   0,   0,
++      0,   0,   0,   0, 138,   0,
++      0,  15, 210,   0,  16,   0,
++      1,   0,   0,   0,   2,  64,
++      0,   0,   1,   0,   0,   0,
++      0,   0,   0,   0,   1,   0,
++      0,   0,   1,   0,   0,   0,
++      2,  64,   0,   0,  16,   0,
++      0,   0,   0,   0,   0,   0,
++     16,   0,   0,   0,  16,   0,
++      0,   0,   6,  14,  16,   0,
++      1,   0,   0,   0,  30,   0,
++      0,   7, 210,   0,  16,   0,
++      1,   0,   0,   0,   6,  14,
++     16,   0,   1,   0,   0,   0,
++      6,   9,  16,   0,   2,   0,
++      0,   0, 138,   0,   0,  15,
++    242,   0,  16,   0,   3,   0,
++      0,   0,   2,  64,   0,   0,
++      3,   0,   0,   0,   7,   0,
++      0,   0,   3,   0,   0,   0,
++      7,   0,   0,   0,   2,  64,
++      0,   0,  23,   0,   0,   0,
++     16,   0,   0,   0,  23,   0,
++      0,   0,  16,   0,   0,   0,
++      6,  10,  16,   0,   1,   0,
++      0,   0,  86,   0,   0,   5,
++     82,   0,  16,   0,   1,   0,
++      0,   0,  86,   7,  16,   0,
++      3,   0,   0,   0,  56,   0,
++      0,  10,  50,   0,  16,   0,
++      2,   0,   0,   0, 134,   0,
++     16,   0,   1,   0,   0,   0,
++      2,  64,   0,   0,   0,   0,
++      0,  59,   0,   0,   0,  59,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,  10,
++     82,   0,  16,   0,   1,   0,
++      0,   0,   6,   2,  16,   0,
++      1,   0,   0,   0,   2,  64,
++      0,   0,   0,   0,   0,  67,
++      0,   0,   0,   0,   0,   0,
++      0,  67,   0,   0,   0,   0,
++     41,   0,   0,  10, 162,   0,
++     16,   0,   3,   0,   0,   0,
++      6,   8,  16,   0,   3,   0,
++      0,   0,   2,  64,   0,   0,
++      0,   0,   0,   0,  23,   0,
++      0,   0,   0,   0,   0,   0,
++     23,   0,   0,   0,  30,   0,
++      0,  10, 162,   0,  16,   0,
++      3,   0,   0,   0,  86,  13,
++     16,   0,   3,   0,   0,   0,
++      2,  64,   0,   0,   0,   0,
++      0,   0,   0,   0, 128,  58,
++      0,   0,   0,   0,   0,   0,
++    128,  58,  56,   0,   0,   7,
++     82,   0,  16,   0,   1,   0,
++      0,   0,   6,   2,  16,   0,
++      1,   0,   0,   0,  86,   7,
++     16,   0,   3,   0,   0,   0,
++     55,   0,   0,   9,  82,   0,
++     16,   0,   0,   0,   0,   0,
++      6,   2,  16,   0,   3,   0,
++      0,   0,   6,   2,  16,   0,
++      1,   0,   0,   0,   6,   1,
++     16,   0,   2,   0,   0,   0,
++    138,   0,   0,  15,  82,   0,
++     16,   0,   1,   0,   0,   0,
++      2,  64,   0,   0,   3,   0,
++      0,   0,   0,   0,   0,   0,
++      7,   0,   0,   0,   0,   0,
++      0,   0,   2,  64,   0,   0,
++     23,   0,   0,   0,   0,   0,
++      0,   0,  16,   0,   0,   0,
++      0,   0,   0,   0, 246,  15,
++     16,   0,   1,   0,   0,   0,
++     86,   0,   0,   5,  66,   0,
++     16,   0,   1,   0,   0,   0,
++     42,   0,  16,   0,   1,   0,
++      0,   0,  56,   0,   0,   7,
++    130,   0,  16,   0,   1,   0,
++      0,   0,  42,   0,  16,   0,
++      1,   0,   0,   0,   1,  64,
++      0,   0,   0,   0,   0,  59,
++      0,   0,   0,   7,  66,   0,
++     16,   0,   1,   0,   0,   0,
++     42,   0,  16,   0,   1,   0,
++      0,   0,   1,  64,   0,   0,
++      0,   0,   0,  67,  41,   0,
++      0,   7,  18,   0,  16,   0,
++      2,   0,   0,   0,  10,   0,
++     16,   0,   1,   0,   0,   0,
++      1,  64,   0,   0,  23,   0,
++      0,   0,  30,   0,   0,   7,
++     18,   0,  16,   0,   2,   0,
++      0,   0,  10,   0,  16,   0,
++      2,   0,   0,   0,   1,  64,
++      0,   0,   0,   0, 128,  58,
++     56,   0,   0,   7,  66,   0,
++     16,   0,   1,   0,   0,   0,
++     42,   0,  16,   0,   1,   0,
++      0,   0,  10,   0,  16,   0,
++      2,   0,   0,   0,  55,   0,
++      0,   9,  34,   0,  16,   0,
++      0,   0,   0,   0,  10,   0,
++     16,   0,   1,   0,   0,   0,
++     42,   0,  16,   0,   1,   0,
++      0,   0,  58,   0,  16,   0,
++      1,   0,   0,   0,  50,   0,
++      0,   9,  18,   0,  16,   0,
++      1,   0,   0,   0,  58,   0,
++     16,   0,   2,   0,   0,   0,
++      1,  64,   0,   0,   0,   0,
++     64,  64,   1,  64,   0,   0,
++      0,   0,   0,  63,  65,   0,
++      0,   5,  18,   0,  16,   0,
++      1,   0,   0,   0,  10,   0,
++     16,   0,   1,   0,   0,   0,
++     56,   0,   0,   7, 130,   0,
++     16,   0,   0,   0,   0,   0,
++     10,   0,  16,   0,   1,   0,
++      0,   0,   1,  64,   0,   0,
++    171, 170, 170,  62,  21,   0,
++      0,   1,  31,   0,   4,   3,
++     26,   0,  16,   0,   1,   0,
++      0,   0,  54,   0,   0,   5,
++     50,   0,  16,   0,   0,   0,
++      0,   0,  22,   5,  16,   0,
++      0,   0,   0,   0,  21,   0,
++      0,   1,  56,  32,   0,   9,
++    242,   0,  16,   0,   0,   0,
++      0,   0, 134,  13,  16,   0,
++      0,   0,   0,   0,   6, 128,
++     48,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   2,   0,
++      0,   0,  50,   0,   0,  15,
++    242,   0,  16,   0,   0,   0,
++      0,   0,  70,  14,  16,   0,
++      0,   0,   0,   0,   2,  64,
++      0,   0,   0, 255, 127,  71,
++      0, 255, 127,  71,   0, 255,
++    127,  71,   0, 255, 127,  71,
++      2,  64,   0,   0,   0,   0,
++      0,  63,   0,   0,   0,  63,
++      0,   0,   0,  63,   0,   0,
++      0,  63,  65,   0,   0,   5,
++    242,   0,  16,   0,   0,   0,
++      0,   0,  70,  14,  16,   0,
++      0,   0,   0,   0,  56,   0,
++      0,  10, 242,   0,  16,   0,
++      0,   0,   0,   0,  70,  14,
++     16,   0,   0,   0,   0,   0,
++      2,  64,   0,   0, 128,   0,
++    128,  55, 128,   0, 128,  55,
++    128,   0, 128,  55, 128,   0,
++    128,  55, 164,   0,   0,   7,
++    242, 224,  33,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++     70,   5,   2,   0,  70,  14,
++     16,   0,   0,   0,   0,   0,
++     62,   0,   0,   1,  83,  84,
++     65,  84, 148,   0,   0,   0,
++     56,   0,   0,   0,   5,   0,
++      0,   0,   0,   0,   0,   0,
++      1,   0,   0,   0,  15,   0,
++      0,   0,   9,   0,   0,   0,
++     10,   0,   0,   0,   2,   0,
++      0,   0,   3,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      1,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   2,   0,
++      0,   0,   3,   0,   0,   0,
++      4,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      1,   0,   0,   0
++};
+diff --git a/src/graphics/shaders/bytecode/d3d12_5_1/resolve_texture_to_edram_cs.h b/src/graphics/shaders/bytecode/d3d12_5_1/resolve_texture_to_edram_cs.h
+new file mode 100644
+index 0000000..0a473f1
+--- /dev/null
++++ b/src/graphics/shaders/bytecode/d3d12_5_1/resolve_texture_to_edram_cs.h
+@@ -0,0 +1,575 @@
++#if 0
++//
++// Generated by Microsoft (R) HLSL Shader Compiler 10.1
++//
++//
++// Buffer Definitions:
++//
++// cbuffer XeConstants
++// {
++//
++//   uint2 xe_tile_size;                // Offset:    0 Size:     8
++//   uint2 xe_tiles;                    // Offset:    8 Size:     8
++//   uint xe_base_tiles;                // Offset:   16 Size:     4
++//   uint xe_pitch_tiles;               // Offset:   20 Size:     4
++//   float xe_exp_bias_factor;          // Offset:   24 Size:     4
++//   uint xe_flags;                     // Offset:   28 Size:     4
++//
++// }
++//
++//
++// Resource Bindings:
++//
++// Name                                 Type  Format         Dim      ID      HLSL Bind  Count
++// ------------------------------ ---------- ------- ----------- ------- -------------- ------
++// xe_source                         texture  float4          2d      T0             t0      1
++// xe_edram                              UAV    uint         buf      U0             u0      1
++// XeConstants                       cbuffer      NA          NA     CB0            cb0      1
++//
++//
++//
++// Input signature:
++//
++// Name                 Index   Mask Register SysValue  Format   Used
++// -------------------- ----- ------ -------- -------- ------- ------
++// no Input
++//
++// Output signature:
++//
++// Name                 Index   Mask Register SysValue  Format   Used
++// -------------------- ----- ------ -------- -------- ------- ------
++// no Output
++cs_5_1
++dcl_globalFlags refactoringAllowed
++dcl_constantbuffer CB0[0:0][2], immediateIndexed, space=0
++dcl_resource_texture2d (float,float,float,float) T0[0:0], space=0
++dcl_uav_typed_buffer (uint,uint,uint,uint) U0[0:0], space=0
++dcl_input vThreadID.xy
++dcl_temps 6
++dcl_thread_group 8, 8, 1
++udiv r0.xy, null, vThreadID.xyxx, CB0[0][0].xyxx
++uge r0.zw, r0.xxxy, CB0[0][0].zzzw
++or r0.z, r0.w, r0.z
++if_nz r0.z
++  ret
++endif
++resinfo_uint r0.zw, l(0), T0[0].zwxy
++iadd r0.zw, r0.zzzw, l(0, 0, -1, -1)
++umin r1.xy, r0.zwzz, vThreadID.xyxx
++mov r1.zw, l(0,0,0,0)
++ld r1.xyzw, r1.xyzw, T0[0].xzyw
++and r0.zw, CB0[0][1].wwww, l(0, 0, 1, 2)
++if_nz r0.z
++  mov r1.xy, r1.yxyy
++endif
++mul r1.xyzw, r1.xzyw, CB0[0][1].zzzz
++if_nz r0.w
++  lt r2.xyz, l(0.000000, 0.000000, 0.000000, 0.000000), r1.xyzx
++  min r3.xyz, r1.xyzx, l(31.875000, 31.875000, 31.875000, 0.000000)
++  and r2.xyz, r2.xyzx, r3.xyzx
++  ult r3.xyz, r2.xyzx, l(0x3e800000, 0x3e800000, 0x3e800000, 0)
++  bfi r4.xyz, l(23, 23, 23, 0), l(0, 0, 0, 0), r2.xyzx, l(0x00800000, 0x00800000, 0x00800000, 0)
++  ushr r5.xyz, r2.xyzx, l(23, 23, 23, 0)
++  iadd r5.xyz, -r5.xyzx, l(125, 125, 125, 0)
++  umin r5.xyz, r5.xyzx, l(24, 24, 24, 0)
++  ushr r4.xyz, r4.xyzx, r5.xyzx
++  iadd r2.xyz, r2.xyzx, l(0xc2000000, 0xc2000000, 0xc2000000, 0)
++  movc r2.xyz, r3.xyzx, r4.xyzx, r2.xyzx
++  iadd r3.xyz, r2.xyzx, l(0x00007fff, 0x00007fff, 0x00007fff, 0)
++  ubfe r2.xyz, l(1, 1, 1, 0), l(16, 16, 16, 0), r2.xyzx
++  iadd r2.xyz, r2.xyzx, r3.xyzx
++  ubfe r2.xyz, l(10, 10, 10, 0), l(16, 16, 16, 0), r2.xyzx
++else
++  mov_sat r1.xyz, r1.xyzx
++  mad r1.xyz, r1.xyzx, l(1023.000000, 1023.000000, 1023.000000, 0.000000), l(0.500000, 0.500000, 0.500000, 0.000000)
++  ftou r2.xyz, r1.xyzx
++endif
++mov_sat r1.w, r1.w
++mad r0.z, r1.w, l(3.000000), l(0.500000)
++ftou r0.z, r0.z
++imad r1.xy, -r0.xyxx, CB0[0][0].xyxx, vThreadID.xyxx
++imad r0.y, r0.y, CB0[0][1].y, CB0[0][1].x
++iadd r0.x, r0.x, r0.y
++and r0.x, r0.x, l(2047)
++imul null, r0.x, r0.x, CB0[0][0].x
++imul null, r0.y, r1.y, CB0[0][0].x
++imad r0.x, r0.x, CB0[0][0].y, r0.y
++iadd r0.x, r1.x, r0.x
++imad r0.y, r2.y, l(1024), r2.x
++imad r0.y, r2.z, l(0x00100000), r0.y
++imad r0.y, r0.z, l(0x40000000), r0.y
++store_uav_typed U0[0].xyzw, r0.xxxx, r0.yyyy
++ret
++// Approximately 53 instruction slots used
++#endif
++
++const BYTE resolve_texture_to_edram_cs[] =
++{
++     68,  88,  66,  67,  47, 199,
++     43, 207,  52,  44,  36,   1,
++    216, 112, 230, 130, 163,  51,
++     32, 131,   1,   0,   0,   0,
++    240,  10,   0,   0,   5,   0,
++      0,   0,  52,   0,   0,   0,
++     20,   3,   0,   0,  36,   3,
++      0,   0,  52,   3,   0,   0,
++     84,  10,   0,   0,  82,  68,
++     69,  70, 216,   2,   0,   0,
++      1,   0,   0,   0, 212,   0,
++      0,   0,   3,   0,   0,   0,
++     60,   0,   0,   0,   1,   5,
++     83,  67,   0, 133,   0,   0,
++    173,   2,   0,   0,  19,  19,
++     68,  37,  60,   0,   0,   0,
++     24,   0,   0,   0,  40,   0,
++      0,   0,  40,   0,   0,   0,
++     36,   0,   0,   0,  12,   0,
++      0,   0,   0,   0,   0,   0,
++    180,   0,   0,   0,   2,   0,
++      0,   0,   5,   0,   0,   0,
++      4,   0,   0,   0, 255, 255,
++    255, 255,   0,   0,   0,   0,
++      1,   0,   0,   0,  12,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0, 190,   0,
++      0,   0,   4,   0,   0,   0,
++      4,   0,   0,   0,   1,   0,
++      0,   0, 255, 255, 255, 255,
++      0,   0,   0,   0,   1,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0, 199,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   1,   0,   0,   0,
++      1,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++    120, 101,  95, 115, 111, 117,
++    114,  99, 101,   0, 120, 101,
++     95, 101, 100, 114,  97, 109,
++      0,  88, 101,  67, 111, 110,
++    115, 116,  97, 110, 116, 115,
++      0, 171, 199,   0,   0,   0,
++      6,   0,   0,   0, 236,   0,
++      0,   0,  32,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0, 220,   1,   0,   0,
++      0,   0,   0,   0,   8,   0,
++      0,   0,   2,   0,   0,   0,
++    240,   1,   0,   0,   0,   0,
++      0,   0, 255, 255, 255, 255,
++      0,   0,   0,   0, 255, 255,
++    255, 255,   0,   0,   0,   0,
++     20,   2,   0,   0,   8,   0,
++      0,   0,   8,   0,   0,   0,
++      2,   0,   0,   0, 240,   1,
++      0,   0,   0,   0,   0,   0,
++    255, 255, 255, 255,   0,   0,
++      0,   0, 255, 255, 255, 255,
++      0,   0,   0,   0,  29,   2,
++      0,   0,  16,   0,   0,   0,
++      4,   0,   0,   0,   2,   0,
++      0,   0,  52,   2,   0,   0,
++      0,   0,   0,   0, 255, 255,
++    255, 255,   0,   0,   0,   0,
++    255, 255, 255, 255,   0,   0,
++      0,   0,  88,   2,   0,   0,
++     20,   0,   0,   0,   4,   0,
++      0,   0,   2,   0,   0,   0,
++     52,   2,   0,   0,   0,   0,
++      0,   0, 255, 255, 255, 255,
++      0,   0,   0,   0, 255, 255,
++    255, 255,   0,   0,   0,   0,
++    103,   2,   0,   0,  24,   0,
++      0,   0,   4,   0,   0,   0,
++      2,   0,   0,   0, 128,   2,
++      0,   0,   0,   0,   0,   0,
++    255, 255, 255, 255,   0,   0,
++      0,   0, 255, 255, 255, 255,
++      0,   0,   0,   0, 164,   2,
++      0,   0,  28,   0,   0,   0,
++      4,   0,   0,   0,   2,   0,
++      0,   0,  52,   2,   0,   0,
++      0,   0,   0,   0, 255, 255,
++    255, 255,   0,   0,   0,   0,
++    255, 255, 255, 255,   0,   0,
++      0,   0, 120, 101,  95, 116,
++    105, 108, 101,  95, 115, 105,
++    122, 101,   0, 117, 105, 110,
++    116,  50,   0, 171,   1,   0,
++     19,   0,   1,   0,   2,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++    233,   1,   0,   0, 120, 101,
++     95, 116, 105, 108, 101, 115,
++      0, 120, 101,  95,  98,  97,
++    115, 101,  95, 116, 105, 108,
++    101, 115,   0, 100, 119, 111,
++    114, 100,   0, 171, 171, 171,
++      0,   0,  19,   0,   1,   0,
++      1,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,  43,   2,   0,   0,
++    120, 101,  95, 112, 105, 116,
++     99, 104,  95, 116, 105, 108,
++    101, 115,   0, 120, 101,  95,
++    101, 120, 112,  95,  98, 105,
++     97, 115,  95, 102,  97,  99,
++    116, 111, 114,   0, 102, 108,
++    111,  97, 116,   0,   0,   0,
++      3,   0,   1,   0,   1,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++    122,   2,   0,   0, 120, 101,
++     95, 102, 108,  97, 103, 115,
++      0,  77, 105,  99, 114, 111,
++    115, 111, 102, 116,  32,  40,
++     82,  41,  32,  72,  76,  83,
++     76,  32,  83, 104,  97, 100,
++    101, 114,  32,  67, 111, 109,
++    112, 105, 108, 101, 114,  32,
++     49,  48,  46,  49,   0, 171,
++    171, 171,  73,  83,  71,  78,
++      8,   0,   0,   0,   0,   0,
++      0,   0,   8,   0,   0,   0,
++     79,  83,  71,  78,   8,   0,
++      0,   0,   0,   0,   0,   0,
++      8,   0,   0,   0,  83,  72,
++     69,  88,  24,   7,   0,   0,
++     81,   0,   5,   0, 198,   1,
++      0,   0, 106,   8,   0,   1,
++     89,   0,   0,   7,  70, 142,
++     48,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   2,   0,   0,   0,
++      0,   0,   0,   0,  88,  24,
++      0,   7,  70, 126,  48,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++     85,  85,   0,   0,   0,   0,
++      0,   0, 156,   8,   0,   7,
++     70, 238,  49,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,  68,  68,
++      0,   0,   0,   0,   0,   0,
++     95,   0,   0,   2,  50,   0,
++      2,   0, 104,   0,   0,   2,
++      6,   0,   0,   0, 155,   0,
++      0,   4,   8,   0,   0,   0,
++      8,   0,   0,   0,   1,   0,
++      0,   0,  78,   0,   0,   9,
++     50,   0,  16,   0,   0,   0,
++      0,   0,   0, 208,   0,   0,
++     70,   0,   2,   0,  70, 128,
++     48,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,  80,   0,   0,   9,
++    194,   0,  16,   0,   0,   0,
++      0,   0,   6,   4,  16,   0,
++      0,   0,   0,   0, 166, 142,
++     48,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,  60,   0,   0,   7,
++     66,   0,  16,   0,   0,   0,
++      0,   0,  58,   0,  16,   0,
++      0,   0,   0,   0,  42,   0,
++     16,   0,   0,   0,   0,   0,
++     31,   0,   4,   3,  42,   0,
++     16,   0,   0,   0,   0,   0,
++     62,   0,   0,   1,  21,   0,
++      0,   1,  61,  16,   0,   8,
++    194,   0,  16,   0,   0,   0,
++      0,   0,   1,  64,   0,   0,
++      0,   0,   0,   0, 230, 116,
++     32,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,  30,   0,
++      0,  10, 194,   0,  16,   0,
++      0,   0,   0,   0, 166,  14,
++     16,   0,   0,   0,   0,   0,
++      2,  64,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++    255, 255, 255, 255, 255, 255,
++    255, 255,  84,   0,   0,   6,
++     50,   0,  16,   0,   1,   0,
++      0,   0, 230,  10,  16,   0,
++      0,   0,   0,   0,  70,   0,
++      2,   0,  54,   0,   0,   8,
++    194,   0,  16,   0,   1,   0,
++      0,   0,   2,  64,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,  45,   0,
++      0,   8, 242,   0,  16,   0,
++      1,   0,   0,   0,  70,  14,
++     16,   0,   1,   0,   0,   0,
++    134, 125,  32,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      1,   0,   0,  12, 194,   0,
++     16,   0,   0,   0,   0,   0,
++    246, 143,  48,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      1,   0,   0,   0,   2,  64,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   1,   0,
++      0,   0,   2,   0,   0,   0,
++     31,   0,   4,   3,  42,   0,
++     16,   0,   0,   0,   0,   0,
++     54,   0,   0,   5,  50,   0,
++     16,   0,   1,   0,   0,   0,
++     22,   5,  16,   0,   1,   0,
++      0,   0,  21,   0,   0,   1,
++     56,   0,   0,   9, 242,   0,
++     16,   0,   1,   0,   0,   0,
++    134,  13,  16,   0,   1,   0,
++      0,   0, 166, 138,  48,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   1,   0,   0,   0,
++     31,   0,   4,   3,  58,   0,
++     16,   0,   0,   0,   0,   0,
++     49,   0,   0,  10, 114,   0,
++     16,   0,   2,   0,   0,   0,
++      2,  64,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,  70,   2,  16,   0,
++      1,   0,   0,   0,  51,   0,
++      0,  10, 114,   0,  16,   0,
++      3,   0,   0,   0,  70,   2,
++     16,   0,   1,   0,   0,   0,
++      2,  64,   0,   0,   0,   0,
++    255,  65,   0,   0, 255,  65,
++      0,   0, 255,  65,   0,   0,
++      0,   0,   1,   0,   0,   7,
++    114,   0,  16,   0,   2,   0,
++      0,   0,  70,   2,  16,   0,
++      2,   0,   0,   0,  70,   2,
++     16,   0,   3,   0,   0,   0,
++     79,   0,   0,  10, 114,   0,
++     16,   0,   3,   0,   0,   0,
++     70,   2,  16,   0,   2,   0,
++      0,   0,   2,  64,   0,   0,
++      0,   0, 128,  62,   0,   0,
++    128,  62,   0,   0, 128,  62,
++      0,   0,   0,   0, 140,   0,
++      0,  20, 114,   0,  16,   0,
++      4,   0,   0,   0,   2,  64,
++      0,   0,  23,   0,   0,   0,
++     23,   0,   0,   0,  23,   0,
++      0,   0,   0,   0,   0,   0,
++      2,  64,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,  70,   2,  16,   0,
++      2,   0,   0,   0,   2,  64,
++      0,   0,   0,   0, 128,   0,
++      0,   0, 128,   0,   0,   0,
++    128,   0,   0,   0,   0,   0,
++     85,   0,   0,  10, 114,   0,
++     16,   0,   5,   0,   0,   0,
++     70,   2,  16,   0,   2,   0,
++      0,   0,   2,  64,   0,   0,
++     23,   0,   0,   0,  23,   0,
++      0,   0,  23,   0,   0,   0,
++      0,   0,   0,   0,  30,   0,
++      0,  11, 114,   0,  16,   0,
++      5,   0,   0,   0,  70,   2,
++     16, 128,  65,   0,   0,   0,
++      5,   0,   0,   0,   2,  64,
++      0,   0, 125,   0,   0,   0,
++    125,   0,   0,   0, 125,   0,
++      0,   0,   0,   0,   0,   0,
++     84,   0,   0,  10, 114,   0,
++     16,   0,   5,   0,   0,   0,
++     70,   2,  16,   0,   5,   0,
++      0,   0,   2,  64,   0,   0,
++     24,   0,   0,   0,  24,   0,
++      0,   0,  24,   0,   0,   0,
++      0,   0,   0,   0,  85,   0,
++      0,   7, 114,   0,  16,   0,
++      4,   0,   0,   0,  70,   2,
++     16,   0,   4,   0,   0,   0,
++     70,   2,  16,   0,   5,   0,
++      0,   0,  30,   0,   0,  10,
++    114,   0,  16,   0,   2,   0,
++      0,   0,  70,   2,  16,   0,
++      2,   0,   0,   0,   2,  64,
++      0,   0,   0,   0,   0, 194,
++      0,   0,   0, 194,   0,   0,
++      0, 194,   0,   0,   0,   0,
++     55,   0,   0,   9, 114,   0,
++     16,   0,   2,   0,   0,   0,
++     70,   2,  16,   0,   3,   0,
++      0,   0,  70,   2,  16,   0,
++      4,   0,   0,   0,  70,   2,
++     16,   0,   2,   0,   0,   0,
++     30,   0,   0,  10, 114,   0,
++     16,   0,   3,   0,   0,   0,
++     70,   2,  16,   0,   2,   0,
++      0,   0,   2,  64,   0,   0,
++    255, 127,   0,   0, 255, 127,
++      0,   0, 255, 127,   0,   0,
++      0,   0,   0,   0, 138,   0,
++      0,  15, 114,   0,  16,   0,
++      2,   0,   0,   0,   2,  64,
++      0,   0,   1,   0,   0,   0,
++      1,   0,   0,   0,   1,   0,
++      0,   0,   0,   0,   0,   0,
++      2,  64,   0,   0,  16,   0,
++      0,   0,  16,   0,   0,   0,
++     16,   0,   0,   0,   0,   0,
++      0,   0,  70,   2,  16,   0,
++      2,   0,   0,   0,  30,   0,
++      0,   7, 114,   0,  16,   0,
++      2,   0,   0,   0,  70,   2,
++     16,   0,   2,   0,   0,   0,
++     70,   2,  16,   0,   3,   0,
++      0,   0, 138,   0,   0,  15,
++    114,   0,  16,   0,   2,   0,
++      0,   0,   2,  64,   0,   0,
++     10,   0,   0,   0,  10,   0,
++      0,   0,  10,   0,   0,   0,
++      0,   0,   0,   0,   2,  64,
++      0,   0,  16,   0,   0,   0,
++     16,   0,   0,   0,  16,   0,
++      0,   0,   0,   0,   0,   0,
++     70,   2,  16,   0,   2,   0,
++      0,   0,  18,   0,   0,   1,
++     54,  32,   0,   5, 114,   0,
++     16,   0,   1,   0,   0,   0,
++     70,   2,  16,   0,   1,   0,
++      0,   0,  50,   0,   0,  15,
++    114,   0,  16,   0,   1,   0,
++      0,   0,  70,   2,  16,   0,
++      1,   0,   0,   0,   2,  64,
++      0,   0,   0, 192, 127,  68,
++      0, 192, 127,  68,   0, 192,
++    127,  68,   0,   0,   0,   0,
++      2,  64,   0,   0,   0,   0,
++      0,  63,   0,   0,   0,  63,
++      0,   0,   0,  63,   0,   0,
++      0,   0,  28,   0,   0,   5,
++    114,   0,  16,   0,   2,   0,
++      0,   0,  70,   2,  16,   0,
++      1,   0,   0,   0,  21,   0,
++      0,   1,  54,  32,   0,   5,
++    130,   0,  16,   0,   1,   0,
++      0,   0,  58,   0,  16,   0,
++      1,   0,   0,   0,  50,   0,
++      0,   9,  66,   0,  16,   0,
++      0,   0,   0,   0,  58,   0,
++     16,   0,   1,   0,   0,   0,
++      1,  64,   0,   0,   0,   0,
++     64,  64,   1,  64,   0,   0,
++      0,   0,   0,  63,  28,   0,
++      0,   5,  66,   0,  16,   0,
++      0,   0,   0,   0,  42,   0,
++     16,   0,   0,   0,   0,   0,
++     35,   0,   0,  11,  50,   0,
++     16,   0,   1,   0,   0,   0,
++     70,   0,  16, 128,  65,   0,
++      0,   0,   0,   0,   0,   0,
++     70, 128,  48,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,  70,   0,
++      2,   0,  35,   0,   0,  13,
++     34,   0,  16,   0,   0,   0,
++      0,   0,  26,   0,  16,   0,
++      0,   0,   0,   0,  26, 128,
++     48,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   1,   0,
++      0,   0,  10, 128,  48,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   1,   0,   0,   0,
++     30,   0,   0,   7,  18,   0,
++     16,   0,   0,   0,   0,   0,
++     10,   0,  16,   0,   0,   0,
++      0,   0,  26,   0,  16,   0,
++      0,   0,   0,   0,   1,   0,
++      0,   7,  18,   0,  16,   0,
++      0,   0,   0,   0,  10,   0,
++     16,   0,   0,   0,   0,   0,
++      1,  64,   0,   0, 255,   7,
++      0,   0,  38,   0,   0,  10,
++      0, 208,   0,   0,  18,   0,
++     16,   0,   0,   0,   0,   0,
++     10,   0,  16,   0,   0,   0,
++      0,   0,  10, 128,  48,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++     38,   0,   0,  10,   0, 208,
++      0,   0,  34,   0,  16,   0,
++      0,   0,   0,   0,  26,   0,
++     16,   0,   1,   0,   0,   0,
++     10, 128,  48,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,  35,   0,
++      0,  11,  18,   0,  16,   0,
++      0,   0,   0,   0,  10,   0,
++     16,   0,   0,   0,   0,   0,
++     26, 128,  48,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,  26,   0,
++     16,   0,   0,   0,   0,   0,
++     30,   0,   0,   7,  18,   0,
++     16,   0,   0,   0,   0,   0,
++     10,   0,  16,   0,   1,   0,
++      0,   0,  10,   0,  16,   0,
++      0,   0,   0,   0,  35,   0,
++      0,   9,  34,   0,  16,   0,
++      0,   0,   0,   0,  26,   0,
++     16,   0,   2,   0,   0,   0,
++      1,  64,   0,   0,   0,   4,
++      0,   0,  10,   0,  16,   0,
++      2,   0,   0,   0,  35,   0,
++      0,   9,  34,   0,  16,   0,
++      0,   0,   0,   0,  42,   0,
++     16,   0,   2,   0,   0,   0,
++      1,  64,   0,   0,   0,   0,
++     16,   0,  26,   0,  16,   0,
++      0,   0,   0,   0,  35,   0,
++      0,   9,  34,   0,  16,   0,
++      0,   0,   0,   0,  42,   0,
++     16,   0,   0,   0,   0,   0,
++      1,  64,   0,   0,   0,   0,
++      0,  64,  26,   0,  16,   0,
++      0,   0,   0,   0, 164,   0,
++      0,   8, 242, 224,  33,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   6,   0,  16,   0,
++      0,   0,   0,   0,  86,   5,
++     16,   0,   0,   0,   0,   0,
++     62,   0,   0,   1,  83,  84,
++     65,  84, 148,   0,   0,   0,
++     53,   0,   0,   0,   6,   0,
++      0,   0,   0,   0,   0,   0,
++      1,   0,   0,   0,   5,   0,
++      0,   0,  15,   0,   0,   0,
++     11,   0,   0,   0,   3,   0,
++      0,   0,   3,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      1,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   4,   0,
++      0,   0,   1,   0,   0,   0,
++      2,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      0,   0,   0,   0,   0,   0,
++      1,   0,   0,   0
++};
+diff --git a/src/graphics/shaders/resolve_texture_copy.cs.hlsl b/src/graphics/shaders/resolve_texture_copy.cs.hlsl
+new file mode 100644
+index 0000000..51be74c
+--- /dev/null
++++ b/src/graphics/shaders/resolve_texture_copy.cs.hlsl
+@@ -0,0 +1,59 @@
++// Writes what a resolve of a whole single-sampled render target and the load of the resolved texture
++// give, directly from the render target into the texture: the render target's guest format, the
++// resolve's exponent bias and component order, then the rounding of the texture's format.
++// DEST_RGB10A2 or DEST_RGBA16 selects the texture format.
++
++Texture2D<float4> xe_source : register(t0);
++RWTexture2D<unorm float4> xe_dest : register(u0);
++#if DEST_RGB10A2
++static const float4 kDestScale = float4(1023.0, 1023.0, 1023.0, 3.0);
++#else
++static const float4 kDestScale = float4(65535.0, 65535.0, 65535.0, 65535.0);
++#endif
++
++cbuffer XeConstants : register(b0) {
++  // Size of the texture and the first columns and rows replaced with the ones after them, in host
++  // pixels of the texture.
++  uint2 xe_size;
++  uint2 xe_fill;
++  // The render target may have fewer host pixels than the texture: host scale in quarters, and the
++  // scale of the texture times 8.
++  uint2 xe_source_scale_quarters;
++  uint2 xe_dest_scale_x8;
++  float xe_exp_bias_factor;
++  // Bit 0: swap red and blue. Bit 1: the render target is 7e3 floating-point, not unorm10.
++  uint xe_flags;
++};
++
++// 7e3 floating-point with the rounding of the render target dump, in float32.
++float Quantize7e3(float value) {
++  uint f32 = asuint(value > 0.0 ? min(value, 31.875) : 0.0);
++  uint biased = f32 < 0x3E800000u
++                    ? ((f32 & 0x7FFFFFu) | 0x800000u) >> min(125u - (f32 >> 23u), 24u)
++                    : f32 - (124u << 23u);
++  uint f10 = ((biased + 0x7FFFu + ((biased >> 16u) & 1u)) >> 16u) & 0x3FFu;
++  uint exponent = f10 >> 7u;
++  float mantissa = float(f10 & 0x7Fu);
++  return exponent == 0u ? mantissa * (1.0 / 512.0)
++                        : (128.0 + mantissa) * asfloat((exponent + 117u) << 23u);
++}
++
++[numthreads(8, 8, 1)]
++void main(uint3 xe_thread_id : SV_DispatchThreadID) {
++  uint2 dest = xe_thread_id.xy;
++  [branch] if (any(dest >= xe_size)) {
++    return;
++  }
++  uint2 pixel = max(dest, xe_fill);
++  uint2 source = (pixel * 2u + 1u) * xe_source_scale_quarters / xe_dest_scale_x8;
++  float4 color = xe_source[source];
++  [branch] if (xe_flags & 2u) {
++    color.rgb = float3(Quantize7e3(color.r), Quantize7e3(color.g), Quantize7e3(color.b));
++    color.a = floor((color.a > 0.0 ? min(color.a, 1.0) : 0.0) * 3.0 + 0.5) * (1.0 / 3.0);
++  }
++  if (xe_flags & 1u) {
++    color = color.bgra;
++  }
++  color = saturate(color * xe_exp_bias_factor);
++  xe_dest[dest] = floor(color * kDestScale + 0.5) / kDestScale;
++}
+diff --git a/src/graphics/shaders/resolve_texture_to_edram.cs.hlsl b/src/graphics/shaders/resolve_texture_to_edram.cs.hlsl
+new file mode 100644
+index 0000000..a235510
+--- /dev/null
++++ b/src/graphics/shaders/resolve_texture_to_edram.cs.hlsl
+@@ -0,0 +1,49 @@
++// The reverse of resolve_texture_copy: puts a texture filled from a render target back into the
++// EDRAM tiles the resolve reads, so that the resolve can write the memory after all.
++
++Texture2D<float4> xe_source : register(t0);
++RWBuffer<uint> xe_edram : register(u0);
++
++cbuffer XeConstants : register(b0) {
++  uint2 xe_tile_size;  // In host pixels.
++  uint2 xe_tiles;
++  uint xe_base_tiles;
++  uint xe_pitch_tiles;
++  float xe_exp_bias_factor;  // Undoes the one of the resolve.
++  uint xe_flags;             // Like in resolve_texture_copy.
++};
++
++uint To7e3(float value) {
++  uint f32 = asuint(value > 0.0 ? min(value, 31.875) : 0.0);
++  uint biased = f32 < 0x3E800000u
++                    ? ((f32 & 0x7FFFFFu) | 0x800000u) >> min(125u - (f32 >> 23u), 24u)
++                    : f32 - (124u << 23u);
++  return ((biased + 0x7FFFu + ((biased >> 16u) & 1u)) >> 16u) & 0x3FFu;
++}
++
++[numthreads(8, 8, 1)]
++void main(uint3 xe_thread_id : SV_DispatchThreadID) {
++  uint2 pixel = xe_thread_id.xy;
++  uint2 tile = pixel / xe_tile_size;
++  [branch] if (any(tile >= xe_tiles)) {
++    return;
++  }
++  uint2 source_size;
++  xe_source.GetDimensions(source_size.x, source_size.y);
++  float4 color = xe_source[min(pixel, source_size - 1u)];
++  if (xe_flags & 1u) {
++    color = color.bgra;
++  }
++  color = color * xe_exp_bias_factor;
++  uint3 rgb;
++  if (xe_flags & 2u) {
++    rgb = uint3(To7e3(color.r), To7e3(color.g), To7e3(color.b));
++  } else {
++    rgb = uint3(saturate(color.rgb) * 1023.0 + 0.5);
++  }
++  uint alpha = uint(saturate(color.a) * 3.0 + 0.5);
++  uint2 in_tile = pixel - tile * xe_tile_size;
++  uint edram_tile = (xe_base_tiles + tile.y * xe_pitch_tiles + tile.x) & 2047u;
++  xe_edram[edram_tile * xe_tile_size.x * xe_tile_size.y + in_tile.y * xe_tile_size.x + in_tile.x] =
++      rgb.r | (rgb.g << 10u) | (rgb.b << 20u) | (alpha << 30u);
++}

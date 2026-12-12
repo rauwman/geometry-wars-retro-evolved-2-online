@@ -1,0 +1,177 @@
+diff --git a/include/rex/graphics/pipeline/render_target/cache.h b/include/rex/graphics/pipeline/render_target/cache.h
+index 008ae45..0afb998 100644
+--- a/include/rex/graphics/pipeline/render_target/cache.h
++++ b/include/rex/graphics/pipeline/render_target/cache.h
+@@ -591,6 +591,10 @@ class RenderTargetCache {
+   };
+   // For a resolve with host render targets, whether textures sampling its destination can be
+   // copied from the one render target owning the resolved area (resolve_copy_into_textures).
++  // With converting, for a texture of another format, written by a compute shader (gw2_native_resolve).
++  ResolveTextureCopyResult PlanResolveTextureCopy(const draw_util::ResolveInfo& resolve_info,
++                                                  draw_util::ResolveTextureCopy& copy_out,
++                                                  RenderTarget*& source_out, bool converting);
+   ResolveTextureCopyResult PlanResolveTextureCopy(const draw_util::ResolveInfo& resolve_info,
+                                                   draw_util::ResolveTextureCopy& copy_out,
+                                                   RenderTarget*& source_out);
+@@ -614,6 +618,22 @@ class RenderTargetCache {
+     RenderTargetKey source_key;
+     TextureCache::DeferredResolveTexture texture;
+     uint64_t frame;
++    // The texture has another format than the render target (gw2_native_resolve).
++    bool converted;
++
++    // Whether the other resolve writes every byte this one does, whatever its source.
++    bool IsOverwrittenBy(const DeferredResolve& other) const {
++      const auto& a = copy_constants.dest_relative;
++      const auto& b = other.copy_constants.dest_relative;
++      return extent_start == other.extent_start && extent_length == other.extent_length &&
++             dest_base == other.dest_base && copy_shader == other.copy_shader &&
++             group_count_x == other.group_count_x && group_count_y == other.group_count_y &&
++             a.dest_info.copy_dest_format == b.dest_info.copy_dest_format &&
++             a.dest_info.copy_dest_array == b.dest_info.copy_dest_array &&
++             a.dest_info.copy_dest_slice == b.dest_info.copy_dest_slice &&
++             !std::memcmp(&a.dest_coordinate_info, &b.dest_coordinate_info,
++                          sizeof(a.dest_coordinate_info));
++    }
+ 
+     bool WritesSameAs(const DeferredResolve& other) const {
+       return extent_start == other.extent_start && extent_length == other.extent_length &&
+@@ -628,7 +648,8 @@ class RenderTargetCache {
+                                           uint32_t group_count_x, uint32_t group_count_y);
+   bool CanDeferResolveWriteback(const draw_util::ResolveTextureCopy& copy,
+                                 const TextureCache& texture_cache,
+-                                TextureCache::DeferredResolveTexture texture) const;
++                                TextureCache::DeferredResolveTexture texture,
++                                bool converted = false) const;
+   // Before a resolve writes its range: deferred resolves writing the same bytes are dropped, others
+   // overlapping it written.
+   void PrepareResolveDestination(const DeferredResolve& writes);
+diff --git a/include/rex/graphics/pipeline/texture/cache.h b/include/rex/graphics/pipeline/texture/cache.h
+index 2db832d..99d8e15 100644
+--- a/include/rex/graphics/pipeline/texture/cache.h
++++ b/include/rex/graphics/pipeline/texture/cache.h
+@@ -110,6 +110,16 @@ class TextureCache {
+   void SetHoldsDeferredResolve(DeferredResolveTexture texture, bool holds) {
+     static_cast<Texture*>(const_cast<void*>(texture))->SetHoldsDeferredResolve(holds);
+   }
++  bool IsDeferredResolveTextureOutdated(DeferredResolveTexture texture) const {
++    return static_cast<const Texture*>(texture)->outdated_mask() != 0;
++  }
++  // Resolves write whole 8x8 blocks, also when the texture ends within the last ones.
++  bool TextureCoversResolveExceptPadding(DeferredResolveTexture texture, uint32_t width,
++                                         uint32_t height) const {
++    const TextureKey& key = static_cast<const Texture*>(texture)->key();
++    return ((key.GetWidth() + 7) & ~uint32_t(7)) == width &&
++           ((key.GetHeight() + 7) & ~uint32_t(7)) == height;
++  }
+   bool TextureCoversResolve(DeferredResolveTexture texture, uint32_t width,
+                             uint32_t height) const {
+     const TextureKey& key = static_cast<const Texture*>(texture)->key();
+diff --git a/src/graphics/pipeline/render_target/cache.cpp b/src/graphics/pipeline/render_target/cache.cpp
+index 7a66b21..59c0334 100644
+--- a/src/graphics/pipeline/render_target/cache.cpp
++++ b/src/graphics/pipeline/render_target/cache.cpp
+@@ -56,6 +56,11 @@ REXCVAR_DEFINE_BOOL(resolve_defer_writeback, true, "GPU",
+                     "texture sampling it only when something else needs that memory")
+     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+ 
++REXCVAR_DEFINE_BOOL(gw2_native_resolve, true, "GPU",
++                    "Convert resolved floating-point render targets into the textures sampling "
++                    "them on the GPU without going through the emulated EDRAM and memory")
++    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
++
+ namespace rex::graphics {
+ 
+ void RenderTargetCache::GetPSIColorFormatInfo(xenos::ColorRenderTargetFormat format,
+@@ -465,7 +470,11 @@ RenderTargetCache::DeferredResolve RenderTargetCache::GetResolveWrites(
+ 
+ bool RenderTargetCache::CanDeferResolveWriteback(
+     const draw_util::ResolveTextureCopy& copy, const TextureCache& texture_cache,
+-    TextureCache::DeferredResolveTexture texture) const {
++    TextureCache::DeferredResolveTexture texture, bool converted) const {
++  if (converted) {
++    return REXCVAR_GET(resolve_defer_writeback) && resolve_writeback_deferral_allowed_ &&
++           texture_cache.TextureCoversResolveExceptPadding(texture, copy.width, copy.height);
++  }
+   // Rewriting the memory from the texture reproduces only what the texture covers. Without
+   // resolution scaling, other GPU work reads the resolved memory directly.
+   return REXCVAR_GET(resolve_defer_writeback) && resolve_writeback_deferral_allowed_ &&
+@@ -484,7 +493,7 @@ void RenderTargetCache::PrepareResolveDestination(const DeferredResolve& writes)
+     deferred_resolves_[i] = deferred_resolves_.back();
+     deferred_resolves_.pop_back();
+     deferred_resolve_texture_cache_->SetHoldsDeferredResolve(resolve.texture, false);
+-    if (resolve.WritesSameAs(writes)) {
++    if (resolve.WritesSameAs(writes) || (resolve.converted && resolve.IsOverwrittenBy(writes))) {
+       continue;
+     }
+     if (!MaterializeDeferredResolve(resolve)) {
+@@ -1760,7 +1769,14 @@ void RenderTargetCache::ChangeOwnership(RenderTargetKey dest, uint32_t start_til
+ RenderTargetCache::ResolveTextureCopyResult RenderTargetCache::PlanResolveTextureCopy(
+     const draw_util::ResolveInfo& resolve_info, draw_util::ResolveTextureCopy& copy_out,
+     RenderTarget*& source_out) {
+-  if (!REXCVAR_GET(resolve_copy_into_textures) || AreHostRenderTargetsReduced()) {
++  return PlanResolveTextureCopy(resolve_info, copy_out, source_out, false);
++}
++
++RenderTargetCache::ResolveTextureCopyResult RenderTargetCache::PlanResolveTextureCopy(
++    const draw_util::ResolveInfo& resolve_info, draw_util::ResolveTextureCopy& copy_out,
++    RenderTarget*& source_out, bool converting) {
++  if (converting ? !REXCVAR_GET(gw2_native_resolve)
++                 : !REXCVAR_GET(resolve_copy_into_textures) || AreHostRenderTargetsReduced()) {
+     return ResolveTextureCopyResult::kDisabled;
+   }
+   if (resolve_info.IsCopyingDepth()) {
+@@ -1776,12 +1792,20 @@ RenderTargetCache::ResolveTextureCopyResult RenderTargetCache::PlanResolveTextur
+   bool is_2_10_10_10 =
+       edram_format == xenos::ColorRenderTargetFormat::k_2_10_10_10 ||
+       edram_format == xenos::ColorRenderTargetFormat::k_2_10_10_10_AS_10_10_10_10;
+-  if (!(edram_format == xenos::ColorRenderTargetFormat::k_8_8_8_8 &&
+-        dest_format == xenos::TextureFormat::k_8_8_8_8) &&
+-      !(is_2_10_10_10 && dest_format == xenos::TextureFormat::k_2_10_10_10)) {
++  bool is_7e3 =
++      edram_format == xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT ||
++      edram_format == xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT_AS_16_16_16_16;
++  if (converting) {
++    if (!(is_2_10_10_10 || is_7e3) || (dest_format != xenos::TextureFormat::k_2_10_10_10 &&
++                                       dest_format != xenos::TextureFormat::k_16_16_16_16)) {
++      return ResolveTextureCopyResult::kFormat;
++    }
++  } else if (!(edram_format == xenos::ColorRenderTargetFormat::k_8_8_8_8 &&
++               dest_format == xenos::TextureFormat::k_8_8_8_8) &&
++             !(is_2_10_10_10 && dest_format == xenos::TextureFormat::k_2_10_10_10)) {
+     return ResolveTextureCopyResult::kFormat;
+   }
+-  if (dest_info.copy_dest_exp_bias || dest_info.copy_dest_array ||
++  if ((!converting && dest_info.copy_dest_exp_bias) || dest_info.copy_dest_array ||
+       uint32_t(dest_info.copy_dest_endian) > uint32_t(xenos::Endian128::k16in32) ||
+       !xenos::IsSingleCopySampleSelected(
+           resolve_info.copy_dest_coordinate_info.copy_sample_select)) {
+@@ -1820,8 +1844,12 @@ RenderTargetCache::ResolveTextureCopyResult RenderTargetCache::PlanResolveTextur
+   bool key_is_2_10_10_10 =
+       key_format == xenos::ColorRenderTargetFormat::k_2_10_10_10 ||
+       key_format == xenos::ColorRenderTargetFormat::k_2_10_10_10_AS_10_10_10_10;
+-  if (is_2_10_10_10 ? !key_is_2_10_10_10
+-                    : key_format != xenos::ColorRenderTargetFormat::k_8_8_8_8) {
++  bool key_is_7e3 =
++      key_format == xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT ||
++      key_format == xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT_AS_16_16_16_16;
++  if (is_7e3          ? !key_is_7e3
++      : is_2_10_10_10 ? !key_is_2_10_10_10
++                      : key_format != xenos::ColorRenderTargetFormat::k_8_8_8_8) {
+     return ResolveTextureCopyResult::kAliasing;
+   }
+   uint32_t width = resolve_info.coordinate_info.width_div_8 << xenos::kResolveAlignmentPixelsLog2;
+diff --git a/src/graphics/pipeline/texture/cache.cpp b/src/graphics/pipeline/texture/cache.cpp
+index 7935f25..6c54938 100644
+--- a/src/graphics/pipeline/texture/cache.cpp
++++ b/src/graphics/pipeline/texture/cache.cpp
+@@ -467,7 +467,8 @@ bool TextureCache::CommitPreparedTextureLoad(const PendingTextureLoad& pending_l
+     }
+   }
+ 
+-  if (texture_key.scaled_resolve && scaled_resolve_read_callback_) {
++  // Without resolution scaling, deferred resolves leave the shared memory unwritten.
++  if ((texture_key.scaled_resolve || !IsDrawResolutionScaled()) && scaled_resolve_read_callback_) {
+     if (pending_load.load_base) {
+       scaled_resolve_read_callback_(texture_key.base_page << 12, texture.GetGuestBaseSize());
+     }
