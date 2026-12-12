@@ -34,7 +34,7 @@ What is new in each version is in the [release notes](https://github.com/rauwman
 - Improved frame pacing and performance, with less unnecessary GPU and CPU work, especially at higher render resolutions
 - Automatic discrete-GPU preference on hybrid systems, and a more reliable Exit Game
 - Frame rate in the window title, and an in-game frame rate counter (**F2**)
-- Local profile and progression, local scores, offline leaderboards, and all 12 achievements (**F7** overlay), with no Xbox Live connection
+- Local profile and progression, local scores, offline leaderboards, and all 12 achievements (**F7**), with no Xbox Live connection
 - Optional online leaderboard: pick an online name in the launcher, and your best scores show up in the game's Overall, My score and Friends boards, with replays and player cards. The server is hosted and built in; see [docs/online.md](online.md)
 - Portable `user_data` folder next to the program, with automatic migration of v0.1.0 data
 - **F11** in the launcher and **F11** in the game are independent: the launcher's fullscreen never changes the game's Display mode
@@ -132,7 +132,7 @@ The launcher's **Achievements** page lists the game's 12 achievements (200G in t
 
 ### Achievements, leaderboards and Xbox Live
 There is no Xbox Live connection and no Microsoft sign-in. Without an online name ([docs/online.md](online.md)) everything stays offline.
-- **Achievements**: the game's achievements menu item and **F7** open the same list in game. B, Escape or F7 closes it. Unlocks show the usual notification and are kept between runs on this PC, with no synchronization with Xbox Live.
+- **Achievements**: the game's achievements menu item and **F7** open the Achievements page of the in-game menu (**F1**). B, Escape or F7 closes it. Unlocks show the usual notification and are kept between runs on this PC, with no synchronization with Xbox Live.
 - **Leaderboards**: without an online name the leaderboard screens show your own scores only, kept in a local file. With one they show the global and friends boards.
 - **Profile**: the game's profile and options are saved locally.
 

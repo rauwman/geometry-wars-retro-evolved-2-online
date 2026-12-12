@@ -15,7 +15,7 @@ The game has one leaderboard per game mode, written and read through these calls
 | Scoreboard preview and friends board | `XUserReadStats` | the port fills ReXGlue's empty answer |
 | Friends | `XFriendsCreateEnumerator` (`sub_820E8A98`) | ReXGlue fails it, so the game sees no friends; with an online account the port lists the server's players (see [online.md](online.md)) |
 | Achievements | `XUserWriteAchievements`, `XUserCreateAchievementEnumerator` | ReXGlue |
-| Achievements screen | `XamShowAchievementsUI` | the port opens its achievements overlay |
+| Achievements screen | `XamShowAchievementsUI` | the port opens its menu's Achievements page |
 
 The only network imports are `NetDll_XNetStartup` and `NetDll_WSAStartup`, which ReXGlue answers. The game has no socket, matchmaking or online multiplayer calls, so reporting a Live sign-in cannot start any network code. Only the leaderboard, score and scoreboard code tests the Live state; profile and achievements accept a local sign-in as well.
 
@@ -68,7 +68,7 @@ Unlock progress is not part of the stats. It lives in the 48-byte profile (setti
 
 The 12 achievements (200 gamerscore) come from the XDBF inside `default.xex`: names, descriptions, gamerscore and icons, in the language ReXGlue is set to. The game's `XUserWriteAchievements` unlocks them in ReXGlue's achievement store, which saves `<user_data_root>/achievements/584108FF.toml` and raises the stock unlock notification. The game reads its earned achievements back through ReXGlue's enumerator when it starts.
 
-Choosing Achievements in the game opens the achievements overlay: the 12 achievements in a window centred on the screen, about 70% of the viewport and no larger than 560 by 460. While it is up the game sees a neutral controller, the left stick or D-pad scrolls the list, and B closes it; Escape and F7 close it too. F7 also opens it at any time. The achievement data, icons and unlock toast are ReXGlue's; the window, the list and the B Back footer are drawn by the project's overlay in ReXGlue's style.
+Choosing Achievements in the game, or pressing F7 at any time, opens the Achievements page of the in-game Options menu (see [launcher.md](launcher.md#options-menu)): all 12 at once, with the description and the unlock day of the marked one. The achievement data, icons and unlock toast are ReXGlue's; the page is drawn by the project.
 
 ## Files
 

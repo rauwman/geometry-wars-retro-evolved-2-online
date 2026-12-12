@@ -17,7 +17,6 @@
 #include <rex/ui/windowed_app_context.h>
 #include <rex/version.h>
 
-#include "achievements_overlay.h"
 #include "active_log.h"
 #include "diagnostics.h"
 #include "frame_counter.h"
@@ -255,8 +254,7 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
         .stats_file = StatsFileForAccount(kernel),
         .user = {profile->xuid(), profile->name()},
         .bridge = {
-            .open_achievements = [this] { app_context().CallInUIThreadDeferred([this] { OpenAchievements(); }); },
-            .close_achievements = [this] { app_context().CallInUIThreadDeferred([this] { CloseAchievements(); }); },
+            .open_achievements = [] { gw2::OpenOptionsMenuOnAchievements(); },
             .toggle_options = [] { gw2::ToggleOptionsMenu(); },
         },
     });
@@ -271,7 +269,6 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
     }
     gw2::DetachOptionsMenu();
     gw2::DetachWindowHost();
-    CloseAchievements();
     REXLOG_INFO("Execution complete: clean exit, uptime {}", gw2::ProcessUptimeText());
   }
 
@@ -284,15 +281,10 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
     std::_Exit(0);
   }
 
-  // F7 toggles the same overlay as the game's Achievements item. The overlay is owned here, not by ReXApp.
+  // F7 opens the options menu on the same page as the game's Achievements item. ReXApp gets no overlay to own.
   std::unique_ptr<rex::ui::ImGuiDialog> CreateAchievementsOverlay() override {
-    if (launcher_open_) {
-      return nullptr;
-    }
-    if (achievements_) {
-      CloseAchievements();
-    } else {
-      OpenAchievements();
+    if (!launcher_open_) {
+      gw2::ToggleAchievementsPage();
     }
     return nullptr;
   }
@@ -445,7 +437,7 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
     gw2::AttachOptionsMenu(
         window(), imgui_drawer(),
         {.settings = settings_.get(),
-         .can_open = [this] { return !achievements_ && gw2::replay::OptionsMenuAllowed(); },
+         .can_open = [] { return gw2::replay::OptionsMenuAllowed(); },
          .set_system_ui = [this](bool open) {
            if (auto* kernel = runtime() ? runtime()->kernel_state() : nullptr) {
              kernel->BroadcastNotification(kXNotificationSystemUI, open ? 1 : 0);
@@ -457,7 +449,10 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
            }
            cvars_.Assign(gw2::kFullscreenKey, fullscreen ? "true" : "false");
          },
-         .restart = [this] { return RestartInNewWindow(); }});
+         .restart = [this] { return RestartInNewWindow(); },
+         .achievements = &achievements(),
+         .immediate_drawer = immediate_drawer(),
+         .runtime = runtime()});
     // Replaces ReXApp's own callback, which the menu's version repeats.
     if (auto* input = static_cast<rex::input::InputSystem*>(runtime()->input_system())) {
       input->SetActiveCallback(gw2::GameInputActive);
@@ -465,7 +460,7 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
   }
 
   bool CursorUiActive() const {
-    return launcher_open_ || gw2::OptionsMenuOpen() || achievements_ != nullptr;
+    return launcher_open_ || gw2::OptionsMenuOpen();
   }
 
   // Quit, and the end of the old process after a self-update. On Linux the full teardown from the launcher made the
@@ -510,25 +505,6 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
     settings_->SaveNow(gw2::kFullscreenKey, value);
   }
 
-  void OpenAchievements() {
-    if (achievements_ || gw2::OptionsMenuOpen() || !runtime() || !runtime()->kernel_state() ||
-        !imgui_drawer() || !immediate_drawer()) return;
-    achievements_ = std::make_unique<gw2::AchievementsOverlay>(
-        imgui_drawer(), immediate_drawer(), runtime(), &achievements(),
-        gw2::AchievementsOverlay::Controls{
-            .request_close = [this] { app_context().CallInUIThreadDeferred([this] { CloseAchievements(); }); },
-            .scroll_axis = [] { return gw2::live::AchievementsScrollAxis(); },
-        });
-    gw2::live::SetAchievementsModal(true);
-  }
-
-  void CloseAchievements() {
-    if (!achievements_) return;
-    achievements_.reset();
-    gw2::live::SetAchievementsModal(false);
-  }
-
-  std::unique_ptr<gw2::AchievementsOverlay> achievements_;
   std::filesystem::path shipped_config_;
   gw2::UserDataSelection user_data_;
   gw2::RexCvars cvars_;

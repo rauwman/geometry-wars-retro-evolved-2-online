@@ -54,7 +54,7 @@ rows are tagged where useful: items tagged `optional` or `GAME_ADAPTATION` depen
 | `LaunchModule` | Show the launcher after the runtime exists (valid files) or start the game |
 | `OnPostSetup` | Install offline Live services once the user profile exists (`GAME_ADAPTATION`, only if the game uses Live stats) |
 | `OnShutdown` | Shut input down, detach cheat menu/window host, close overlays |
-| `CreateAchievementsOverlay` | Map F7 to the project's own overlay (`optional`, `GAME_ADAPTATION`) |
+| `CreateAchievementsOverlay` | Map F7 to the Achievements page of the project's options menu (`optional`, `GAME_ADAPTATION`) |
 
 Related ReXGlue facts discovered and relied on:
 - A restart-only cvar set from a config file is marked "pending restart" by the SDK even though nothing it configures exists yet; `rex::cvar::ClearPendingRestartFlags()` after load makes PLAY restart only for launcher edits (`gw2::SettleStartupCvars`, `src/launcher_cvars.cpp`). `CONFIRMED` by `tests/restart_state_tests.cpp`.

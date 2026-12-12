@@ -102,6 +102,27 @@ inline int WrapIndex(int index, int count, int step) {
   return ((index + step) % count + count) % count;
 }
 
+// The entry next to `index` in a list shown in two columns, filled from the top: up and down run through the whole list
+// and wrap around, left and right change the column. A shorter second column goes to its last entry.
+inline int StepTwoColumns(int index, int count, int step_x, int step_y) {
+  if (count <= 0) {
+    return 0;
+  }
+  if (step_y != 0) {
+    return WrapIndex(index, count, step_y);
+  }
+  const int rows = (count + 1) / 2;
+  if (step_x == 0 || count <= rows) {
+    return index;
+  }
+  return index >= rows ? index - rows : std::min(index + rows, count - 1);
+}
+
+// The game may read input unless the menu is open. A pointer over another overlay keeps its clicks from the game.
+constexpr bool GameInputAllowed(bool menu_open, bool pointer_over_overlay) {
+  return !menu_open && !pointer_over_overlay;
+}
+
 // The largest of each page's row count, so a window height fixed to it fits every page.
 inline size_t MaxRowCount(const std::vector<size_t>& page_row_counts) {
   size_t max_rows = 0;

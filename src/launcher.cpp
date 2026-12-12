@@ -216,15 +216,6 @@ struct InstallOutcome {
   GameFileState files = GameFileState::kMissing;
 };
 
-std::vector<AchievementEntry> LoadAchievementEntries(const rex::system::AchievementManager& manager) {
-  std::vector<AchievementEntry> entries;
-  for (rex::system::AchievementInfo& info : manager.ListAchievements()) {
-    const bool unlocked = manager.IsUnlocked(info.id);
-    entries.push_back({std::move(info), unlocked});
-  }
-  return entries;
-}
-
 std::vector<trg::Option> ToTrgOptions(const std::vector<SettingChoice>& choices) {
   std::vector<trg::Option> options;
   options.reserve(choices.size());

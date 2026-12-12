@@ -13,7 +13,6 @@ namespace gw2::live {
 // The app side of what the game asks the host for. Both run on a guest thread.
 struct AppBridge {
   std::function<void()> open_achievements;
-  std::function<void()> close_achievements;
   // L3 + R3 pressed together on a controller the game reads: opens or closes the in-game Options menu.
   std::function<void()> toggle_options;
 };
@@ -59,16 +58,5 @@ bool IsOwnPlayer(uint64_t game_xuid);
 // Reports the replay of a player's run in a mode; `score` is the score of the replay that was watched. True when the server
 // noted the report (or had it already); *why says what went wrong otherwise.
 bool ReportReplay(uint64_t game_xuid, uint32_t view, int64_t score, std::string* why);
-
-// Set while the achievements overlay is up: the game's controller input stays neutral, and B closes
-// the overlay without the game seeing that press.
-void SetAchievementsModal(bool modal);
-
-// Whether the achievements gate needs the game's input unfiltered: the overlay is up, or the B that closed it is still
-// held. Safe to read from any thread.
-bool AchievementsHoldInput();
-
-// Left stick or D-pad direction read from the game's controller while the overlay is up: -1 up .. 1 down.
-float AchievementsScrollAxis();
 
 }  // namespace gw2::live

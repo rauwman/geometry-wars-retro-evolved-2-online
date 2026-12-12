@@ -1,8 +1,8 @@
 <#
 .SYNOPSIS
   Builds and runs tests\live_tests.cpp (the local stats store and the guest-buffer helpers behind the offline Live
-  services), tests\achievements_overlay_rules_tests.cpp (the achievements overlay's controller and window-size
-  rules), tests\options_menu_tests.cpp (the in-game Options menu's L3 + R3 combo detector and choice stepping),
+  services), tests\options_menu_tests.cpp (the in-game Options menu's L3 + R3 combo detector, choice stepping and
+  achievement columns),
   tests\launcher_tests.cpp (game-file validation, package reading and safe install, launcher settings,
   the window fit and the achievement summary), tests\launcher_settings_tests.cpp (the settings model, the PLAY gate,
   the Display, Graphics and Gameplay options), tests\graphics_adapter_tests.cpp (the Graphics card values and
@@ -29,7 +29,6 @@ $SrcDirPath = (Join-Path $Root 'src') -replace '\\', '/'
 $SrcDirDefine = if ($PSVersionTable.PSVersion -ge [version]'7.3') { '-DGW2_SRC_DIR="' + $SrcDirPath + '"' } else { '-DGW2_SRC_DIR=\"' + $SrcDirPath + '\"' }
 $OutDir = Join-Path $Root 'build\tests'
 $Exe = Join-Path $OutDir 'live_tests.exe'
-$RulesExe = Join-Path $OutDir 'achievements_overlay_rules_tests.exe'
 $OptionsMenuExe = Join-Path $OutDir 'options_menu_tests.exe'
 $LauncherExe = Join-Path $OutDir 'launcher_tests.exe'
 $SettingsExe = Join-Path $OutDir 'launcher_settings_tests.exe'
@@ -90,9 +89,6 @@ try {
     & $ClangXX -std=c++23 -O1 -Wall -Wextra -I (Join-Path $Root 'src') `
         (Join-Path $Root 'tests\live_tests.cpp') (Join-Path $Root 'src\local_stats.cpp') (Join-Path $Root 'src\live_stats.cpp') `
         -o $Exe
-    if ($LASTEXITCODE) { throw "Test build failed ($LASTEXITCODE)" }
-    & $ClangXX -std=c++23 -O1 -Wall -Wextra -I (Join-Path $Root 'src') `
-        (Join-Path $Root 'tests\achievements_overlay_rules_tests.cpp') -o $RulesExe
     if ($LASTEXITCODE) { throw "Test build failed ($LASTEXITCODE)" }
     & $ClangXX -std=c++23 -O1 -Wall -Wextra -I (Join-Path $Root 'src') `
         (Join-Path $Root 'tests\options_menu_tests.cpp') -o $OptionsMenuExe
@@ -198,8 +194,6 @@ try {
 
 & $Exe
 if ($LASTEXITCODE) { throw "Tests failed ($LASTEXITCODE)" }
-& $RulesExe
-if ($LASTEXITCODE) { throw "Achievements overlay rule tests failed ($LASTEXITCODE)" }
 & $OptionsMenuExe
 if ($LASTEXITCODE) { throw "Options menu rule tests failed ($LASTEXITCODE)" }
 & $LauncherExe

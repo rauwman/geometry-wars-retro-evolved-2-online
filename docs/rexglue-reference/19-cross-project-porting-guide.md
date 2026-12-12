@@ -44,7 +44,7 @@ Same pinned ReXGlue (v0.10.0, commit `f5337cdc`) or you re-validate every patch 
 | CRT native `memcpy`/`memset` | `src/crt_native.cpp` | `GAME_ADAPTATION`; confirm ABI and stack side effects |
 | Cursor visibility | `src/window_host.*` | Last-input state machine is portable |
 | ThinLTO | `CMakeLists.txt` `gw2_enable_thinlto` | Needs lld on Linux |
-| Offline Live services | `src/live_*.{h,cpp}`, `src/local_stats.*`, `src/achievements_overlay*` | Only if the game uses Xbox Live stats/achievements |
+| Offline Live services | `src/live_*.{h,cpp}`, `src/local_stats.*` | Only if the game uses Xbox Live stats/achievements |
 | Icon pipeline | `tools/make-app-icon.py`, `packaging/icons` | |
 | Analysis docs | `docs/package-analysis.md` | |
 

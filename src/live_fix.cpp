@@ -4,13 +4,11 @@
 #include <chrono>
 #include <cstring>
 #include <iterator>
-#include <mutex>
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
 
-#include "achievements_overlay_rules.h"
 #include "guest_memory.h"
 #include "online_board.h"
 #include "online_client.h"
@@ -28,8 +26,6 @@ namespace {
 constexpr uint32_t kSignedInLocally = 1;
 constexpr uint32_t kSignedInToLive = 2;
 constexpr uint32_t kInputStateGamepadOffset = 4;
-constexpr uint32_t kInputStateGamepadSize = 12;
-constexpr uint32_t kThumbLeftYOffset = 6;
 
 struct Services {
   Services(std::filesystem::path file, LocalUser user) : stats(std::move(file)), board(stats, std::move(user)) {}
@@ -49,10 +45,6 @@ struct Services {
 // Never freed: hooks may still run while the process exits.
 std::atomic<Services*> g_services{nullptr};
 AppBridge g_bridge;
-std::mutex g_gate_mutex;
-AchievementsOverlayGate g_gate;  // guarded by g_gate_mutex
-std::atomic<float> g_scroll_axis{0.0f};
-std::atomic<bool> g_holds_input{false};
 
 Services* Active() { return g_services.load(std::memory_order_acquire); }
 
@@ -126,20 +118,6 @@ void FilterGuestInput(PPCContext& ctx, uint8_t* base, uint32_t user, uint32_t st
       buttons &= uint16_t(~kOptionsMenuButtons);
       StoreBE<uint16_t>(base, state + kInputStateGamepadOffset, buttons);
     }
-  }
-  const int thumb_y = static_cast<int16_t>(LoadBE16(base, state + kInputStateGamepadOffset + kThumbLeftYOffset));
-  AchievementsOverlayGate::Verdict verdict;
-  {
-    std::lock_guard lock(g_gate_mutex);
-    verdict = g_gate.Poll(user, buttons, thumb_y);
-    g_holds_input.store(g_gate.HoldsInput(), std::memory_order_release);
-  }
-  g_scroll_axis.store(verdict.scroll, std::memory_order_relaxed);
-  if (verdict.close && g_bridge.close_achievements) g_bridge.close_achievements();
-  if (verdict.hide_input) {
-    std::memset(base + state + kInputStateGamepadOffset, 0, kInputStateGamepadSize);
-  } else if (verdict.clear_b) {
-    StoreBE<uint16_t>(base, state + kInputStateGamepadOffset, buttons & ~kXinputButtonB);
   }
 }
 
@@ -341,19 +319,6 @@ bool ReportReplay(uint64_t game_xuid, uint32_t view, int64_t score, std::string*
   return false;
 }
 
-void SetAchievementsModal(bool modal) {
-  {
-    std::lock_guard lock(g_gate_mutex);
-    g_gate.SetOpen(modal);
-    g_holds_input.store(g_gate.HoldsInput(), std::memory_order_release);
-  }
-  g_scroll_axis.store(0.0f, std::memory_order_relaxed);
-}
-
-bool AchievementsHoldInput() { return g_holds_input.load(std::memory_order_acquire); }
-
-float AchievementsScrollAxis() { return g_scroll_axis.load(std::memory_order_relaxed); }
-
 }  // namespace gw2::live
 
 using namespace gw2;
@@ -489,7 +454,7 @@ REX_HOOK_RAW(sub_820955D0) {
   ServeReadStats(base, *services->source.load(std::memory_order_acquire), xuid_count, xuids, spec_count, specs, LoadBE32(base, size_ptr), results);
 }
 
-// XamShowAchievementsUI(user): opens the achievements overlay instead of ReXGlue's stub.
+// XamShowAchievementsUI(user): opens the menu's Achievements page instead of ReXGlue's stub.
 REX_EXTERN(__imp__sub_82094DF8);
 REX_HOOK_RAW(sub_82094DF8) {
   if (!g_bridge.open_achievements) {
@@ -500,14 +465,14 @@ REX_HOOK_RAW(sub_82094DF8) {
   ctx.r3.u64 = kErrorSuccess;
 }
 
-// XInputGetState(user, state): the game stays out of the way while the achievements overlay is up.
+// XInputGetState(user, state): the game never sees the L3 + R3 that opens and closes the options menu.
 REX_EXTERN(__imp__sub_82094B60);
 REX_HOOK_RAW(sub_82094B60) {
   const uint32_t user = ctx.r3.u32;
   const uint32_t state = ctx.r4.u32;
   __imp__sub_82094B60(ctx, base);
   // The game's input is what it sees after the filter, so the replay samples after it and, during a playback,
-  // replaces it without the filter getting a say (no options menu or overlay from the player's pad).
+  // replaces it without the filter getting a say (no options menu from the player's pad).
   if (!gw2::replay::PlaybackActive()) FilterGuestInput(ctx, base, user, state);
   gw2::replay::ObserveGuestInput(ctx, base, user, state);
 }

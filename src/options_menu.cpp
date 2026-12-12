@@ -6,6 +6,8 @@
 #include <cfloat>
 #include <chrono>
 #include <cstddef>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -14,22 +16,24 @@
 #include <imgui.h>
 
 #include <rex/logging.h>
+#include <rex/system/achievement_manager.h>
 #include <rex/ui/imgui_dialog.h>
 #include <rex/ui/imgui_drawer.h>
+#include <rex/ui/immediate_drawer.h>
+#include <rex/ui/overlay/achievement_icon_cache.h>
 #include <rex/ui/virtual_key.h>
 #include <rex/ui/window.h>
 #include <rex/ui/window_listener.h>
 
-#include "achievements_overlay_rules.h"
 #include "aspect_ratio.h"
 #include "frame_limiter.h"
 #include "imgui_gamepad.h"
 #include "launcher.h"
+#include "launcher_achievements.h"
 #include "launcher_cvars.h"
 #include "launcher_platform.h"
 #include "launcher_options.h"
 #include "launcher_settings.h"
-#include "live_fix.h"
 #include "options_menu_rules.h"
 #include "profile_screen.h"
 
@@ -41,6 +45,8 @@ constexpr size_t kInputZOrder = 1001;
 
 const ImVec4 kPanel(0.03f, 0.04f, 0.09f, 0.94f);
 const ImVec4 kDim(0.64f, 0.66f, 0.76f, 1.0f);
+const ImVec4 kGamerscore(0.96f, 0.77f, 0.26f, 1.0f);
+const ImVec4 kGreen(0.365f, 1.0f, 0.478f, 1.0f);
 const ImVec4 kShade(0.0f, 0.0f, 0.0f, 0.55f);
 // ImGui's own navigation would take the arrow keys and the D-pad; the menu moves through its rows itself.
 constexpr ImGuiConfigFlags kNavFlags = ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
@@ -79,6 +85,8 @@ struct Page {
   const char* note = nullptr;
   // The player card, which has its own rows.
   bool player = false;
+  // The achievements list, likewise.
+  bool achievements = false;
 };
 
 Row BoolRow(const char* label, const char* help, std::string key, bool def, const char* off, const char* on) {
@@ -200,8 +208,26 @@ std::function<void(std::function<void()>)> g_post;
 
 class OptionsMenuDialog final : public rex::ui::ImGuiDialog {
  public:
-  OptionsMenuDialog(rex::ui::ImGuiDrawer* drawer, bool player)
-      : ImGuiDialog(drawer), pages_(BuildPages(*g_host.settings)), max_rows_(MaxPageRowCount(pages_)), player_(player) {
+  enum class Start { kOptions, kPlayer, kAchievements };
+
+  OptionsMenuDialog(rex::ui::ImGuiDrawer* drawer, Start start)
+      : ImGuiDialog(drawer),
+        pages_(BuildPages(*g_host.settings)),
+        max_rows_(MaxPageRowCount(pages_)),
+        player_(start == Start::kPlayer),
+        titled_(start == Start::kOptions) {
+    if (g_host.achievements && g_host.immediate_drawer && g_host.runtime) {
+      achievements_ = LoadAchievementEntries(*g_host.achievements);
+    }
+    if (!achievements_.empty()) {
+      icons_ = std::make_unique<rex::ui::AchievementIconCache>(g_host.immediate_drawer, g_host.runtime);
+      Page page{std::string(PageName(PageId::kAchievements)), {}};
+      page.achievements = true;
+      pages_.push_back(std::move(page));
+      if (start == Start::kAchievements) {
+        page_ = int(pages_.size()) - 1;
+      }
+    }
     if (player_) {
       Page page{"Player", {}};
       page.player = true;
@@ -220,6 +246,18 @@ class OptionsMenuDialog final : public rex::ui::ImGuiDialog {
   }
 
   void RequestClose() { close_.Request(); }
+
+  // F7: to the achievements, or out of the menu when they are in front already.
+  void ToggleAchievements() {
+    if (close_.requested()) {
+      return;
+    }
+    if (OnAchievementsPage()) {
+      close_.Request();
+    } else if (!achievements_.empty()) {
+      SelectPage(int(pages_.size()) - 1);
+    }
+  }
 
   enum class Action { kUp, kDown, kLeft, kRight, kChange, kPreviousPage, kNextPage, kRestart, kBack };
 
@@ -253,6 +291,17 @@ class OptionsMenuDialog final : public rex::ui::ImGuiDialog {
         case Action::kLeft: PressCard(online::kCardLeft); return;
         case Action::kRight: PressCard(online::kCardRight); return;
         case Action::kChange: PressCard(online::kCardA); return;
+        default: break;
+      }
+    }
+    if (OnAchievementsPage()) {
+      const int count = int(achievements_.size());
+      switch (action) {
+        case Action::kUp: achievement_ = StepTwoColumns(achievement_, count, 0, -1); return;
+        case Action::kDown: achievement_ = StepTwoColumns(achievement_, count, 0, 1); return;
+        case Action::kLeft: achievement_ = StepTwoColumns(achievement_, count, -1, 0); return;
+        case Action::kRight: achievement_ = StepTwoColumns(achievement_, count, 1, 0); return;
+        case Action::kChange: return;
         default: break;
       }
     }
@@ -325,6 +374,7 @@ class OptionsMenuDialog final : public rex::ui::ImGuiDialog {
 
  private:
   bool OnPlayerPage() const { return pages_[size_t(page_)].player; }
+  bool OnAchievementsPage() const { return pages_[size_t(page_)].achievements; }
 
   void PressCard(uint16_t buttons) {
     const online::ProfileCard::Action action = profile_screen::Press(buttons);
@@ -496,7 +546,34 @@ class OptionsMenuDialog final : public rex::ui::ImGuiDialog {
         max_h = std::max(max_h, WrappedTextHeight(row.help.c_str(), wrap_width));
       }
     }
+    for (const AchievementEntry& entry : achievements_) {
+      max_h = std::max(max_h, WrappedTextHeight(AchievementDescription(entry).c_str(),
+                                                AchievementTextWidth(entry, wrap_width)));
+    }
     return max_h;
+  }
+
+  // The description stands left of the state ("Locked", "Unlocked ...") and wraps before it.
+  static float AchievementTextWidth(const AchievementEntry& entry, float width) {
+    return width - ImGui::CalcTextSize(AchievementStateText(entry).c_str()).x - ImGui::GetFontSize() * 1.5f;
+  }
+
+  // The achievements page above its description: the summary line and two columns of rows.
+  static float AchievementsHeadHeight(float em) { return em * 1.6f; }
+  float AchievementsHeight(float em) const {
+    if (achievements_.empty()) {
+      return 0.0f;
+    }
+    const float spacing = ImGui::GetStyle().ItemSpacing.y;
+    return AchievementsHeadHeight(em) + (RowHeight(em) + spacing) * float((achievements_.size() + 1) / 2);
+  }
+
+  // Everything between the tabs and the help text: the rows of the tallest page and the note, or the achievements.
+  float SettingsHeight(float em, float note_capacity) const {
+    return (RowHeight(em) + ImGui::GetStyle().ItemSpacing.y) * float(max_rows_) + note_capacity;
+  }
+  float BodyHeight(float em, float note_capacity) const {
+    return std::max(SettingsHeight(em, note_capacity), AchievementsHeight(em));
   }
 
   // The player card: the head with name and rank, the column names and one row per mode.
@@ -506,22 +583,22 @@ class OptionsMenuDialog final : public rex::ui::ImGuiDialog {
     return CardHeadHeight(em) + spacing + em * 1.4f + (RowHeight(em) + spacing) * float(online::kProfileModes);
   }
 
-  // The outer window's one fixed height: title, tabs, rows up to the tallest page (max_rows_), the note and help
-  // capacities above, and the footer's reserved restart/status lines plus its always-shown hints line. A menu with the
-  // player card has the tabs on top and no title, and is at least as tall as the card with its message and hints.
+  // The outer window's one fixed height: title, tabs, the body (BodyHeight), the help capacity above, and the footer's
+  // reserved restart/status lines plus its always-shown hints line. A menu opened on the player card or the
+  // achievements has the tabs on top and no title; with the card it is at least as tall as the card with its message
+  // and hints.
   float FixedWindowHeight(ImFont* strong, float em, float note_capacity, float help_capacity) const {
     const ImGuiStyle& style = ImGui::GetStyle();
     float title_h = 0.0f;
-    if (!player_) {
+    if (titled_) {
       ImGui::PushFont(strong, em * kOptionsMenuTitleScale);
       title_h = ImGui::GetTextLineHeightWithSpacing();
       ImGui::PopFont();
     }
     const float line = ImGui::GetTextLineHeightWithSpacing();
     const float separator_h = style.ItemSpacing.y * 2.0f + 1.0f;
-    const float rows = (RowHeight(em) + style.ItemSpacing.y) * float(max_rows_);
-    const float settings = style.WindowPadding.y * 2.0f + title_h + line /* tabs */ + separator_h + rows +
-                           note_capacity + separator_h + help_capacity + line * (kFooterOptionalLines + 1.0f) +
+    const float settings = style.WindowPadding.y * 2.0f + title_h + line /* tabs */ + separator_h +
+                           BodyHeight(em, note_capacity) + separator_h + help_capacity + line * (kFooterOptionalLines + 1.0f) +
                            style.ItemSpacing.y * 4.0f;
     if (!player_) {
       return settings;
@@ -563,7 +640,7 @@ class OptionsMenuDialog final : public rex::ui::ImGuiDialog {
                                         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings |
                                         ImGuiWindowFlags_NoNav;
     if (ImGui::Begin("##gw2_options_menu", nullptr, kFlags)) {
-      if (!player_) {
+      if (titled_) {
         ImGui::PushFont(strong, em * kOptionsMenuTitleScale);
         ImGui::TextColored(accent, "%s", kOptionsMenuTitle);
         ImGui::PopFont();
@@ -572,9 +649,17 @@ class OptionsMenuDialog final : public rex::ui::ImGuiDialog {
       ImGui::Separator();
       if (OnPlayerPage()) {
         DrawPlayerPage(strong, accent, focus, em);
+      } else if (OnAchievementsPage()) {
+        const float top = ImGui::GetCursorPosY();
+        DrawAchievements(accent, focus, em);
+        ImGui::SetCursorPosY(top + BodyHeight(em, note_capacity));
+        ImGui::Separator();
+        DrawAchievementDetails(help_capacity);
+        DrawFooter(accent, ImGui::GetTextLineHeightWithSpacing());
       } else {
         const Page& page = pages_[size_t(page_)];
         DrawRows(accent, focus, em);
+        ReserveSpace(BodyHeight(em, note_capacity), SettingsHeight(em, note_capacity));
         DrawNote(note_capacity, page.note ? page.note : "");
         ImGui::Separator();
         DrawHelp(help_capacity,
@@ -688,6 +773,94 @@ class OptionsMenuDialog final : public rex::ui::ImGuiDialog {
       ImGui::TextColored(kDim, "%s", help.c_str());
       ImGui::PopTextWrapPos();
     }
+    ReserveSpace(capacity, ImGui::GetCursorPosY() - start_y);
+  }
+
+  // All achievements at once: how many are unlocked, then two columns with icon, name, a tick once unlocked and the
+  // gamerscore. The marked one is described below.
+  void DrawAchievements(const ImVec4& accent, const ImVec4& focus, float em) {
+    const AchievementTotals totals = TotalAchievements(achievements_);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const ImVec2 top = ImGui::GetCursorScreenPos();
+    const float width = ImGui::GetContentRegionAvail().x;
+    const float spacing = ImGui::GetStyle().ItemSpacing.y;
+    const ImU32 text = ImGui::GetColorU32(ImGuiCol_Text);
+    const ImU32 dim = ImGui::GetColorU32(ImVec4(kDim.x, kDim.y, kDim.z, 0.75f));
+
+    const std::string count = std::to_string(totals.unlocked) + " / " + std::to_string(totals.total) + " unlocked";
+    const std::string score =
+        std::to_string(totals.gamerscore_earned) + "G / " + std::to_string(totals.gamerscore_total) + "G";
+    const float head_y = top.y + (AchievementsHeadHeight(em) - em) * 0.5f;
+    Text(nullptr, em, top.x, head_y, text, count);
+    Text(nullptr, em, top.x + width, head_y, ImGui::GetColorU32(kGamerscore), score, 1.0f);
+    const float bar_x0 = top.x + TextWidth(nullptr, em, count) + em * 0.8f;
+    const float bar_x1 = top.x + width - TextWidth(nullptr, em, score) - em * 0.8f;
+    const float bar_y = head_y + em * 0.5f;
+    const float half = em * 0.12f;
+    if (bar_x1 > bar_x0) {
+      draw->AddRectFilled(ImVec2(bar_x0, bar_y - half), ImVec2(bar_x1, bar_y + half), IM_COL32(42, 44, 64, 255), half);
+      if (totals.unlocked > 0) {
+        const float end = bar_x0 + (bar_x1 - bar_x0) * float(totals.unlocked) / float(totals.total);
+        draw->AddRectFilled(ImVec2(bar_x0, bar_y - half), ImVec2(end, bar_y + half), ImGui::GetColorU32(accent), half);
+      }
+    }
+
+    const int rows = (int(achievements_.size()) + 1) / 2;
+    const float gap = em * 0.5f;
+    const ImVec2 size((width - gap) * 0.5f, RowHeight(em));
+    const ImVec2 delta = ImGui::GetIO().MouseDelta;
+    for (int i = 0; i < int(achievements_.size()); ++i) {
+      const AchievementEntry& entry = achievements_[size_t(i)];
+      const ImVec2 min(top.x + (size.x + gap) * float(i / rows),
+                       top.y + AchievementsHeadHeight(em) + (size.y + spacing) * float(i % rows));
+      const ImVec2 max(min.x + size.x, min.y + size.y);
+      ImGui::SetCursorScreenPos(min);
+      ImGui::PushID(i);
+      const bool clicked = ImGui::InvisibleButton("##achievement", size);
+      ImGui::PopID();
+      if (clicked || (ImGui::IsItemHovered() && (delta.x != 0.0f || delta.y != 0.0f))) {
+        achievement_ = i;
+      }
+      const bool marked = i == achievement_;
+      if (marked) {
+        draw->AddRectFilled(min, max, ImGui::GetColorU32(focus), 4.0f);
+        draw->AddRectFilled(min, ImVec2(min.x + em * 0.2f, max.y), ImGui::GetColorU32(accent), 2.0f);
+      }
+      const float middle = (min.y + max.y) * 0.5f;
+      const float text_y = middle - em * 0.5f;
+      const float icon = em * 1.4f;
+      const float icon_x = min.x + em * 0.4f;
+      if (rex::ui::ImmediateTexture* texture = icons_->GetIcon(entry.info)) {
+        draw->AddImage(reinterpret_cast<ImTextureID>(texture), ImVec2(icon_x, middle - icon * 0.5f),
+                       ImVec2(icon_x + icon, middle + icon * 0.5f), ImVec2(0, 0), ImVec2(1, 1),
+                       entry.unlocked ? IM_COL32_WHITE : IM_COL32(150, 150, 165, 90));
+      }
+      Text(nullptr, em, icon_x + icon + em * 0.5f, text_y, entry.unlocked || marked ? text : dim, entry.info.label);
+      const std::string points = std::to_string(entry.info.gamerscore) + "G";
+      const float points_x = max.x - em * 0.5f;
+      const ImVec4 points_color(kGamerscore.x, kGamerscore.y, kGamerscore.z, entry.unlocked ? 1.0f : 0.55f);
+      Text(nullptr, em, points_x, text_y, ImGui::GetColorU32(points_color), points, 1.0f);
+      if (entry.unlocked) {
+        // The font has no tick, so it is drawn. It stands left of the widest gamerscore.
+        const float x = points_x - em * 2.7f;
+        const ImVec2 tick[] = {ImVec2(x, middle), ImVec2(x + em * 0.2f, middle + em * 0.22f),
+                               ImVec2(x + em * 0.6f, middle - em * 0.25f)};
+        draw->AddPolyline(tick, 3, ImGui::GetColorU32(kGreen), 0, std::max(2.0f, em * 0.09f));
+      }
+    }
+  }
+
+  // The marked achievement: what it takes on the left, "Locked" or when it was unlocked on the right.
+  void DrawAchievementDetails(float capacity) {
+    const float start_y = ImGui::GetCursorPosY();
+    const AchievementEntry& entry = achievements_[size_t(achievement_)];
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float width = ImGui::GetContentRegionAvail().x;
+    Text(nullptr, ImGui::GetFontSize(), at.x + width, at.y, ImGui::GetColorU32(entry.unlocked ? kGreen : kDim),
+         AchievementStateText(entry), 1.0f);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + AchievementTextWidth(entry, width));
+    ImGui::TextUnformatted(AchievementDescription(entry).c_str());
+    ImGui::PopTextWrapPos();
     ReserveSpace(capacity, ImGui::GetCursorPosY() - start_y);
   }
 
@@ -955,15 +1128,24 @@ class OptionsMenuDialog final : public rex::ui::ImGuiDialog {
   }
 
   void DrawHints() {
-    const std::string change = OnPlayerPage() ? std::string("A  Choose")
-                                              : std::string(kArrowLeft) + " " + kArrowRight + " / A  Change";
-    const std::string hints = "D-pad / Arrows  Select     " + change + "     [LB] [RB] / Q E  Page     B / Esc  Back";
+    // The achievements are only read, so A does nothing there.
+    std::string change;
+    if (OnPlayerPage()) {
+      change = "A  Choose     ";
+    } else if (!OnAchievementsPage()) {
+      change = std::string(kArrowLeft) + " " + kArrowRight + " / A  Change     ";
+    }
+    const std::string hints = "D-pad / Arrows  Select     " + change + "[LB] [RB] / Q E  Page     B / Esc  Back";
     ImGui::TextColored(kDim, "%s", hints.c_str());
   }
 
   std::vector<Page> pages_;
   size_t max_rows_;
   bool player_ = false;  // opened from the leaderboard, with the "Player" tab
+  bool titled_ = true;   // opened as the Options menu, not on one page from the game
+  std::vector<AchievementEntry> achievements_;
+  std::unique_ptr<rex::ui::AchievementIconCache> icons_;
+  int achievement_ = 0;
   bool a_ready_ = false;
   double opened_at_ = -1.0;
   InputEcho echo_;
@@ -990,7 +1172,7 @@ void ToggleOnUiThread() {
   if (!g_drawer || !g_host.settings || (g_host.can_open && !g_host.can_open())) {
     return;
   }
-  g_dialog = new OptionsMenuDialog(g_drawer, false);
+  g_dialog = new OptionsMenuDialog(g_drawer, OptionsMenuDialog::Start::kOptions);
 }
 
 void OpenPlayerOnUiThread() {
@@ -998,7 +1180,14 @@ void OpenPlayerOnUiThread() {
     profile_screen::Close();
     return;
   }
-  g_dialog = new OptionsMenuDialog(g_drawer, true);
+  g_dialog = new OptionsMenuDialog(g_drawer, OptionsMenuDialog::Start::kPlayer);
+}
+
+void OpenAchievementsOnUiThread() {
+  if (g_dialog || !g_drawer || !g_host.settings || (g_host.can_open && !g_host.can_open())) {
+    return;
+  }
+  g_dialog = new OptionsMenuDialog(g_drawer, OptionsMenuDialog::Start::kAchievements);
 }
 
 class OptionsMenuKeys final : public rex::ui::WindowInputListener {
@@ -1102,6 +1291,20 @@ void OpenOptionsMenuOnPlayer() {
   }
 }
 
+void OpenOptionsMenuOnAchievements() {
+  if (g_post) {
+    g_post([] { OpenAchievementsOnUiThread(); });
+  }
+}
+
+void ToggleAchievementsPage() {
+  if (g_dialog) {
+    g_dialog->ToggleAchievements();
+  } else {
+    OpenAchievementsOnUiThread();
+  }
+}
+
 bool OptionsMenuOpen() {
   return g_open.load(std::memory_order_acquire);
 }
@@ -1109,7 +1312,7 @@ bool OptionsMenuOpen() {
 bool GameInputActive() {
   rex::ui::ImGuiDrawer* drawer = g_drawer.load(std::memory_order_acquire);
   const bool pointer_over_overlay = drawer && drawer->HasDialogs() && drawer->GetIO().WantCaptureMouse;
-  return GameInputAllowed(OptionsMenuOpen(), live::AchievementsHoldInput(), pointer_over_overlay);
+  return GameInputAllowed(OptionsMenuOpen(), pointer_over_overlay);
 }
 
 }  // namespace gw2

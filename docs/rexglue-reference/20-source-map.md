@@ -49,11 +49,11 @@ Subsystem to files that implement reusable infrastructure or fixes. Paths are re
 
 ## Input
 - `LauncherGamepad` in `src/launcher_platform_win32.cpp` / `launcher_platform_linux.cpp` (declared in `src/launcher_platform.h`)
-- `src/window_host.cpp` (F11, cursor), `src/cheat_menu.{h,cpp}`, `src/cheat_menu_rules.h`, `src/achievements_overlay_rules.h`
+- `src/window_host.cpp` (F11, cursor), `src/cheat_menu.{h,cpp}`, `src/cheat_menu_rules.h`
 
 ## Offline services
-- `src/profile_fix.{h,cpp}`, `src/live_fix.{h,cpp}`, `src/live_stats.{h,cpp}`, `src/local_stats.{h,cpp}`, `src/achievements_overlay.{h,cpp}`, `src/guest_memory.h`
-- `tests/live_tests.cpp`, `tests/achievements_overlay_rules_tests.cpp`, `docs/offline-live.md`, `docs/offline-profile.md`
+- `src/profile_fix.{h,cpp}`, `src/live_fix.{h,cpp}`, `src/live_stats.{h,cpp}`, `src/local_stats.{h,cpp}`, `src/guest_memory.h`
+- `tests/live_tests.cpp`, `docs/offline-live.md`, `docs/offline-profile.md`
 
 ## Performance
 - Patches `0004`-`0025` (including the platform halves `0012`-`0021`) and `0030`-`0032`; `src/gpu_fence_wait.cpp`, `src/crt_native.cpp`; ThinLTO in `CMakeLists.txt`

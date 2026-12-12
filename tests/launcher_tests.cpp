@@ -494,6 +494,27 @@ void TestAchievementModel() {
   AchievementEntry no_locked_text = second;
   no_locked_text.info.unachieved_description.clear();
   CHECK(AchievementDescription(no_locked_text) == "Second earned");
+
+  CHECK(AchievementStateText(second) == "Locked");
+  CHECK(AchievementStateText(first) == "Unlocked");
+  AchievementEntry dated = first;
+  dated.unlocked_at = (11'644'473'600ull + 1'792'144'800ull) * 10'000'000ull;  // 2026-10-16 10:00 UTC
+  CHECK(AchievementStateText(dated) == "Unlocked 16 Oct 2026");
+
+  struct FakeManager {
+    std::vector<rex::system::AchievementInfo> ListAchievements() const {
+      rex::system::AchievementInfo one, two;
+      one.id = 1;
+      two.id = 2;
+      return {one, two};
+    }
+    bool IsUnlocked(uint32_t id) const { return id == 2; }
+    uint64_t GetUnlockTime(uint32_t id) const { return id * 10; }
+  };
+  const std::vector<AchievementEntry> loaded = LoadAchievementEntries(FakeManager{});
+  CHECK(loaded.size() == 2);
+  CHECK(loaded.size() == 2 && !loaded[0].unlocked && loaded[0].unlocked_at == 0);
+  CHECK(loaded.size() == 2 && loaded[1].info.id == 2 && loaded[1].unlocked && loaded[1].unlocked_at == 20);
 }
 
 void TestLogFiles() {

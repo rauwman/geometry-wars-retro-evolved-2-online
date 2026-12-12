@@ -23,7 +23,7 @@ UI-side input only: launcher/menu navigation, hotkeys, cursor hiding, and input 
 | --- | --- | --- | --- |
 | F11 | `WindowHost` listener, z-order 1000 | Toggle Windowed/Borderless in game; launcher-only toggle in launcher; key is marked handled so the game never sees it; ignores key repeat (`prev_state()`) | `src/window_host.cpp` |
 | F10 | `CheatMenu` key listener (z-order 1000, above ImGui drawer 64) | Open/close cheat menu; Escape closes; consumed before the drawer/game | `src/cheat_menu.cpp` |
-| F7 | ReXApp's achievements overlay hook | `CreateAchievementsOverlay()` is overridden to toggle the project's own overlay; ignored while the launcher is open | app header |
+| F7 | ReXApp's achievements overlay hook | `CreateAchievementsOverlay()` is overridden to open and close the options menu's Achievements page; ignored while the launcher is open | app header |
 | F2 | ReXGlue keybind system (`rex/ui/keybinds.h`) used by the frame counter | Toggle counter, not saved | `src/frame_counter.cpp` |
 | F3, backtick, F4 | ReXGlue overlays (debug, console, settings) | Can still open over the launcher (known limit) | SDK |
 
@@ -31,7 +31,7 @@ Z-order convention: app listener 0, ImGui drawer 64, project listeners 1000 so h
 `GENERIC_REXGLUE` pattern: `window->AddInputListener(&listener, z)` and `e.set_handled(true)`.
 
 ## Gating game input while overlays are open
-- `rex::input::InputSystem::SetActiveCallback(gw2::GameInputActive)` replaces ReXApp's own callback (the project's version repeats it): `GameInputAllowed(cheat_menu_open, achievements_holds_input, pointer_over_overlay)` in `src/achievements_overlay_rules.h`.
+- `rex::input::InputSystem::SetActiveCallback(gw2::GameInputActive)` replaces ReXApp's own callback (the project's version repeats it): `GameInputAllowed(menu_open, pointer_over_overlay)` in `src/options_menu_rules.h`.
 - Cheat menu: while open the game reads nothing; after closing, the game gets input back only once everything pressed in the menu is released (`CloseGate`, timeout 1 s so an unplugged pad cannot block the game) - so the B/Escape that closes it is never also a game press.
 - Achievements overlay: the guest's `XInputGetState` results are filtered in the hook (`FilterGuestInput`): the whole pad is neutral while open, the left stick/D-pad scrolls, B closes (the real B is read from the unfiltered state), and a B still held after closing is cleared from the next polls. `GEOMETRY_WARS_SPECIFIC` hook address, `GAME_ADAPTATION` technique.
 - A pointer over an ImGui overlay keeps clicks from the game.

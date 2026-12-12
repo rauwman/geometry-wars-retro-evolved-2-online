@@ -42,7 +42,7 @@ Principle: all of this is fully local; no network code exists in the game beside
 ## 3. Achievements
 
 - Data: the 12 achievements (200 G) come from the XDBF resource in `default.xex` (names, descriptions, icons, gamerscore, localized to the configured language). The SDK's `XUserWriteAchievements` unlocks into ReXGlue's achievement store `<user_data>/achievements/<titleid>.toml` and raises the stock unlock notification; the game reads earned achievements back through ReXGlue's enumerator.
-- Overlay (`src/achievements_overlay.cpp`, rules in `src/achievements_overlay_rules.h`): drawn in ReXGlue's style, size about 70% of the viewport clamped to 560x460; opens from the game's Achievements item (hook above) or F7; while up the game sees a neutral controller, left stick/D-pad scrolls, B/Escape/F7 close, and the B that closed it never reaches the game (`AchievementsOverlayGate`).
+- In-game list: the Achievements page of the options menu (`src/options_menu.cpp`); opens from the game's Achievements item (hook above) or F7. The menu holds the game's input while it is up, and the press that closes it never reaches the game (`CloseGate`).
 - Callbacks: `live::Install` takes an `AppBridge` (open/close) that the app marshals to the UI thread with `CallInUIThreadDeferred` (the hooks run on guest threads).
 - Install timing: `OnPostSetup`, after the kernel state has a user profile.
 - Launcher: read-only Achievements page uses the same manager and icon cache (`src/launcher_achievements.cpp`).

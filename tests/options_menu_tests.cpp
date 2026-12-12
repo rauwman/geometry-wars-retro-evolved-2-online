@@ -108,6 +108,23 @@ int main() {
     Check(!echo.IsEcho(2, false, 1100 + gw2::InputEcho::kWindowMs), "nor is one that comes much later");
   }
 
+  {
+    using gw2::StepTwoColumns;
+    Check(StepTwoColumns(5, 12, 0, 1) == 6, "down from the end of the first column goes to the top of the second");
+    Check(StepTwoColumns(0, 12, 0, -1) == 11, "up from the first entry wraps to the last");
+    Check(StepTwoColumns(11, 12, 0, 1) == 0, "down from the last entry wraps to the first");
+    Check(StepTwoColumns(2, 12, 1, 0) == 8, "right goes to the same row of the second column");
+    Check(StepTwoColumns(8, 12, -1, 0) == 2, "left goes back to the first column");
+    Check(StepTwoColumns(8, 12, 1, 0) == 2, "right from the second column wraps to the first");
+    Check(StepTwoColumns(5, 11, 1, 0) == 10, "a shorter second column gives its last entry");
+    Check(StepTwoColumns(0, 1, 1, 0) == 0, "one entry stays marked");
+    Check(StepTwoColumns(0, 0, 0, 1) == 0, "an empty list stays at 0");
+  }
+
+  Check(gw2::GameInputAllowed(false, false), "game input flows with nothing open");
+  Check(!gw2::GameInputAllowed(false, true), "a pointer over an overlay keeps clicks from the game");
+  Check(!gw2::GameInputAllowed(true, false), "the options menu blocks the game");
+
   if (failures) {
     std::printf("OPTIONS MENU RULES: %d failure(s)\n", failures);
     return 1;

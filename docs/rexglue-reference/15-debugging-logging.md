@@ -39,7 +39,7 @@ Tests that run against the stock runtime too (control run must fail) are the mos
 | `gw2_presenter_pacing_tests` | 0029, runs the real Vulkan presenter on Xvfb with lavapipe | Linux | `VK_ICD_FILENAMES=... ...sh --pacing-test <sdk> <build>` |
 | `gw2_title_thread_shutdown_tests`, `gw2_shutdown_order_tests` | 0033, shutdown order | both | `cmake --build <dir> --target <name>` |
 | `gw2_restart_state_tests` | PLAY restart decision vs real cvar registry and shipped config | both | target, needs the runtime |
-| `gw2_tests` aggregate: `live_tests`, `achievements_overlay_rules_tests`, `launcher_tests`, `launcher_settings_tests`, `launcher_placement_tests`, `window_host_tests`, `frame_counter_tests`, `frame_limiter_tests`, `user_data_tests`, `cheats_tests` | pure logic, no game files | both | `tools/test.ps1`, or `cmake --build <preset> --target gw2_tests` |
+| `gw2_tests` aggregate: `live_tests`, `launcher_tests`, `launcher_settings_tests`, `launcher_placement_tests`, `window_host_tests`, `frame_counter_tests`, `frame_limiter_tests`, `user_data_tests`, `cheats_tests` | pure logic, no game files | both | `tools/test.ps1`, or `cmake --build <preset> --target gw2_tests` |
 
 ## Codegen/analysis diagnostics
 `tools/dump_image` writes the decrypted image; `tools/find-missing-functions.py` (`--runtime-address 0xADDR` explains one address, `--verify`, `--self-test`) writes `build/missing-functions-report.txt`. `docs/package-analysis.md` records the package/XEX structure (title id, media id, hashes); reuse its format for each game.
