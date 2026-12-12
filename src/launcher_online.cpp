@@ -691,14 +691,17 @@ void OnlinePage::DrawFriends(trg::Ui& ui, bool busy) {
   if (ui.AccentButton("Send request")) StartSendRequest();
   ImGui::EndDisabled();
 
+  // Row() comes before PushID(): the first row opens the table, and ImGui wants the ID stack at the end of a table
+  // as it was at its start.
+
   // Two buttons that share the control column.
   const auto half = [] { return ImVec2((ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f, 0.0f); };
 
   if (!overview_.incoming.empty()) {
     Caption(ui, "REQUESTS");
     for (const online::Person& person : overview_.incoming) {
-      ImGui::PushID(person.xuid.c_str());
       ui.Row(person.name.c_str(), nullptr);
+      ImGui::PushID(person.xuid.c_str());
       ImGui::BeginDisabled(busy);
       const ImVec2 size = half();
       if (ui.AccentButton("Accept", size)) StartAnswer(online::FriendAction::kAccept, person);
@@ -711,8 +714,8 @@ void OnlinePage::DrawFriends(trg::Ui& ui, bool busy) {
   if (!overview_.outgoing.empty()) {
     Caption(ui, "SENT REQUESTS");
     for (const online::Person& person : overview_.outgoing) {
-      ImGui::PushID(person.xuid.c_str());
       ui.Row(person.name.c_str(), nullptr);
+      ImGui::PushID(person.xuid.c_str());
       ImGui::BeginDisabled(busy);
       if (ImGui::Button("Take back", ImVec2(-FLT_MIN, 0.0f))) StartAnswer(online::FriendAction::kCancel, person);
       ImGui::EndDisabled();
@@ -723,8 +726,8 @@ void OnlinePage::DrawFriends(trg::Ui& ui, bool busy) {
   Caption(ui, "FRIENDS");
   if (overview_.friends.empty() && overview_loaded_) ImGui::TextDisabled("No friends yet.");
   for (const online::Person& person : overview_.friends) {
-    ImGui::PushID(person.xuid.c_str());
     ui.Row(person.name.c_str(), nullptr);
+    ImGui::PushID(person.xuid.c_str());
     ImGui::BeginDisabled(busy);
     if (confirm_remove_ == person.xuid) {
       const ImVec2 size = half();
