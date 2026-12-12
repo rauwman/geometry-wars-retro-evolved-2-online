@@ -211,7 +211,9 @@ while IFS= read -r -d '' item; do
     *.xex | *.log | *.dmp | *.pdb | *.xsh | *.xpso | *.bak | *.tmp | *.sav) problem "forbidden file type: $rel" ;;
   esac
   case "${base,,}" in
-    *renderdoc* | *vklayer* | *.json | implicit_layer.d | explicit_layer.d) problem "RenderDoc or Vulkan layer file: $rel" ;;
+    # Any other .json could be a Vulkan layer manifest; RecompLauncher's file at the AppDir root is the one exception.
+    *renderdoc* | *vklayer* | *.json | implicit_layer.d | explicit_layer.d)
+      [ "$rel" = recomplauncher.json ] || problem "RenderDoc or Vulkan layer file: $rel" ;;
   esac
   [ -L "$item" ] && problem "symbolic link: $rel"
   # The bundled settings file must not carry a leaderboard server address.
