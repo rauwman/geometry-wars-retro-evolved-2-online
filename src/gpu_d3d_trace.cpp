@@ -1,5 +1,5 @@
-// Diagnostic for the native renderer project (.dev\renderer\plan.md, step M0/M1).
-// Records, at every call of the game's draw function, the call arguments and the raw bytes of the D3D device object,
+// Diagnostic for the native renderer project.
+// Records, at every call of the game's resolve function (D3DDevice_Resolve), the call arguments and the raw bytes of the D3D device object,
 // for a few frames. Off by default (gw2_d3d_trace_frames = 0): then the hook only calls the original.
 #include <atomic>
 #include <cstdint>
@@ -10,7 +10,7 @@
 #include <rex/hook.h>
 #include <rex/logging.h>
 
-REXCVAR_DEFINE_INT32(gw2_d3d_trace_frames, 0, "Geometry Wars", "Record the D3D device state at every draw for this many frames (0 = off)");
+REXCVAR_DEFINE_INT32(gw2_d3d_trace_frames, 0, "Geometry Wars", "Record the D3D device state at every resolve for this many frames (0 = off)");
 REXCVAR_DEFINE_INT32(gw2_d3d_trace_start, 600, "Geometry Wars", "Swap index at which the D3D trace starts");
 REXCVAR_DEFINE_STRING(gw2_d3d_trace_path, "d3d_trace.bin", "Geometry Wars", "File the D3D trace is written to");
 
@@ -99,6 +99,6 @@ REX_HOOK_RAW(sub_820A25E0) {
     std::fclose(g_file);
     g_file = nullptr;
     g_failed = true;
-    REXLOG_INFO("D3D trace written: {} draws", g_draw.load());
+    REXLOG_INFO("D3D trace written: {} resolves", g_draw.load());
   }
 }
