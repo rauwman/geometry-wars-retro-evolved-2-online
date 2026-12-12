@@ -20,7 +20,11 @@ No replay is recorded with the frame rate set to 30 or Unlimited, so **scores se
 
 ### Updating
 
-The launcher offers the update itself (**UPDATE NOW**). Or extract the ZIP over your old folder; your `game` and `user_data` folders are kept.
+The launcher offers the update itself (**UPDATE NOW**); that is the safest way. Or extract the ZIP over your old folder; your `game` and `user_data` folders are kept.
+
+**Do not extract into a new folder.** Your profile, stats, achievements and online account key live in the `user_data` folder next to the program, and the download never contains one. If you start from a fresh folder, copy your old `user_data` folder into it first.
+
+**Keep your account key.** On the launcher's Online page, **Copy account key** copies it; store it somewhere private. With it a reinstalled game gets your name back (**Restore**), and **Restore from server** brings your scores back.
 
 ### Downloads
 
@@ -49,7 +53,7 @@ Scores come from players' own machines, so cheating cannot be ruled out. There a
 
 - Render resolutions above 1280x720 can drop below 60 FPS on the Steam Deck.
 - Linux has only been tested on the Steam Deck.
-- A way to get your account back without the key is not in this release.
+- Without your account key, only the server's operator can give you your account back, so keep the key (see Updating).
 - Everything in [upstream's known limitations](https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled/releases/tag/v0.6.1) applies as well.
 
 ### Reporting problems

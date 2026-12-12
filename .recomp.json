@@ -36,5 +36,5 @@
     "launcher",
     "high-fps"
   ],
-  "notes": "Public native Windows release with an experimental Linux/Steam Deck AppImage (limited real-hardware testing so far). TRG launcher, high frame rates, rendering up to 4x resolution, local profile and progression, offline scores, leaderboards and achievements, cheats with an in-game menu, and portable user data"
+  "notes": "Fork of the native Windows and Linux/Steam Deck port. Adds an online leaderboard with replays that are checked when you submit a score, friends boards, a replay recorder and viewer, an update check in the launcher, and portable user data."
 }
