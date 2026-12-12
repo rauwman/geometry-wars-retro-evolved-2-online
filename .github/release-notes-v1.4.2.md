@@ -36,6 +36,14 @@ The launcher offers the update itself (**UPDATE NOW**); that is the safest way. 
 
 Each download has a matching `.sha256` file. Compare the SHA-256 of the file you downloaded with it.
 
+### Virus scan
+
+Microsoft Defender found nothing on my PC, and VirusTotal scanned the files on 2026-12-12. Each report is linked, the numbers are the engines that flagged the file.
+
+- [GeometryWarsRetroEvolved2-v1.4.2-windows-x64.zip](https://www.virustotal.com/gui/file/fc65c105bbfae234286b0c7e074ff671ae0545cff57c745d0de6b6b56800be01): 0 of 66 engines
+- [GeometryWarsRetroEvolved2Recompiled-v1.4.2-x86_64.AppImage](https://www.virustotal.com/gui/file/fa5cc5d60504bab8271f74ae71e7864ac1b67551da01d01871408e0515bb1dfb): 0 of 64 engines
+- [GeometryWarsRetroEvolved2Recompiled-v1.4.2-x86_64.tar.gz](https://www.virustotal.com/gui/file/dd30545939cb36f5bb99c734e8db8d2e6c9010e370ef40fad07358e78d02a288): 0 of 62 engines
+
 ### Known limitations
 
 - The RecompLauncher support has not been tried on Linux or the Steam Deck yet.
