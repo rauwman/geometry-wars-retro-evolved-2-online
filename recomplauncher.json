@@ -1,0 +1,16 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "repo": "rauwman/geometry-wars-retro-evolved-2-online",
+  "start": {
+    "program": ["geometry_wars_retro_evolved_2.exe", "GeometryWarsRetroEvolved2Recompiled.AppImage"]
+  },
+  "saves": [
+    "{data}/user_data/584108FF",
+    "{data}/user_data/achievements",
+    "{data}/user_data/launcher"
+  ],
+  "folders": {
+    "logs": [{ "path": "{data}/logs" }]
+  }
+}
