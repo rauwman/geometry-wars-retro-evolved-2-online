@@ -8,6 +8,7 @@
 
 #include "active_log.h"
 #include "crash_report.h"
+#include "recomp_launcher.h"
 
 namespace gw2 {
 
@@ -24,6 +25,11 @@ MonitorInfo MonitorForSetting(int monitor) {
 }
 
 std::filesystem::path PortFolder() {
+  // RecompLauncher gives every game one folder for everything it writes: the game files, user data and logs go there.
+  // Without it an unpacked AppImage would write into its own usr/bin, which every update replaces.
+  if (std::filesystem::path data = RecompLauncherDataFolder(); !data.empty()) {
+    return data;
+  }
 #if !defined(_WIN32)
   // An AppImage runs from a read-only mount that is gone once it exits.
   if (const char* appimage = std::getenv("APPIMAGE"); appimage && *appimage) {

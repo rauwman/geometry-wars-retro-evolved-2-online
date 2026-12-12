@@ -247,6 +247,7 @@ set(GW2_SOURCES
     src/launcher_settings.cpp
     src/log_filter.cpp
     src/log_path.cpp
+    src/recomp_launcher.cpp
     src/session_log.cpp
     src/user_data.cpp
     src/visual_interpolation.cpp
@@ -432,6 +433,7 @@ gw2_add_test(visual_interpolation_tests src/visual_interpolation.cpp)
 gw2_add_test(launcher_placement_tests)
 gw2_add_test(user_data_tests src/user_data.cpp)
 gw2_add_test(log_path_tests src/log_path.cpp)
+gw2_add_test(recomp_launcher_tests src/recomp_launcher.cpp)
 gw2_add_test(dpi_tests)
 gw2_add_test(keyboard_tests)
 target_link_libraries(keyboard_tests PRIVATE gw2_trg_test_support)

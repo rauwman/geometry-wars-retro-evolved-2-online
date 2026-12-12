@@ -59,6 +59,7 @@
 #include "log_filter.h"
 #include "player_names.h"
 #include "steam_key_filter.h"
+#include "recomp_launcher.h"
 #include "update_config.h"
 #include "updater/update_ui.h"
 
@@ -377,8 +378,13 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
       SelectWindowSizeForAspect();
     }
     launcher_ = std::make_unique<trg::Launcher>(MakeConfig());
-    updater_ = std::make_unique<trg::update::UpdateController>(MakeUpdateConfig(PortFolder()));
-    updater_->StartCheck();
+    // RecompLauncher installs and updates the game itself: a second updater would replace files under it.
+    if (RunsUnderRecompLauncher()) {
+      REXLOG_INFO("Started by RecompLauncher: the launcher's own update check is off");
+    } else {
+      updater_ = std::make_unique<trg::update::UpdateController>(MakeUpdateConfig(PortFolder()));
+      updater_->StartCheck();
+    }
     RestorePlacement();
     REXLOG_INFO("Launcher shown {} the runtime", game_.runtime ? "after" : "before");
   }
@@ -415,7 +421,7 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     ImGui::BeginDisabled(play_.starting());
     const trg::Result result = launcher_->Frame();
     ImGui::EndDisabled();
-    if (result == trg::Result::kNone && !play_.starting()) {
+    if (updater_ && result == trg::Result::kNone && !play_.starting()) {
       HandleUpdateAction(
           trg::update::DrawUpdateBanner(updater_->snapshot(), launcher_->config().theme, g_fonts));
     }
