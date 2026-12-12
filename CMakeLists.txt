@@ -204,6 +204,7 @@ set(GW2_SOURCES
     src/gate_rumble_hooks.cpp
     src/crt_native.cpp
     src/gpu_fence_wait.cpp
+    src/gpu_d3d_trace.cpp
     src/graphics_adapters.cpp
     src/imgui_gamepad.cpp
     src/live_stats.cpp
