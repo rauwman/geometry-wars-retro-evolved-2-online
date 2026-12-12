@@ -36,7 +36,7 @@ is older than GCC 13.
 
 ### Steam Deck
 
-The fork's maintainer tested this on a Steam Deck: the game runs cleanly at 60 FPS, which is what he recommends. 90 Hz also works and looks smoother, but the game still simulates at 60 steps per second, so it plays the same. The frame rate you get is capped by
+The project's maintainer tested this on a Steam Deck: the game runs cleanly at 60 FPS, which is what he recommends. 90 Hz also works and looks smoother, but the game still simulates at 60 steps per second, so it plays the same. The frame rate you get is capped by
 the launcher's frame rate setting and by the display (60 Hz on the LCD model, 90 Hz on the OLED).
 
 Leave **Frame rate** (Display page) on **Auto**: the game then follows the rate the system presents at (see Display
@@ -110,7 +110,7 @@ failure rules.
   the game itself. v0.4.0 replaces that with a new timing clock for the short speed-ups seen when the rate rises
   toward about 45 FPS. The same report's very dark image was fixed in v0.2.3 (see
   [rexglue-gpu-patch.md](rexglue-gpu-patch.md)), and the reporter confirmed it.
-- **The same symptom on a Steam Deck** (about 30 FPS, the music slowing down with it) was traced in this fork to the
+- **The same symptom on a Steam Deck** (about 30 FPS, the music slowing down with it) was traced in this project to the
   runtime's write-watch fault handler, which searched `/proc/self/maps` for every fault under a global lock, and is
   fixed by patches 0058 and 0059 ([the details](rexglue-runtime-patch.md#why-0058-and-0059)): 60 and 90 FPS on the
   maintainer's Deck (60 recommended). Whether the Steam Machine report has the same cause is not confirmed. Linux 6.11 or newer answers

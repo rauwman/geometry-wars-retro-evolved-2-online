@@ -87,7 +87,7 @@ class the game's code or `share/rexglue/rex_app.cpp` uses (`Window`, the public 
 | Pins | | | | [patches/rexglue-sdk/baseline.env](../patches/rexglue-sdk/baseline.env): tag, commit and the stock runtime and plugin hashes |
 
 There is no 0034: Hard Corps' 0034 is this project's 0002. 0036 to 0038 are Hard Corps' patches with the cvar renamed
-from `hcu_internal_render_scale` to `gw2_internal_render_scale`; nothing else differs. 0039 to 0047 come from the upstream port (v0.5.0). 0058 to 0063 and 0065 to 0071 are this fork's own; see
+from `hcu_internal_render_scale` to `gw2_internal_render_scale`; nothing else differs. 0039 to 0047 come from saulob's port (v0.5.0). 0058 to 0063 and 0065 to 0071 are this project's own; see
 [Why 0066 to 0071](#why-0066-to-0071-power).
 
 0048 to 0053 are ported from Crackdown Recompiled's PR #13 (patches 0097 to 0102 there, head

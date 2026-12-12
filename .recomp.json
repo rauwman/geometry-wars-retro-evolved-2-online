@@ -36,5 +36,5 @@
     "launcher",
     "high-fps"
   ],
-  "notes": "Fork of the native Windows and Linux/Steam Deck port. Adds an online leaderboard with replays that are checked when you submit a score, friends boards, a replay recorder and viewer, an update check in the launcher, and portable user data."
+  "notes": "Based on saulob's native Windows and Linux/Steam Deck port. Adds an online leaderboard with replays, friends boards, a replay recorder and viewer, an update check in the launcher, and portable user data."
 }
