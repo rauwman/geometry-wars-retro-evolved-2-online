@@ -1,0 +1,151 @@
+diff --git a/src/core/threading_posix.cpp b/src/core/threading_posix.cpp
+index 1335b939..a230380c 100644
+--- a/src/core/threading_posix.cpp
++++ b/src/core/threading_posix.cpp
+@@ -267,6 +267,22 @@ static sem_t* RexCreateAnonymousSemaphore() {
+ }
+ #endif  // __APPLE__
+ 
++namespace {
++
++// Wake-up channel for WaitMultiple. Every state change that can make a handle signaled calls
++// PosixConditionBase::NotifyMultiWaiters() after the change, so a multi-wait sleeps until something changed instead
++// of polling every millisecond (which kept the audio worker and the guest threads at a high CPU load on Linux).
++// A handle only wakes the channel while a multi-wait has it registered. The generation closes the race between a
++// waiter's check and its sleep: a waiter registers its handles and reads the generation before it checks them, and
++// sleeps only while the generation is unchanged.
++std::mutex g_multi_wait_mutex;
++std::condition_variable g_multi_wait_cv;
++std::atomic<uint64_t> g_multi_wait_generation{0};
++// Upper bound of one sleep, in case a state change does not notify.
++constexpr std::chrono::milliseconds kMultiWaitSafetyInterval{10};
++
++}  // namespace
++
+ class PosixConditionBase {
+  public:
+   PosixConditionBase() {
+@@ -287,6 +303,15 @@ class PosixConditionBase {
+   virtual ~PosixConditionBase() = default;
+   virtual bool Signal() = 0;
+ 
++  // Call after a change that can make this handle signaled (the handle's mutex may be held).
++  void NotifyMultiWaiters() {
++    g_multi_wait_generation.fetch_add(1, std::memory_order_seq_cst);
++    if (multi_waiters_.load(std::memory_order_seq_cst) != 0) {
++      { std::lock_guard<std::mutex> handshake(g_multi_wait_mutex); }
++      g_multi_wait_cv.notify_all();
++    }
++  }
++
+   WaitResult Wait(std::chrono::milliseconds timeout) {
+     bool executed;
+     auto predicate = [this] { return this->signaled(); };
+@@ -337,7 +362,24 @@ class PosixConditionBase {
+     std::vector<std::unique_lock<std::mutex>> locks;
+     locks.reserve(handles.size());
+ 
++    // Registered before the first generation read, see NotifyMultiWaiters().
++    struct WaiterScope {
++      explicit WaiterScope(const std::vector<PosixConditionBase*>& handles) : handles_(handles) {
++        for (PosixConditionBase* handle : handles_) {
++          handle->multi_waiters_.fetch_add(1, std::memory_order_seq_cst);
++        }
++      }
++      ~WaiterScope() {
++        for (PosixConditionBase* handle : handles_) {
++          handle->multi_waiters_.fetch_sub(1, std::memory_order_seq_cst);
++        }
++      }
++      const std::vector<PosixConditionBase*>& handles_;
++    } waiter_scope(handles);
++
+     while (true) {
++      // Read before the handles are checked: a change after this read bumps the generation.
++      const uint64_t seen_generation = g_multi_wait_generation.load(std::memory_order_seq_cst);
+       size_t first_signaled = std::numeric_limits<size_t>::max();
+       bool condition_met = false;
+       bool all_locked = true;
+@@ -406,17 +448,18 @@ class PosixConditionBase {
+ 
+       locks.clear();
+ 
+-      if (infinite_timeout) {
+-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+-      } else {
+-        auto now = std::chrono::steady_clock::now();
++      auto now = std::chrono::steady_clock::now();
++      auto wake_at = now + kMultiWaitSafetyInterval;
++      if (!infinite_timeout) {
+         if (now >= end_time) {
+           return std::make_pair<WaitResult, size_t>(WaitResult::kTimeout, 0);
+         }
+-        auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(end_time - now);
+-        auto sleep_time = std::min(remaining, std::chrono::milliseconds(1));
+-        std::this_thread::sleep_for(sleep_time);
++        wake_at = std::min(wake_at, end_time);
+       }
++      std::unique_lock<std::mutex> sleep_lock(g_multi_wait_mutex);
++      g_multi_wait_cv.wait_until(sleep_lock, wake_at, [seen_generation] {
++        return g_multi_wait_generation.load(std::memory_order_seq_cst) != seen_generation;
++      });
+     }
+   }
+ 
+@@ -429,6 +472,8 @@ class PosixConditionBase {
+   inline virtual void post_execution() = 0;
+   std::condition_variable cond_;
+   std::mutex mutex_;
++  // Number of WaitMultiple calls that currently wait on this handle.
++  std::atomic<uint32_t> multi_waiters_{0};
+ };
+ 
+ // There really is no native POSIX handle for a single wait/signal construct
+@@ -449,6 +494,7 @@ class PosixCondition<Event> : public PosixConditionBase {
+     auto lock = std::unique_lock<std::mutex>(mutex_);
+     signal_ = true;
+     cond_.notify_all();
++    NotifyMultiWaiters();
+     return true;
+   }
+ 
+@@ -486,6 +532,7 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
+     }
+     count_ += release_count;
+     cond_.notify_all();
++    NotifyMultiWaiters();
+     return true;
+   }
+ 
+@@ -518,6 +565,7 @@ class PosixCondition<Mutant> : public PosixConditionBase {
+       // Free to be acquired by another thread
+       if (count_ == 0) {
+         cond_.notify_all();
++        NotifyMultiWaiters();
+       }
+       return true;
+     }
+@@ -550,6 +598,7 @@ class PosixCondition<Timer> : public PosixConditionBase {
+     std::lock_guard<std::mutex> lock(mutex_);
+     signal_ = true;
+     cond_.notify_all();
++    NotifyMultiWaiters();
+     return true;
+   }
+ 
+@@ -978,6 +1027,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
+       exit_code_ = exit_code;
+       signaled_ = true;
+       cond_.notify_all();
++      NotifyMultiWaiters();
+     }
+     if (is_current_thread) {
+       pthread_exit(reinterpret_cast<void*>(exit_code));
+@@ -1448,6 +1498,7 @@ void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
+     thread->handle_.exit_code_ = 0;
+     thread->handle_.signaled_ = true;
+     thread->handle_.cond_.notify_all();
++    thread->handle_.NotifyMultiWaiters();
+   }
+ 
+   current_thread_ = nullptr;

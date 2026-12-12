@@ -1,0 +1,89 @@
+diff --git a/include/rex/graphics/pipeline/shader/spirv_translator.h b/include/rex/graphics/pipeline/shader/spirv_translator.h
+index 2494042..f3dee4b 100644
+--- a/include/rex/graphics/pipeline/shader/spirv_translator.h
++++ b/include/rex/graphics/pipeline/shader/spirv_translator.h
+@@ -33,7 +33,7 @@ class SpirvShaderTranslator : public ShaderTranslator {
+     // TODO(Triang3l): Change to 0xYYYYMMDD once it's out of the rapid
+     // prototyping stage (easier to do small granular updates with an
+     // incremental counter).
+-    static constexpr uint32_t kVersion = 12;
++    static constexpr uint32_t kVersion = 13;
+ 
+     enum class DepthStencilMode : uint32_t {
+       kNoModifiers,
+@@ -88,6 +88,9 @@ class SpirvShaderTranslator : public ShaderTranslator {
+       uint32_t param_gen_point : 1;
+       // For host render targets - depth / stencil output mode.
+       DepthStencilMode depth_stencil_mode : 3;
++      // Every component of every texture the shader samples is plain unsigned: no signed, biased or
++      // gamma handling is needed in the shader.
++      uint32_t textures_unsigned : 1;
+     } pixel;
+     uint64_t value = 0;
+ 
+diff --git a/src/graphics/pipeline/shader/spirv_translator_fetch.cpp b/src/graphics/pipeline/shader/spirv_translator_fetch.cpp
+index 92b1938..63019c4 100644
+--- a/src/graphics/pipeline/shader/spirv_translator_fetch.cpp
++++ b/src/graphics/pipeline/shader/spirv_translator_fetch.cpp
+@@ -1295,10 +1295,14 @@ void SpirvShaderTranslator::ProcessTextureFetchInstruction(
+       // All 32 bits containing the values for 4 fetch constants (use
+       // OpBitFieldUExtract to get the signednesses for the specific components
+       // of this texture).
+-      spv::Id swizzled_signs_word = builder_->createLoad(
+-          builder_->createAccessChain(spv::StorageClassUniform, uniform_system_constants_,
+-                                      id_vector_temp_),
+-          spv::NoPrecision);
++      // As a constant when known, so that the driver removes the signed sampling and the conversions.
++      spv::Id swizzled_signs_word =
++          is_pixel_shader() && GetSpirvShaderModification().pixel.textures_unsigned
++              ? const_uint_0_
++              : builder_->createLoad(
++                    builder_->createAccessChain(spv::StorageClassUniform, uniform_system_constants_,
++                                                id_vector_temp_),
++                    spv::NoPrecision);
+       uint32_t swizzled_signs_word_offset = 8 * (fetch_constant_index & 3);
+ 
+       spv::Builder::TextureParameters texture_parameters = {};
+diff --git a/src/graphics/vulkan/pipeline_cache.cpp b/src/graphics/vulkan/pipeline_cache.cpp
+index 3e69d70..ef7dd5e 100644
+--- a/src/graphics/vulkan/pipeline_cache.cpp
++++ b/src/graphics/vulkan/pipeline_cache.cpp
+@@ -41,6 +41,7 @@
+ #include <rex/graphics/util/draw.h>
+ #include <rex/graphics/vulkan/command_processor.h>
+ #include <rex/graphics/vulkan/pipeline_cache.h>
++#include <rex/graphics/pipeline/texture/util.h>
+ #include <rex/graphics/vulkan/shader.h>
+ #include <rex/graphics/xenos.h>
+ #include <rex/hash.h>
+@@ -59,6 +60,11 @@ REXCVAR_DEFINE_BOOL(vulkan_tessellation_wireframe, false, "GPU/Vulkan",
+                     "Render tessellation as wireframe")
+     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+ 
++REXCVAR_DEFINE_BOOL(gw2_shader_specialization, true, "GPU",
++                    "Build the texture signs that are the same for a whole draw into the pixel "
++                    "shader instead of checking them for every texture access")
++    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
++
+ namespace rex::graphics::vulkan {
+ 
+ namespace {
+@@ -1009,6 +1015,18 @@ SpirvShaderTranslator::Modification VulkanPipelineCache::GetCurrentPixelShaderMo
+     }
+   }
+ 
++  if (REXCVAR_GET(gw2_shader_specialization)) {
++    bool textures_unsigned = true;
++    // xenos::TextureSign::kUnsigned is 0.
++    for (const Shader::TextureBinding& binding : shader.texture_bindings()) {
++      if (texture_util::SwizzleSigns(regs.GetTextureFetch(binding.fetch_constant)) != 0) {
++        textures_unsigned = false;
++        break;
++      }
++    }
++    modification.pixel.textures_unsigned = uint32_t(textures_unsigned);
++  }
++
+   return modification;
+ }
+ 
