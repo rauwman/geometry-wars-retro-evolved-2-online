@@ -26,7 +26,13 @@ Each download has a matching `.sha256` file. Compare the SHA-256 of the file you
 
 ### Virus scan
 
-(to be filled in after `tools\scan-release.ps1`)
+Microsoft Defender found nothing on my PC, and VirusTotal scanned the files on 2026-12-12. Each report is linked, the numbers are the engines that flagged the file.
+
+- [GeometryWarsRetroEvolved2-v1.4.1-windows-x64.zip](https://www.virustotal.com/gui/file/c104a93de0fe89d21ac6065fe764971576f317d29813cbd58edd5b27c0a0f190): 0 of 64 engines
+- [GeometryWarsRetroEvolved2Recompiled-v1.4.1-x86_64.AppImage](https://www.virustotal.com/gui/file/e13ed8eba09c75ae33c2d5abfdb9706fb18a43db942f3c98d96b208f698ffba0): 1 of 46 engines
+- [GeometryWarsRetroEvolved2Recompiled-v1.4.1-x86_64.tar.gz](https://www.virustotal.com/gui/file/f372f372e226ea47b42da49696b5c75022782547862ae6e67862bf60e94b65da): 0 of 62 engines
+
+The one hit is the Microsoft engine on the AppImage ("Trojan:Script/Wacatac.B!ml"). It is a machine-learning heuristic, the same engine does not flag the tar.gz with the identical game files, and the previous AppImage (v1.4.0) was clean. I consider it a false positive and I am reporting it to Microsoft as a false positive. The AppImage is built from the public source by `tools/package-linux.sh`; you can compare its SHA-256 with the `.sha256` file.
 
 ### Known limitations
 
