@@ -50,6 +50,15 @@ class RexCvars final : public CvarAccess {
   bool RestartPending() const override { return !rex::cvar::GetPendingRestartFlags().empty(); }
 };
 
+// Smooth glow exists in D3D12 (Windows) and in the native renderer (Linux), not in the emulated Vulkan renderer.
+inline bool SmoothGlowAvailable() {
+#if defined(_WIN32)
+  return true;
+#else
+  return rex::cvar::GetFlagByName("gw2_renderer") == "native";
+#endif
+}
+
 // Loads the player's settings over the shipped config. Values for cvars registered later are kept for them.
 void LoadPlayerSettings(const std::filesystem::path& player_file);
 

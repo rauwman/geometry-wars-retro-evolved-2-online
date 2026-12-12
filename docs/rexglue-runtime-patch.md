@@ -84,6 +84,7 @@ class the game's code or `share/rexglue/rex_app.cpp` uses (`Window`, the public 
 | [0069-vulkan-shader-specialization](../patches/rexglue-sdk/0069-vulkan-shader-specialization.linux.patch) | Linux | both | - | `gw2_shader_specialization`: when all textures of a draw are plain unsigned, the pixel shader is built for that and the driver removes the checks for signed, biased and gamma components from every texture access |
 | [0070-d3d12-native-resolve](../patches/rexglue-sdk/0070-d3d12-native-resolve.windows.patch) | Windows | GPU plugin | - | the D3D12 part of `gw2_native_resolve`, with the same conversion as 0068. The copies for `float_resolve_copies` are still made |
 | [0071-d3d12-shader-specialization](../patches/rexglue-sdk/0071-d3d12-shader-specialization.windows.patch) | Windows | GPU plugin | - | `gw2_shader_specialization` for D3D12, as 0069 |
+| [0072-vulkan-native-renderer](../patches/rexglue-sdk/0072-vulkan-native-renderer.linux.patch) | Linux | GPU plugin | - | `gw2_renderer=native` (off by default, under test): the plugin draws the game from the calls it makes to its D3D library, recorded by `src/native_renderer_hooks.cpp`, without the emulated EDRAM and without translating draw packets. If it meets something it doesn't know, it turns itself off and the emulated GPU goes on |
 | Pins | | | | [patches/rexglue-sdk/baseline.env](../patches/rexglue-sdk/baseline.env): tag, commit and the stock runtime and plugin hashes |
 
 There is no 0034: Hard Corps' 0034 is this project's 0002. 0036 to 0038 are Hard Corps' patches with the cvar renamed

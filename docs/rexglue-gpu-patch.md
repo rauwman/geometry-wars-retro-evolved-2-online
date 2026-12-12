@@ -32,7 +32,7 @@ every Linux patch in `patches.txt`, for each configuration it builds, and the CM
 stops while the SDK or the copy next to the program is the stock plugin (see
 [rexglue-runtime-patch.md](rexglue-runtime-patch.md#how-the-normal-build-gets-the-patched-files)). Besides that, the
 plugin build stops unless the plugin links the runtime, exports `rex_gpu_abi_version` and `rex_gpu_create`, and exports
-the same strong symbols as the release plugin (the weak ones depend on the C++ library headers), and unless no library
+the same strong symbols as the release plugin and `gw2_native_call` (0072) (the weak ones depend on the C++ library headers), and unless no library
 has a RUNPATH outside `$ORIGIN`. Since v0.2.3 the Linux release has this fix, and a player on a Steam Machine confirmed
 normal brightness.
 

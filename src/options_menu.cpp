@@ -145,11 +145,11 @@ std::vector<Page> BuildPages(const GameSettings& settings) {
                                     kTextureFilteringKey, "-1", TextureFilteringChoices()));
   graphics.rows.push_back(
       ChoiceRow("Bloom", "The intensity of the game's own glow.", kBloomKey, "original", BloomChoices()));
-#if defined(_WIN32)
-  graphics.rows.push_back(ChoiceRow("Smooth glow",
-                                    "Keeps the glow's precision between bloom passes, so it fades out smoothly.",
-                                    kSmoothGlowKey, kSmoothGlowDefault ? "true" : "false", SmoothGlowChoices()));
-#endif
+  if (SmoothGlowAvailable()) {
+    graphics.rows.push_back(ChoiceRow("Smooth glow",
+                                      "Keeps the glow's precision between bloom passes, so it fades out smoothly.",
+                                      kSmoothGlowKey, kSmoothGlowDefault ? "true" : "false", SmoothGlowChoices()));
+  }
   graphics.note = "Graphics card is launcher-only: change it before pressing Play.";
   pages.push_back(std::move(graphics));
 

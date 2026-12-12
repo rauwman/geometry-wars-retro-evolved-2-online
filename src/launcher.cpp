@@ -808,12 +808,14 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
               kTextureFilteringKey, "-1", ToTrgOptions(TextureFilteringChoices()), 6);
     ui.Choice("Bloom", "Controls the intensity of the game's original bloom/glow effect.", kBloomKey, "original",
               ToTrgOptions(BloomChoices()));
+    if (SmoothGlowAvailable()) {
+      ui.Choice("Smooth glow",
+                "Keeps the full precision of the glow between the game's bloom passes. Off is the original, where the "
+                "faint glow around stars and lights ends in flat, hard-edged steps. A change restarts the game once "
+                "when you press Play.",
+                kSmoothGlowKey, kSmoothGlowDefault ? "true" : "false", ToTrgOptions(SmoothGlowChoices()));
+    }
 #if defined(_WIN32)
-    ui.Choice("Smooth glow",
-              "Keeps the full precision of the glow between the game's bloom passes. Off is the original, where the "
-              "faint glow around stars and lights ends in flat, hard-edged steps. A change restarts the game once "
-              "when you press Play.",
-              kSmoothGlowKey, kSmoothGlowDefault ? "true" : "false", ToTrgOptions(SmoothGlowChoices()));
     ui.Choice("HDR",
               "Outputs HDR, where the neon light the game adds up goes brighter than white. Needs Windows HDR on "
               "for the display. Turns Smooth glow on. A change restarts the game once when you press Play.",

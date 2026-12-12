@@ -355,7 +355,8 @@ if [ "${#PATCHED_TARGETS[@]}" -gt 0 ]; then
       done
       stock_file "$SDK" rexgpu-xenos "$config" "$plugin.stock" ||
         fail "no stock $(basename "$plugin") to compare with: keep rexglue-sdk-$SDK_VERSION-linux-amd64.zip beside $SDK"
-      strong_exports "$plugin.stock" > "$plugin.stock-exports.txt"
+      # The native renderer's entry point is the only addition (patch 0072).
+      { strong_exports "$plugin.stock"; echo gw2_native_call; } | LC_ALL=C sort -u > "$plugin.stock-exports.txt"
       diff "$plugin.stock-exports.txt" "$plugin.exports.txt" >&2 ||
         fail "$(basename "$plugin") exports different symbols than the stock release (above: < stock, > built)"
     fi

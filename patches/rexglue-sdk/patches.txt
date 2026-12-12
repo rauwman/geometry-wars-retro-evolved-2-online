@@ -69,3 +69,4 @@
 0069-vulkan-shader-specialization.linux.patch                linux     rexruntime,rexgpu-xenos
 0070-d3d12-native-resolve.windows.patch                      windows   rexgpu-xenos
 0071-d3d12-shader-specialization.windows.patch               windows   rexgpu-xenos
+0072-vulkan-native-renderer.linux.patch                      linux     rexgpu-xenos
