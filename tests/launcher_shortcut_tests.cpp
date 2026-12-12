@@ -44,14 +44,16 @@ bool Has(const std::string& text, const char* needle) {
 }
 
 void TestHeaderBranding() {
-  std::printf("header subtitle is PC PORT / BY SAULOB, with the GW title and accent\n");
+  std::printf("header subtitle is PC PORT / GITHUB, with the GW title and accent\n");
   const std::string launcher = ReadSource("launcher.cpp");
   CHECK(Has(launcher, "c.branding.title = \"GEOMETRY WARS: RETRO EVOLVED 2\";"));
   CHECK(Has(launcher, "{\"PC PORT   \\xC2\\xB7   \", \"\"},"));
-  CHECK(Has(launcher, "{kAuthorText, kAuthorUrl},"));
+  CHECK(Has(launcher, "{kRepositoryLinkText, kRepositoryUrl},"));
   CHECK(!Has(launcher, "LAUNCHER   \\xC2\\xB7"));
   CHECK(Has(launcher, "c.branding.subtitle_color = kAccent;"));
-  CHECK(Has(launcher, "constexpr char kAuthorUrl[] = \"https://github.com/saulob\";"));
+  // The credit to the original port stays on the About page.
+  CHECK(Has(launcher, "ui.Info(\"Based on\", \"saulob's PC port v\" GW2_UPSTREAM_VERSION);"));
+  CHECK(Has(launcher, "ui.Link(DisplayUrl(kOriginalPortUrl).c_str(), kOriginalPortUrl);"));
   CHECK(Has(launcher,
             "constexpr char kRepositoryUrl[] = "
             "\"https://github.com/rauwman/geometry-wars-retro-evolved-2-online\";"));

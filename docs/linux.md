@@ -103,7 +103,7 @@ failure rules.
 
 ## Known limits
 
-- On the Steam Deck, render resolutions above 1280x720 can drop below 60 FPS.
+- On the Steam Deck, render resolutions above 2560x1440 can drop below 60 FPS.
 - On a Steam Machine the game was reported to render around 30 FPS and to run slowly with it
   ([#1](https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled/issues/1)). v0.3.1 keeps the game's speed
   at 60 FPS when frames miss vblanks (see [launcher.md](launcher.md)), so a slow frame rate no longer slows

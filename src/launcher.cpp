@@ -88,11 +88,9 @@ void SetSystemClipboardText(ImGuiContext*, const char* text) {
 const ImVec4 kAccent = ImVec4(0.580f, 0.235f, 1.0f, 1.0f);
 constexpr double kPlayFeedbackSeconds = 0.4;
 constexpr ImGuiConfigFlags kNavFlags = ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
-constexpr char kAuthorUrl[] = "https://github.com/saulob";
+constexpr char kOriginalPortUrl[] = "https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled";
 constexpr char kRepositoryUrl[] = "https://github.com/rauwman/geometry-wars-retro-evolved-2-online";
-constexpr char kAuthorText[] = "BY SAULOB";
-constexpr char kModUrl[] = "https://github.com/rauwman";
-constexpr char kModText[] = "MOD BY RAUWMAN";
+constexpr char kRepositoryLinkText[] = "GITHUB";
 constexpr char kRepositoryText[] = "github.com/rauwman/geometry-wars-retro-evolved-2-online";
 constexpr char kShowLauncherHelp[] = "Off starts the game directly. Hold Shift while starting to bring it back.";
 constexpr char kWindowSizeHelp[] =
@@ -616,9 +614,7 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     c.branding.subtitle_segments = {
         {"PC PORT   \xC2\xB7   ", ""},
         {"v" GW2_PORT_VERSION "   \xC2\xB7   ", ""},
-        {kAuthorText, kAuthorUrl},
-        {"   \xC2\xB7   ", ""},
-        {kModText, kModUrl},
+        {kRepositoryLinkText, kRepositoryUrl},
     };
     c.branding.subtitle_color = kAccent;
     const float art_aspect =
@@ -1012,10 +1008,11 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
       OpenLogsFolder();
     }
     ui.Info("Port version", GW2_PORT_VERSION);
-    ui.Info("Based on upstream", GW2_UPSTREAM_VERSION);
+    ui.Info("Based on", "saulob's PC port v" GW2_UPSTREAM_VERSION);
     ui.Info("Libraries", "ReXGlue SDK " REXGLUE_VERSION_STRING "  \xC2\xB7  TRG Launcher " GW2_TRG_LAUNCHER_VERSION);
     ui.Info("Game", "Xbox Live Arcade, title 584108FF, game version 0.0.1.2");
     ui.Link(DisplayUrl(kRepositoryUrl).c_str(), kRepositoryUrl);
+    ui.Link(DisplayUrl(kOriginalPortUrl).c_str(), kOriginalPortUrl);
   }
 
   void OpenLogsFolder() {
