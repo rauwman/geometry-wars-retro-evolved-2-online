@@ -1,6 +1,6 @@
-// Native renderer (gw2_renderer=native): hands the calls the game makes to its D3D library to the GPU plugin, which draws
-// them itself instead of emulating the Xbox 360 GPU (patches/rexglue-sdk/0072). Without the native renderer the plugin
-// ignores the calls. The original functions always run, so nothing changes for the game.
+// Native renderer (gw2_renderer=native, the default on Linux): hands the calls the game makes to its D3D library to the GPU
+// plugin, which draws them itself instead of emulating the Xbox 360 GPU (patches/rexglue-sdk/0072). Without the native
+// renderer the plugin ignores the calls. The original functions always run, so nothing changes for the game.
 #include <cstdint>
 
 #include <rex/hook.h>

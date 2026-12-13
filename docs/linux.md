@@ -77,6 +77,12 @@ failure rules.
 - **Frame limiter.** Rates below Unlimited are paced with `std::chrono::steady_clock`, a sleep until shortly before
   the deadline, and a brief yield loop; Windows uses a high-resolution waitable timer. The rates, the game's time step,
   the simulation gate and the high-frame-rate present change are the same code on both systems.
+- **Native renderer.** Linux draws the game from the calls it makes to its D3D library instead of emulating the
+  Xbox 360 GPU (patch 0072 in [rexglue-runtime-patch.md](rexglue-runtime-patch.md)), which needs less power; the Windows
+  build still emulates the GPU with D3D12. If the renderer meets something it does not know, or the graphics driver lacks a
+  feature it needs, the emulated GPU takes over and the log says so. To start with the emulated GPU, add
+  `--gw2_renderer=emulated` to the command line (in Steam: Properties > Launch options, `%command% --gw2_renderer=emulated`).
+  Smooth glow is not available then.
 - **No VSync setting.** The program always presents with FIFO (`vulkan_force_present_mode_fifo`), so it does not
   tear and the picture is paced by the display. A frame rate above the display's refresh rate is capped by it.
   Windows keeps its VSync setting, which controls D3D12 tearing.

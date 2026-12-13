@@ -64,8 +64,8 @@ index 7c9ebfa..f038b58 100644
                      "Submit command buffer when PM4 primary buffer ends")
      .lifecycle(rex::cvar::Lifecycle::kHotReload);
  
-+REXCVAR_DEFINE_STRING(gw2_renderer, "emulated", "GPU/Vulkan",
-+                      "emulated: Xbox 360 GPU emulation; native: draws from the game's D3D calls")
++REXCVAR_DEFINE_STRING(gw2_renderer, "native", "GPU/Vulkan",
++                      "native: draws from the game's D3D calls; emulated: Xbox 360 GPU emulation")
 +    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 +#if !REX_PLATFORM_WIN32  // on Windows the D3D12 texture cache defines it
 +REXCVAR_DEFINE_BOOL(float_resolve_copies, false, "GPU",
