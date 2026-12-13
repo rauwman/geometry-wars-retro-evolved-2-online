@@ -34,7 +34,10 @@ const ImVec4 kGood(0.35f, 0.85f, 0.45f, 1.0f);
 const ImVec4 kBad(0.95f, 0.40f, 0.35f, 1.0f);
 
 constexpr double kReloadBoardsSeconds = 30.0;
+constexpr double kReloadLoginSeconds = 30.0;
+constexpr double kReloadPendingLoginSeconds = 5.0;  // while a link waits to be opened
 constexpr const char* kWebsite = "https://gw2.rauwman.org";
+constexpr const char* kPrivacyPage = "https://gw2.rauwman.org/privacy";
 constexpr const char* kNoValue = "\xE2\x80\x94";  // an em dash
 
 // The modes in the order of the game's menu, with the server's view number of each.
@@ -205,8 +208,9 @@ std::string OnlinePage::ServerUrl() const {
   return online::NormalizeBaseUrl(settings_.Get(kOnlineUrlKey, kDefaultOnlineUrl));
 }
 
-void OnlinePage::Say(std::string text, bool good) {
+void OnlinePage::Say(std::string text, bool good, bool email) {
   message_ = std::move(text);
+  message_email_ = email;
   message_good_ = good;
 }
 
@@ -335,6 +339,83 @@ void OnlinePage::StartDelete() {
   if (started) outcome_ = std::move(outcome);
 }
 
+void OnlinePage::StartSignIn() {
+  auto outcome = std::make_shared<Outcome>();
+  outcome->kind = Kind::kSignIn;
+  outcome->url = ServerUrl();
+  const std::string email = email_;
+  const std::string password = password_;
+  Say("Signing in...", true);
+  const bool started = task_.Start("Signing in...", [outcome, email, password](trg::Task&) {
+    const auto transport = online::MakeSystemTransport();
+    const online::RegisterResult result = online::SignIn(*transport, outcome->url, email, password);
+    outcome->error = result.error;
+    outcome->message = result.message;
+    outcome->account = result.account;
+    return std::string();
+  });
+  if (started) outcome_ = std::move(outcome);
+}
+
+void OnlinePage::StartAction(Kind kind, const char* label,
+                             std::function<online::ActionResult(online::HttpTransport&, const std::string&)> call) {
+  auto outcome = std::make_shared<Outcome>();
+  outcome->kind = kind;
+  outcome->url = ServerUrl();
+  Say(label, true, kind != Kind::kReset);
+  const bool started = task_.Start(label, [outcome, call = std::move(call)](trg::Task&) {
+    const auto transport = online::MakeSystemTransport();
+    const online::ActionResult result = call(*transport, outcome->url);
+    outcome->error = result.error;
+    outcome->message = result.message;
+    return std::string();
+  });
+  if (started) outcome_ = std::move(outcome);
+}
+
+// Asks now and then while the page is open, more often while a link waits to be opened.
+void OnlinePage::StartLogin(const std::string& token) {
+  if (login_task_.running()) return;
+  if (login_token_ != token) ForgetLogin();
+  const double wait = login_.pending ? kReloadPendingLoginSeconds : kReloadLoginSeconds;
+  if (ImGui::GetTime() - login_asked_at_ < wait) return;
+  auto answer = std::make_shared<LoginAnswer>();
+  answer->token = token;
+  const std::string url = ServerUrl();
+  const bool started = login_task_.Start("Loading account...", [answer, url](trg::Task&) {
+    const auto transport = online::MakeSystemTransport();
+    answer->info = online::FetchLogin(*transport, url, answer->token);
+    return std::string();
+  });
+  if (started) {
+    login_answer_ = std::move(answer);
+    login_token_ = token;
+    login_asked_at_ = ImGui::GetTime();
+  }
+}
+
+void OnlinePage::ForgetLogin() {
+  login_ = {};
+  login_loaded_ = false;
+  login_asked_at_ = -1e9;
+}
+
+void OnlinePage::FinishSignIn(const Outcome& outcome) {
+  if (settings_.SaveNow({{kOnlineNameKey, outcome.account.name}, {kOnlineTokenKey, outcome.account.token}})) {
+    CopyInto(name_, sizeof name_, outcome.account.name);
+    key_[0] = '\0';
+    email_[0] = '\0';
+    password_[0] = '\0';
+    Say("Welcome back, " + outcome.account.name + "! Your scores go to the leaderboard again.", true);
+    REXLOG_INFO("Online: signed in as \"{}\"", outcome.account.name);
+  } else {
+    Say("The account was found but could not be saved here. Check that the data folder is writable.", false);
+  }
+  checked_name_.clear();
+  overview_stale_ = true;
+  ForgetBoards();
+}
+
 void OnlinePage::StartRestoreSave() {
   auto outcome = std::make_shared<Outcome>();
   outcome->kind = Kind::kRestoreSave;
@@ -416,12 +497,24 @@ void OnlinePage::Poll() {
       }
     }
   }
+  if (login_task_.Finish(&error) != trg::Task::State::kIdle) {
+    const std::shared_ptr<LoginAnswer> answer = std::move(login_answer_);
+    if (answer && answer->token == settings_.Get(kOnlineTokenKey) && answer->info.ok()) {
+      if (login_.pending && !answer->info.pending && !answer->info.email.empty()) {
+        Say("Your e-mail address is confirmed.", true, true);
+      }
+      login_ = answer->info;
+      login_loaded_ = true;
+    }
+  }
   if (task_.Finish(&error) == trg::Task::State::kIdle) return;
   const std::shared_ptr<Outcome> outcome = std::move(outcome_);
   if (!outcome) return;
 
   const auto failure = [&] {
-    Say(outcome->message.empty() ? online::DescribeError(outcome->error) : outcome->message, false);
+    const bool email = outcome->kind == Kind::kSetEmail || outcome->kind == Kind::kSetPassword ||
+                       outcome->kind == Kind::kRemoveEmail;
+    Say(outcome->message.empty() ? online::DescribeError(outcome->error) : outcome->message, false, email);
   };
   const bool failed = outcome->error != online::AccountError::kNone;
 
@@ -460,21 +553,47 @@ void OnlinePage::Poll() {
       ForgetBoards();
       break;
     case Kind::kRestore:
+    case Kind::kSignIn:
       if (failed) {
         failure();
         break;
       }
-      if (settings_.SaveNow({{kOnlineNameKey, outcome->account.name}, {kOnlineTokenKey, outcome->account.token}})) {
-        CopyInto(name_, sizeof name_, outcome->account.name);
-        key_[0] = '\0';
-        Say("Welcome back, " + outcome->account.name + "! Your scores go to the leaderboard again.", true);
-        REXLOG_INFO("Online: restored the name \"{}\"", outcome->account.name);
-      } else {
-        Say("The account was found but could not be saved here. Check that the data folder is writable.", false);
+      FinishSignIn(*outcome);
+      break;
+    case Kind::kReset:
+      if (failed) {
+        failure();
+        break;
       }
-      checked_name_.clear();
-      overview_stale_ = true;
-      ForgetBoards();
+      Say("If this address belongs to an account, a mail with a link is on its way.", true);
+      break;
+    case Kind::kSetEmail:
+      if (failed) {
+        failure();
+        break;
+      }
+      email_[0] = '\0';
+      password_[0] = '\0';
+      login_.pending = true;
+      login_asked_at_ = -1e9;
+      Say("Mail sent. Open the link in it to confirm the address.", true, true);
+      break;
+    case Kind::kSetPassword:
+      if (failed) {
+        failure();
+        break;
+      }
+      password_[0] = '\0';
+      login_asked_at_ = -1e9;
+      Say("Password saved.", true, true);
+      break;
+    case Kind::kRemoveEmail:
+      if (failed) {
+        failure();
+        break;
+      }
+      ForgetLogin();
+      Say("E-mail address and password removed.", true, true);
       break;
     case Kind::kFriends:
       if (failed) {
@@ -804,6 +923,7 @@ bool OnlinePage::DrawNameField(trg::Ui& ui, const char* label, const char* help,
 
 void OnlinePage::DrawSignedOut(trg::Ui& ui, bool busy) {
   ui.Help("Pick a name for the global leaderboard. It is shown in the game and on the website.");
+  StartLogin({});
   ui.Spacer(8);
   const bool name_ok = DrawNameField(ui, "Online name", "Up to 15 characters. Choose carefully: it cannot be changed.", busy);
   ui.Row("", nullptr);
@@ -818,8 +938,82 @@ void OnlinePage::DrawSignedOut(trg::Ui& ui, bool busy) {
   ImGui::BeginDisabled(busy || ServerUrl().empty() || key_[0] == '\0');
   if (ui.AccentButton("Restore account")) StartRestore();
   ImGui::EndDisabled();
+
+  if (login_loaded_ && login_.available) {
+    ui.Row("", nullptr);
+    ui.Row("Sign in by e-mail", "If you added an e-mail address to your account.");
+    PasteField("email", "e-mail address", email_, sizeof email_, false);
+    ui.Row("", nullptr);
+    PasteField("password", "password", password_, sizeof password_, false, ImGuiInputTextFlags_Password);
+    ui.Row("", nullptr);
+    const ImVec2 half((ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f, 0.0f);
+    const bool has_email = email_[0] != '\0';
+    ImGui::BeginDisabled(busy || !has_email || password_[0] == '\0');
+    if (ui.AccentButton("Sign in", half)) StartSignIn();
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(busy || !has_email);
+    if (ImGui::Button("Forgot password", half)) {
+      StartAction(Kind::kReset, "Sending the mail...",
+                  [email = std::string(email_)](online::HttpTransport& transport, const std::string& url) {
+                    return online::RequestPasswordReset(transport, url, email);
+                  });
+    }
+    ImGui::EndDisabled();
+  }
   ui.EndRows();
   DrawMessage();
+}
+
+// Optional: an address and a password, to get the account on another device or after losing the key.
+void OnlinePage::DrawEmail(trg::Ui& ui, bool busy) {
+  const std::string token = settings_.Get(kOnlineTokenKey);
+  StartLogin(token);
+  if (!login_loaded_ || !login_.available) return;
+
+  Caption(ui, "E-MAIL SIGN-IN");
+  const bool has_email = !login_.email.empty();
+  if (has_email) {
+    ImGui::BeginDisabled(busy);
+    if (ui.ConfirmRow(login_.email.c_str(), "Signs you in on other devices. Never shown to other players.",
+                      "Remove e-mail", "Remove the e-mail address and the password\nfrom your account?", "Remove")) {
+      StartAction(Kind::kRemoveEmail, "Removing...",
+                  [token](online::HttpTransport& transport, const std::string& url) {
+                    return online::RemoveEmail(transport, url, token);
+                  });
+    }
+    ImGui::EndDisabled();
+    ui.Row(login_.has_password ? "New password" : "Password", "At least 10 characters.");
+  } else {
+    ui.Row("E-mail address", "Optional. Signs you in on other devices and helps if you lose the key.");
+    PasteField("email", "e-mail address", email_, sizeof email_, false);
+    ui.Row("Password", "At least 10 characters.");
+  }
+  PasteField("password", "password", password_, sizeof password_, false, ImGuiInputTextFlags_Password);
+  ui.Row("", login_.pending ? "Waiting for you to open the link in the mail." : nullptr);
+  ImGui::BeginDisabled(busy || password_[0] == '\0' || (!has_email && email_[0] == '\0'));
+  if (has_email) {
+    if (ui.AccentButton("Save password")) {
+      StartAction(Kind::kSetPassword, "Saving...",
+                  [token, password = std::string(password_)](online::HttpTransport& transport, const std::string& url) {
+                    return online::SetPassword(transport, url, token, password);
+                  });
+    }
+  } else if (ui.AccentButton(login_.pending ? "Send again" : "Send confirmation mail")) {
+    StartAction(Kind::kSetEmail, "Sending the mail...",
+                [token, email = std::string(email_), password = std::string(password_)](
+                    online::HttpTransport& transport, const std::string& url) {
+                  return online::SetEmail(transport, url, token, email, password);
+                });
+  }
+  ImGui::EndDisabled();
+  if (message_email_ && !message_.empty()) {
+    ui.Row("", nullptr);
+    DrawMessage();
+  }
+  if (ui.ButtonRow("Privacy", "What the server stores, why and for how long.", "Open privacy notice")) {
+    trg::OpenUrl(kPrivacyPage);
+  }
 }
 
 void OnlinePage::DrawAccount(trg::Ui& ui, const std::string& account_name, bool busy) {
@@ -839,6 +1033,8 @@ void OnlinePage::DrawAccount(trg::Ui& ui, const std::string& account_name, bool 
     }
     ImGui::EndDisabled();
   }
+
+  DrawEmail(ui, busy);
 
   Caption(ui, "ACCOUNT");
   if (ui.ConfirmRow("Sign out", "Stops uploading scores. Your name stays reserved on the server.", "Sign out",
@@ -895,7 +1091,7 @@ void OnlinePage::Draw(trg::Ui& ui) {
     message_.clear();
     confirm_remove_.clear();
   }
-  DrawMessage();
+  if (!message_email_) DrawMessage();
   ui.Spacer(2);
 
   if (tab_ == 0) {

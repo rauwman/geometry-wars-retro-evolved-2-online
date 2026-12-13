@@ -110,6 +110,34 @@ struct ActionResult {
   bool ok() const { return error == AccountError::kNone; }
 };
 
+// -- E-mail sign-in, optional: an address and a password that get the account back on another device.
+
+struct LoginInfo : ActionResult {
+  bool available = false;  // the server offers it
+  std::string email;       // shortened by the server ("a***@example.org"), empty for none
+  bool has_password = false;
+  bool pending = false;  // a link was sent and not used yet
+};
+// Without a token only `available` is filled in.
+LoginInfo FetchLogin(HttpTransport& transport, const std::string& base_url, const std::string& token);
+
+// Why an address or a password cannot be used, or an empty string. The server checks them again.
+std::string EmailProblem(std::string_view email);
+std::string PasswordProblem(std::string_view password);
+
+// Asks the server to send a link to the address. It belongs to the account once the link was opened.
+ActionResult SetEmail(HttpTransport& transport, const std::string& base_url, const std::string& token,
+                      std::string_view email, std::string_view password);
+ActionResult SetPassword(HttpTransport& transport, const std::string& base_url, const std::string& token,
+                         std::string_view password);
+ActionResult RemoveEmail(HttpTransport& transport, const std::string& base_url, const std::string& token);
+
+// The account carries a new key for this device; keys of other devices stay valid.
+RegisterResult SignIn(HttpTransport& transport, const std::string& base_url, std::string_view email,
+                      std::string_view password);
+// Succeeds for an unknown address too: the server does not tell.
+ActionResult RequestPasswordReset(HttpTransport& transport, const std::string& base_url, std::string_view email);
+
 // -- Friends. A player asks another by name; the other one has to accept.
 
 // Deletes the account on the server: the name, the scores, the friendships. The caller forgets the account key.

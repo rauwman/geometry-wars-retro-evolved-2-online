@@ -41,6 +41,11 @@ class OnlinePage {
     kSendRequest,
     kAnswer,       // accept, decline, cancel or remove
     kDelete,
+    kSignIn,       // with e-mail address and password
+    kReset,        // a link for a new password
+    kSetEmail,
+    kSetPassword,
+    kRemoveEmail,
     kRestoreSave,  // fetch the own scores and write them into the save
   };
 
@@ -77,9 +82,17 @@ class OnlinePage {
   void StartSendRequest();
   void StartAnswer(online::FriendAction action, const online::Person& person);
   void StartDelete();
+  void StartSignIn();
+  // One of the calls that only succeed or fail.
+  void StartAction(Kind kind, const char* label,
+                   std::function<online::ActionResult(online::HttpTransport&, const std::string& url)> call);
+  void StartLogin(const std::string& token);
+  void ForgetLogin();
+  void FinishSignIn(const Outcome& outcome);
   void StartRestoreSave();
   void SignOut();
-  void Say(std::string text, bool good);
+  // `email`: shown in the e-mail section of the Account tab, which may be scrolled away from the top.
+  void Say(std::string text, bool good, bool email = false);
   void StartBoards();
   void ForgetBoards();
   // The name field with the server's word on it. True when the typed name is free to take.
@@ -88,6 +101,7 @@ class OnlinePage {
   void DrawCard(trg::Ui& ui, const std::string& account_name);
   void DrawLeaderboard(trg::Ui& ui);
   void DrawFriends(trg::Ui& ui, bool busy);
+  void DrawEmail(trg::Ui& ui, bool busy);
   void DrawAccount(trg::Ui& ui, const std::string& account_name, bool busy);
   void DrawMessage();
 
@@ -97,6 +111,8 @@ class OnlinePage {
   char name_[64] = {};
   char key_[256] = {};
   char friend_name_[64] = {};
+  char email_[256] = {};
+  char password_[256] = {};
 
   double edited_at_ = 0.0;
   std::string checked_name_;  // the name and server the last finished check was about
@@ -112,6 +128,7 @@ class OnlinePage {
 
   std::string message_;
   bool message_good_ = false;
+  bool message_email_ = false;
 
   int tab_ = 0;        // 0 leaderboard, 1 friends, 2 account
   int board_view_ = 0;  // 0 my records, 1 friends, 2 global
@@ -124,6 +141,18 @@ class OnlinePage {
   double boards_asked_at_ = -1e9;
   trg::Task board_task_;
   std::shared_ptr<Loaded> loading_;
+
+  // What the server knows about the e-mail sign-in. Asked on its own task, like the boards.
+  struct LoginAnswer {
+    std::string token;  // the account it was asked for, empty when signed out
+    online::LoginInfo info;
+  };
+  online::LoginInfo login_;
+  bool login_loaded_ = false;
+  std::string login_token_;         // the account login_ belongs to
+  double login_asked_at_ = -1e9;
+  trg::Task login_task_;
+  std::shared_ptr<LoginAnswer> login_answer_;
 
   trg::Task task_;
   std::shared_ptr<Outcome> outcome_;

@@ -423,6 +423,145 @@ ActionResult DeleteAccount(HttpTransport& transport, const std::string& base_url
   return FriendFailure(response);
 }
 
+namespace {
+
+// The error of an e-mail sign-in call. The server's sentence is used wherever it wrote one for the player.
+ActionResult LoginFailure(const HttpResponse& response) {
+  ActionResult result;
+  switch (response.status) {
+    case 0: result.error = AccountError::kUnreachable; break;
+    case 429: result.error = AccountError::kRateLimited; break;
+    case 401: result.error = AccountError::kBadToken; break;
+    case 403:
+    case 409:
+    case 422:
+    case 502:
+    case 503: result.error = AccountError::kRefused; break;
+    default: result.error = AccountError::kServer; break;
+  }
+  if (result.error == AccountError::kRefused) result.message = Detail(response);
+  if (result.message.empty()) result.message = DescribeError(result.error);
+  return result;
+}
+
+ActionResult LoginResult(const HttpResponse& response) {
+  if (response.status != 200) return LoginFailure(response);
+  ActionResult done;
+  done.error = AccountError::kNone;
+  return done;
+}
+
+ActionResult Refused(std::string message) {
+  ActionResult result;
+  result.error = AccountError::kRefused;
+  result.message = std::move(message);
+  return result;
+}
+
+}  // namespace
+
+std::string EmailProblem(std::string_view email) {
+  const size_t at = email.find('@');
+  const bool shaped = email.size() <= 254 && at != std::string_view::npos && at > 0 &&
+                      email.find('@', at + 1) == std::string_view::npos &&
+                      email.find('.', at + 2) != std::string_view::npos && email.back() != '.' &&
+                      email.find_first_of(" \t\r\n<>\"") == std::string_view::npos;
+  return shaped ? std::string() : "That is not a valid e-mail address.";
+}
+
+std::string PasswordProblem(std::string_view password) {
+  // Characters, not bytes: the launcher's text is UTF-8.
+  const auto characters =
+      std::count_if(password.begin(), password.end(), [](char c) { return (static_cast<unsigned char>(c) & 0xC0) != 0x80; });
+  return characters >= 10 && characters <= 128 ? std::string() : "The password needs 10 to 128 characters.";
+}
+
+LoginInfo FetchLogin(HttpTransport& transport, const std::string& base_url, const std::string& token) {
+  LoginInfo info;
+  HttpRequest request;
+  request.method = "GET";
+  request.url = base_url + "/v1/login";
+  request.bearer = token;
+  const HttpResponse response = transport.Send(request);
+  static_cast<ActionResult&>(info) = LoginResult(response);
+  if (!info.ok()) return info;
+  const auto json = ParseFlatJson(response.body);
+  const auto yes = [&](const char* key) {
+    const auto found = json.find(key);
+    return found != json.end() && found->second == "true";
+  };
+  info.available = yes("available");
+  info.has_password = yes("password");
+  info.pending = yes("pending");
+  if (const auto email = json.find("email"); email != json.end()) info.email = email->second;
+  return info;
+}
+
+ActionResult SetEmail(HttpTransport& transport, const std::string& base_url, const std::string& token,
+                      std::string_view email, std::string_view password) {
+  email = Trim(email);
+  if (const std::string problem = EmailProblem(email); !problem.empty()) return Refused(problem);
+  std::string body = "{\"email\":\"" + JsonEscape(email) + "\"";
+  if (!password.empty()) {
+    if (const std::string problem = PasswordProblem(password); !problem.empty()) return Refused(problem);
+    body += ",\"password\":\"" + JsonEscape(password) + "\"";
+  }
+  HttpRequest request = AuthorizedPost(base_url, "/v1/login", token, body + "}");
+  request.method = "PUT";
+  request.timeout_ms = 20000;  // the answer waits for the mail server
+  return LoginResult(transport.Send(request));
+}
+
+ActionResult SetPassword(HttpTransport& transport, const std::string& base_url, const std::string& token,
+                         std::string_view password) {
+  if (const std::string problem = PasswordProblem(password); !problem.empty()) return Refused(problem);
+  return LoginResult(transport.Send(
+      AuthorizedPost(base_url, "/v1/login/password", token, "{\"password\":\"" + JsonEscape(password) + "\"}")));
+}
+
+ActionResult RemoveEmail(HttpTransport& transport, const std::string& base_url, const std::string& token) {
+  return LoginResult(transport.Send(AuthorizedPost(base_url, "/v1/login/remove", token, "{}")));
+}
+
+RegisterResult SignIn(HttpTransport& transport, const std::string& base_url, std::string_view email,
+                      std::string_view password) {
+  RegisterResult result;
+  email = Trim(email);
+  if (const std::string problem = EmailProblem(email); !problem.empty()) {
+    result.error = AccountError::kRefused;
+    result.message = problem;
+    return result;
+  }
+  const HttpResponse response =
+      transport.Send(AuthorizedPost(base_url, "/v1/signin", {},
+                                    "{\"email\":\"" + JsonEscape(email) + "\",\"password\":\"" + JsonEscape(password) + "\"}"));
+  if (response.status == 200) {
+    const auto json = ParseFlatJson(response.body);
+    const auto name = json.find("name");
+    const auto token = json.find("token");
+    const auto xuid = json.find("xuid");
+    if (name != json.end() && !name->second.empty() && token != json.end() && !token->second.empty()) {
+      result.error = AccountError::kNone;
+      result.account = {name->second, token->second, xuid != json.end() ? xuid->second : std::string()};
+      return result;
+    }
+    result.error = AccountError::kServer;
+    result.message = DescribeError(result.error);
+    return result;
+  }
+  const ActionResult failure = LoginFailure(response);
+  result.error = failure.error;
+  result.message = response.status == 401 ? "Wrong e-mail address or password." : failure.message;
+  return result;
+}
+
+ActionResult RequestPasswordReset(HttpTransport& transport, const std::string& base_url, std::string_view email) {
+  email = Trim(email);
+  if (const std::string problem = EmailProblem(email); !problem.empty()) return Refused(problem);
+  return LoginResult(transport.Send(
+      AuthorizedPost(base_url, "/v1/login/reset", {}, "{\"email\":\"" + JsonEscape(email) + "\"}")));
+}
+
 std::string FriendTarget(std::string_view text) {
   const std::string_view trimmed = Trim(text);
   if (trimmed.empty() || trimmed.size() > 40) return {};

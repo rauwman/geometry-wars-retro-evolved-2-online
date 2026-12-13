@@ -290,6 +290,48 @@ static void TestDeleteAccount() {
   Check(d.error == AccountError::kUnreachable && !d.message.empty(), "no connection: nothing is deleted, the player is told");
 }
 
+static void TestEmailSignIn() {
+  Section("e-mail sign-in");
+  for (const char* good : {"a@b.cd", "first.last+tag@mail.example.org"}) Check(EmailProblem(good).empty(), good);
+  for (const char* bad : {"", "a", "@b.cd", "a@b", "a@b.", "a b@c.de", "a@b@c.de", "<a@b.cd>", "a@.d"}) {
+    Check(!EmailProblem(bad).empty(), std::string("not an address: ") + bad);
+  }
+  Check(!PasswordProblem("123456789").empty() && PasswordProblem("1234567890").empty(), "ten characters are enough");
+  Check(!PasswordProblem("\xC3\xA4\xC3\xA4\xC3\xA4\xC3\xA4\xC3\xA4").empty(), "characters are counted, not bytes");
+
+  FakeTransport info([](const HttpRequest&, int) {
+    return Answer(200, R"({"available":true,"email":"a***@b.cd","password":true,"pending":false})");
+  });
+  const LoginInfo login = FetchLogin(info, "https://s", "tok");
+  Check(login.ok() && login.available && login.email == "a***@b.cd" && login.has_password && !login.pending, "the account's sign-in is read");
+  Check(info.Requests()[0].method == "GET" && info.Requests()[0].url == "https://s/v1/login" && info.Requests()[0].bearer == "tok", "GET /v1/login");
+  FakeTransport old([](const HttpRequest&, int) { return Answer(404, R"({"detail":"Not found"})"); });
+  Check(!FetchLogin(old, "https://s", "").available, "an older server does not offer it");
+
+  FakeTransport done([](const HttpRequest&, int) { return Answer(200, R"({"sent":true})"); });
+  Check(SetEmail(done, "https://s", "tok", " a@b.cd ", "pass\"word\\1").ok(), "an address is sent");
+  Check(done.Requests()[0].method == "PUT" && done.Requests()[0].bearer == "tok" &&
+            done.Requests()[0].body == R"({"email":"a@b.cd","password":"pass\"word\\1"})", "trimmed and escaped");
+  Check(!SetEmail(done, "https://s", "tok", "nope", "1234567890").ok() && !SetEmail(done, "https://s", "tok", "a@b.cd", "short").ok() &&
+            !SetPassword(done, "https://s", "tok", "short").ok() && !RequestPasswordReset(done, "https://s", "x").ok() &&
+            done.Requests().size() == 1, "bad input never costs a request");
+  Check(RequestPasswordReset(done, "https://s", "a@b.cd").ok() && done.Requests()[1].bearer.empty() &&
+            done.Requests()[1].url == "https://s/v1/login/reset", "a reset needs no key");
+  Check(RemoveEmail(done, "https://s", "tok").ok() && done.Requests()[2].url == "https://s/v1/login/remove", "removal");
+
+  FakeTransport in([](const HttpRequest&, int) { return Answer(200, R"({"xuid":"E000","name":"Zed","token":"new-key"})"); });
+  const RegisterResult r = SignIn(in, "https://s", "a@b.cd", "1234567890");
+  Check(r.ok() && r.account.name == "Zed" && r.account.token == "new-key", "signing in gives this device a key");
+  const auto failure = [](int status, const char* body) {
+    FakeTransport t([=](const HttpRequest&, int) { return Answer(status, body); });
+    return SignIn(t, "https://s", "a@b.cd", "1234567890");
+  };
+  Check(failure(401, R"({"detail":"x"})").message == "Wrong e-mail address or password.", "wrong password");
+  Check(failure(403, R"({"detail":"This account has been suspended"})").message.find("suspended") != std::string::npos, "the server's reason is shown");
+  Check(failure(429, "").error == AccountError::kRateLimited && failure(0, "").error == AccountError::kUnreachable &&
+            failure(200, "{}").error == AccountError::kServer && failure(200, R"({"name":"Zed"})").error == AccountError::kServer, "other failures");
+}
+
 static void TestRestore() {
   Section("restore");
   FakeTransport ok([](const HttpRequest&, int) { return Answer(200, R"({"xuid":"E00000000000002A","name":"Zed R"})"); });
@@ -644,6 +686,7 @@ int main() {
   TestFriends();
   TestDeleteAccount();
   TestRestore();
+  TestEmailSignIn();
   TestPostScores();
   TestRetryDelay();
   TestClient();
