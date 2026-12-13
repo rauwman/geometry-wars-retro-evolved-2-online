@@ -20,7 +20,9 @@
 #include "active_log.h"
 #include "diagnostics.h"
 #include "frame_counter.h"
+#include "game_code.h"
 #include "game_files.h"
+#include "game_module.h"
 #include "graphics_fallback.h"
 #include "guest_functions.h"
 #include "input_summary.h"
@@ -55,9 +57,9 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
 
   static std::unique_ptr<rex::ui::WindowedApp> Create(rex::ui::WindowedAppContext& ctx) {
     gw2::SetApplicationId();
-    gw2::InstallGuestFunctionTable(PPCImageConfig.func_mappings);
+    gw2::InstallGuestFunctionTable(gw2::GameImage().func_mappings);
     return std::unique_ptr<GeometryWarsRetroEvolved2App>(
-        new GeometryWarsRetroEvolved2App(ctx, "geometry_wars_retro_evolved_2", PPCImageConfig));
+        new GeometryWarsRetroEvolved2App(ctx, "geometry_wars_retro_evolved_2", gw2::GameImage()));
   }
 
  protected:
@@ -136,7 +138,7 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
   // The window is shown inside Open(), so a saved placement has to be in effect before it is created. The SDK opens
   // it fullscreen from the `fullscreen` cvar, which carries the launcher's own choice until Play applies Display mode.
   void PlaceLauncherWindow() {
-    const bool game_ready = gw2::CheckGameFiles(game_data_root()).state == gw2::GameFileState::kValid;
+    const bool game_ready = GameReady(game_data_root(), user_data_root());
     if (!gw2::LauncherWanted(game_ready, gw2::ShowLauncherSetting(*settings_), gw2::ShiftHeld(),
                              REXCVAR_GET(gw2_skip_launcher))) {
       return;
@@ -167,7 +169,8 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
     gw2::UpdateLauncherFonts(imgui_drawer(), immediate_drawer(), scale);
   }
 
-  // Missing or invalid game files open the launcher before the runtime exists, since it is the only way to install.
+  // Missing or invalid game files, or game code not made yet, open the launcher before the runtime exists: it installs
+  // the files and makes the code, which the runtime needs.
   // Valid files open it after the runtime is built, so the Achievements page reads the game's own achievement data.
   std::optional<rex::PathConfig> OnFinalizePaths(const rex::PathConfig& defaults,
                                                  std::function<void(rex::PathConfig)> resume) override {
@@ -182,7 +185,7 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
       REXLOG_INFO("Internal render resolution: using D3D12 host render targets");
     }
     gw2::ApplyPlayerNames(cvars_);
-    const bool game_ready = gw2::CheckGameFiles(defaults.game_data_root).state == gw2::GameFileState::kValid;
+    const bool game_ready = GameReady(defaults.game_data_root, defaults.user_data_root);
     const bool show = gw2::LauncherWanted(game_ready, gw2::ShowLauncherSetting(*settings_), gw2::ShiftHeld(),
                                           gw2::TakeSkipLauncher());
     if (!show || !imgui_drawer()) {
@@ -196,7 +199,7 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
     const std::filesystem::path logs_dir = LogsDirectory(defaults.user_data_root);
     gw2::ShowLauncher(imgui_drawer(),
                       {defaults.game_data_root, defaults.user_data_root, logs_dir, user_data_.outcome,
-                       immediate_drawer()},
+                       immediate_drawer(), GameCode(defaults.game_data_root, defaults.user_data_root)},
                       *settings_, {},
                       {.play = [this, resume, defaults] {
                          launcher_open_ = false;
@@ -226,7 +229,7 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
     launcher_open_ = true;
     gw2::ShowLauncher(imgui_drawer(),
                       {game_data_root(), user_data_root(), LogsDirectory(user_data_root()), user_data_.outcome,
-                       immediate_drawer()},
+                       immediate_drawer(), GameCode(game_data_root(), user_data_root())},
                       *settings_, {runtime(), immediate_drawer(), &achievements()},
                       {.play = [this] {
                          launcher_open_ = false;
@@ -292,6 +295,18 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
  private:
   // XN_SYS_UI: the Xbox 360 guide's notification, broadcast while the Options menu is open so the game pauses.
   static constexpr uint32_t kXNotificationSystemUI = 0x9;
+
+  static gw2::GameCodePaths GameCode(const std::filesystem::path& game_dir, const std::filesystem::path& user_data) {
+    return {rex::filesystem::GetExecutableFolder(), user_data / "game_code", game_dir / "default.xex"};
+  }
+
+  // The game files are valid and the code made from them is loaded.
+  static bool GameReady(const std::filesystem::path& game_dir, const std::filesystem::path& user_data) {
+    if (gw2::CheckGameFiles(game_dir).state != gw2::GameFileState::kValid) {
+      return false;
+    }
+    return gw2::GameModuleLoaded() || gw2::LoadMadeGameCode(GameCode(game_dir, user_data));
+  }
 
   std::filesystem::path LogsDirectory(const std::filesystem::path& user_data) const {
     const std::filesystem::path port_folder = gw2::PortFolder();

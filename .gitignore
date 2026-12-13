@@ -45,3 +45,7 @@ cmake-build-*/
 
 # Python
 __pycache__/
+
+# The compiler that ships with the packages (tools/build-game-compiler.*)
+/tools/game-compiler/
+/build-game-compiler/

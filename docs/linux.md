@@ -134,7 +134,7 @@ failure rules.
 
 ## Building
 
-After `tools/codegen.sh` has put the SDK in `tools/rexglue/linux-amd64` and generated `generated/default`:
+After `tools/codegen.sh` has put the SDK in `tools/rexglue/linux-amd64` (no game files are needed):
 
 ```sh
 tools/build.sh                   # out/build/linux-amd64-release
@@ -143,7 +143,9 @@ tools/build.sh relwithdebinfo    # or debug
 
 It first makes sure the SDK holds the patched ReXGlue runtime and GPU plugin this branch needs for that
 configuration, building them from source when it does not (git and network access the first time, then a few minutes;
-see [rexglue-runtime-patch.md](rexglue-runtime-patch.md)), then configures and builds the matching preset. A plain
+see [rexglue-runtime-patch.md](rexglue-runtime-patch.md)), builds the small compiler the program ships
+(`tools/build-game-compiler.sh`, once; see [minimal-native-build.md](minimal-native-build.md#the-game-code)), then
+configures and builds the matching preset. A plain
 `cmake --preset linux-amd64-release` and `cmake --build --preset linux-amd64-release` checks the same thing and stops
 before compiling the program, with the command to run, when the SDK does not match. The unit tests build with
 `cmake --build --preset linux-amd64-release --target gw2_tests` into `out/build/<preset>/tests`; they need no game
@@ -151,8 +153,7 @@ files and no graphics.
 
 ## Building the AppImage
 
-Run on Linux or WSL, from a clone with the TRG launcher submodule, after `tools/codegen.ps1` has generated
-`generated/default` and with your own `game/extracted/default.xex`:
+Run on Linux or WSL, from a clone with the TRG launcher submodule. It needs no game files:
 
 ```sh
 tools/package-linux.sh            # incremental Release build, then package
@@ -189,14 +190,13 @@ never bundled. The bundled `libstdc++.so.6` and `libgcc_s.so.1` (GCC 13 for 20.0
 system's C++ runtime is older than GCC 13.
 
 The script copies the sources to `~/gw2-linux-build` (set `GW2_WORK` to change it), downloads the pinned ReXGlue
-SDK and appimagetool with their SHA-256 checks, prepares the patched ReXGlue runtime and GPU plugin
-the same way `tools/build.sh` does, builds the AppImage runtime (below), builds the `linux-amd64-release` preset, checks the libraries again in the build
-folder and the AppDir, checks that the AppDir holds no game files, packages, saves, logs or local paths, and writes
+SDK and appimagetool with their SHA-256 checks, prepares the patched ReXGlue runtime and GPU plugin and the game
+compiler the same way `tools/build.sh` does, builds the AppImage runtime (below), builds the `linux-amd64-release` preset, checks the libraries again in the build
+folder and the AppDir, checks that the AppDir holds no game files and no translated game code, packages, saves, logs or local paths, and writes
 `GeometryWarsRetroEvolved2Recompiled-v<mod version>-x86_64.AppImage` and a `.tar.gz` with the same
 name that holds the AppImage as `GeometryWarsRetroEvolved2Recompiled/GeometryWarsRetroEvolved2Recompiled.AppImage`, without a version in the names (unpacking it keeps the executable bit; the launcher's self-update keeps the installed file name, so a versioned name would go stale), each with its `.sha256`, in `dist/` (`--out-dir DIR`
 writes them to DIR instead). The version is the `project()` VERSION in `CMakeLists.txt`, the mod version its
-`GW2_MOD_VERSION`. The script publishes nothing, and the game's `default.xex` only enters the temporary build folder as
-input for code generation, never the AppImage. It stops if the bundled settings file names a leaderboard server.
+`GW2_MOD_VERSION`. The script publishes nothing. It stops if the bundled settings file names a leaderboard server.
 
 ### The AppImage runtime
 

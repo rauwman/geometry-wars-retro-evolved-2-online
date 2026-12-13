@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Downloads the pinned ReXGlue SDK, checks game/extracted/default.xex and generates the recompiled C++ sources
-# into generated/default. The Linux counterpart of tools/codegen.ps1.
+# Downloads the pinned ReXGlue SDK. With a game/extracted/default.xex it also checks that file and generates the
+# recompiled C++ sources into generated/default; only the analysis tools use them, the build does not.
+# The Linux counterpart of tools/codegen.ps1.
 #
 #   tools/codegen.sh    SDK for this machine: linux-amd64 (REXGLUE_PLATFORM overrides it)
 #
@@ -56,7 +57,10 @@ INSTALLED="$("$REXGLUE" --version | tr -d '[:space:]')"
 [ "$INSTALLED" = "$SDK_VERSION" ] ||
   fail "tools/rexglue/$REXGLUE_PLATFORM has ReXGlue $INSTALLED; expected $SDK_VERSION (delete it to re-download)"
 
-[ -f "$XEX" ] || fail "missing $XEX (extract the package into game/extracted first: tools/extract_stfs.sh)"
+if [ ! -f "$XEX" ]; then
+  echo "ReXGlue SDK $SDK_VERSION is ready. No $XEX, so no code was generated (the build does not need it)."
+  exit 0
+fi
 HASH="$(sha256 "$XEX")"
 [ "$HASH" = "$XEX_SHA256" ] || fail "unsupported default.xex (SHA-256 $HASH); expected $XEX_SHA256"
 echo "default.xex is the supported version."

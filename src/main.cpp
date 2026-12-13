@@ -1,4 +1,4 @@
-#include "generated/default/geometry_wars_retro_evolved_2_init.h"
+#include <rex/hook.h>
 
 #include "geometry_wars_retro_evolved_2_app.h"
 

@@ -37,6 +37,7 @@ $FrameCounterExe = Join-Path $OutDir 'frame_counter_tests.exe'
 $FrameLimiterExe = Join-Path $OutDir 'frame_limiter_tests.exe'
 $PlacementExe = Join-Path $OutDir 'launcher_placement_tests.exe'
 $UserDataExe = Join-Path $OutDir 'user_data_tests.exe'
+$GameCodeExe = Join-Path $OutDir 'game_code_tests.exe'
 $OnlineExe = Join-Path $OutDir 'online_tests.exe'
 $OnlineBoardExe = Join-Path $OutDir 'online_board_tests.exe'
 $ProfileNameExe = Join-Path $OutDir 'profile_name_tests.exe'
@@ -124,6 +125,10 @@ try {
         -I (Join-Path $Root 'src') -isystem (Join-Path $Root 'tools\rexglue\win-amd64\include') -I (Join-Path $TrgDir 'include') `
         (Join-Path $Root 'tests\user_data_tests.cpp') (Join-Path $Root 'src\user_data.cpp') -o $UserDataExe
     if ($LASTEXITCODE) { throw "Test build failed ($LASTEXITCODE)" }
+    & $ClangXX -std=c++23 -O1 -Wall -Wextra -I (Join-Path $Root 'src') (Join-Path $Root 'tests\game_code_tests.cpp') `
+        (Join-Path $Root 'src\game_code.cpp') (Join-Path $Root 'src\updater\sha256.cpp') `
+        (Join-Path $Root 'src\updater\update_paths.cpp') -o $GameCodeExe
+    if ($LASTEXITCODE) { throw "Test build failed ($LASTEXITCODE)" }
     & $ClangXX -std=c++23 -O1 -Wall -Wextra -I (Join-Path $Root 'src') `
         (Join-Path $Root 'tests\online_tests.cpp') (Join-Path $Root 'src\online_client.cpp') -o $OnlineExe
     if ($LASTEXITCODE) { throw "Test build failed ($LASTEXITCODE)" }
@@ -210,6 +215,8 @@ if ($LASTEXITCODE) { throw "Launcher placement tests failed ($LASTEXITCODE)" }
 if ($LASTEXITCODE) { throw "Launcher settings tests failed ($LASTEXITCODE)" }
 & $UserDataExe
 if ($LASTEXITCODE) { throw "User data tests failed ($LASTEXITCODE)" }
+& $GameCodeExe
+if ($LASTEXITCODE) { throw "Game code tests failed ($LASTEXITCODE)" }
 & $OnlineExe
 if ($LASTEXITCODE) { throw "Online tests failed ($LASTEXITCODE)" }
 & $OnlineBoardExe
@@ -268,10 +275,18 @@ $ReleaseCases = [ordered]@{
     'Xbox package'        = 'rexruntime.dll'
     'Xbox executable'     = 'rexgpu-xenos.dll'
     'DEBUG_SAULO marker'  = 'README.txt'
+    'game module'         = 'compiler\gw2_game.dll'
+    'translated source'   = 'compiler\module\include\rex\geometry_wars_retro_evolved_2_recomp.0.cpp'
+    'translated code'     = 'geometry_wars_retro_evolved_2.exe'
+    'other compiler file' = 'compiler\notes.txt'
     'repository path'     = 'geometry_wars_retro_evolved_2.toml'
     'user profile path'   = 'geometry_wars_retro_evolved_2.toml'
 }
+# The function table of a program that holds the translated game: a guest address and a pointer for each function.
+$FunctionTable = New-Object byte[] (16 * 300)
+for ($i = 0; $i -lt 300; $i++) { [BitConverter]::GetBytes([long](0x82030010L + 16 * $i)).CopyTo($FunctionTable, 16 * $i) }
 $ReleaseContent = @{
+    'translated code'    = $FunctionTable
     'Xbox package'       = 'LIVE'
     'Xbox executable'    = 'XEX2'
     'DEBUG_SAULO marker' = 'DEBUG_SAULO'
@@ -283,8 +298,11 @@ $releaseFailures = 0
 foreach ($case in $ReleaseCases.Keys) {
     $stage = Join-Path $StageRoot ($case -replace '\W', '_')
     New-Item -ItemType Directory -Force (Join-Path $stage 'licenses') | Out-Null
-    foreach ($leaf in 'geometry_wars_retro_evolved_2.exe', 'trg-updater.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'geometry_wars_retro_evolved_2.toml', 'README.txt', 'LICENSE', 'recomplauncher.json',
-        'licenses\ReXGlue-LICENSE.txt', 'licenses\THIRD-PARTY-LICENSES.txt', 'assets\launcher\header-art.png') {
+    foreach ($leaf in 'geometry_wars_retro_evolved_2.exe', 'trg-updater.exe', 'rexglue.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'geometry_wars_retro_evolved_2.toml', 'README.txt', 'LICENSE', 'recomplauncher.json',
+        'licenses\ReXGlue-LICENSE.txt', 'licenses\THIRD-PARTY-LICENSES.txt', 'licenses\LLVM-LICENSE.txt', 'assets\launcher\header-art.png',
+        'compiler\gw2cc.exe', 'compiler\geometry_wars_retro_evolved_2_manifest.toml', 'compiler\config\overrides.toml',
+        'compiler\config\discovered-functions.toml', 'compiler\module\gw2_module.cpp', 'compiler\module\gw2_module.h',
+        'compiler\module\gw2_module_abi.h', 'compiler\module\gw2_hooks.inc', 'compiler\module\gw2_imports.inc', 'compiler\module\gw2_jump.S') {
         $file = Join-Path $stage $leaf
         New-Item -ItemType Directory -Force (Split-Path $file) | Out-Null
         Set-Content -LiteralPath $file -Value 'placeholder'
@@ -296,8 +314,9 @@ foreach ($case in $ReleaseCases.Keys) {
             New-Item -ItemType Directory -Force $target | Out-Null
         } else {
             New-Item -ItemType Directory -Force (Split-Path $target) | Out-Null
-            $content = if ($ReleaseContent.Contains($case)) { $ReleaseContent[$case] } else { 'placeholder' }
-            Set-Content -LiteralPath $target -Value $content -NoNewline
+            $content = 'placeholder'
+            if ($ReleaseContent.Contains($case)) { $content = $ReleaseContent[$case] }
+            if ($content -is [byte[]]) { [IO.File]::WriteAllBytes($target, $content) } else { Set-Content -LiteralPath $target -Value $content -NoNewline }
         }
     }
     $global:LASTEXITCODE = 0

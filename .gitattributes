@@ -10,3 +10,7 @@ packaging/linux/*.desktop text eol=lf
 patches/rexglue-sdk/* text eol=lf
 patches/appimage-runtime/* text eol=lf
 patches/trg-launcher/* text eol=lf
+
+# Used on both platforms.
+game-code/** text eol=lf
+tools/game-compiler.cmake text eol=lf

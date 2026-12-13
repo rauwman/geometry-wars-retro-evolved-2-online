@@ -1,13 +1,16 @@
 <#
 .SYNOPSIS
   Builds build\geometry_wars_retro_evolved_2.exe with Visual Studio's clang++,
-  lld-link, CMake and Ninja. Run tools\codegen.ps1 first.
+  lld-link, CMake and Ninja. Run tools\codegen.ps1 first: it downloads the SDK. The program itself holds no game
+  code and needs no game files to build; it makes the code when it first starts (src\game_code.cpp).
   -Run launches the game with the extracted game files in game\extracted.
 
 .DESCRIPTION
   First makes sure tools\rexglue holds the ReXGlue runtime and GPU plugin this branch needs for -Config (see
   patches\rexglue-sdk\patches.txt), rebuilding them with build-patched-rexruntime.ps1 when it does not. The build
   then stages them next to the executable, and this script stops unless the staged copies match.
+  The small compiler the program uses comes from tools\build-game-compiler.ps1, which the first build runs (a download
+  of about 160 MB and a long build).
 
 .EXAMPLE
   .\tools\build.ps1              # incremental build only
@@ -38,10 +41,9 @@ $Exe = Join-Path $BuildDir 'geometry_wars_retro_evolved_2.exe'
 $XexSha256 = '6D5D9980A1D17DC74B9CCF540CEC16C2E144E7CEE3A74938E78C237B8ACEEB88'
 
 $Xex = Join-Path $GameData 'default.xex'
-if (-not (Test-Path $Xex)) { throw "Missing $Xex (extract the package into game\extracted first: tools\extract_stfs.ps1)" }
-if ((Get-FileHash $Xex -Algorithm SHA256).Hash -ne $XexSha256) { throw "Unsupported $Xex (expected SHA-256 $XexSha256)" }
+if ($Run -and -not (Test-Path $Xex)) { throw "Missing $Xex (extract the package into game\extracted first: tools\extract_stfs.ps1)" }
+if ($Run -and (Get-FileHash $Xex -Algorithm SHA256).Hash -ne $XexSha256) { throw "Unsupported $Xex (expected SHA-256 $XexSha256)" }
 if (-not (Test-Path (Join-Path $Root 'tools\rexglue\win-amd64\lib\cmake\rexglue'))) { throw 'Missing tools\rexglue (run tools\codegen.ps1 first)' }
-if (-not (Test-Path (Join-Path $Root 'generated\default\sources.cmake'))) { throw 'Missing generated\default (run tools\codegen.ps1 first)' }
 
 $Vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 if (-not (Test-Path $Vswhere)) { throw 'Visual Studio Installer (vswhere.exe) not found' }
@@ -59,6 +61,7 @@ foreach ($tool in @($VsDevCmd, $Clang, $ClangXX, $LldLink, $CMake, $Ninja)) {
 }
 
 Update-PatchedRuntime $SdkRoot $Config $Jobs
+& (Join-Path $PSScriptRoot 'build-game-compiler.ps1')
 
 $SavedEnv =[Environment]::GetEnvironmentVariables()
 try {

@@ -5,6 +5,7 @@
 #include <functional>
 #include <map>
 
+#include "game_code.h"
 #include "user_data.h"
 
 struct ImFont;
@@ -54,9 +55,11 @@ struct LauncherPaths {
   std::filesystem::path logs_dir;
   UserDataOutcome user_data_outcome = UserDataOutcome::kPortable;
   rex::ui::ImmediateDrawer* immediate_drawer = nullptr;  // launcher header art
+  GameCodePaths game_code;
 };
 
-// Empty when the launcher opens before the runtime exists, which is only when the game files are not installed.
+// Empty when the launcher opens before the runtime exists: the game files are not installed, or the game code has not
+// been made from them yet.
 struct LauncherGameContext {
   rex::Runtime* runtime = nullptr;
   rex::ui::ImmediateDrawer* immediate_drawer = nullptr;

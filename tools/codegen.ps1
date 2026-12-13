@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-  Downloads the pinned ReXGlue SDK, checks game\extracted\default.xex and
-  generates the recompiled C++ sources into generated\default.
+  Downloads the pinned ReXGlue SDK. With a game\extracted\default.xex it also checks that file and generates the
+  recompiled C++ sources into generated\default; only the analysis tools use them, the build does not.
 #>
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -30,7 +30,10 @@ if (-not (Test-Path $rexglue)) {
 $installed = "$(& $rexglue --version)".Trim()
 if ($installed -ne $sdkVersion) { throw "tools\rexglue has ReXGlue $installed; expected $sdkVersion (delete tools\rexglue to re-download)" }
 
-if (-not (Test-Path $xex)) { throw "Missing $xex (extract the package into game\extracted first: tools\extract_stfs.ps1)" }
+if (-not (Test-Path $xex)) {
+    Write-Host "ReXGlue SDK $sdkVersion is ready. No $xex, so no code was generated (the build does not need it)."
+    return
+}
 $hash = (Get-FileHash $xex -Algorithm SHA256).Hash
 if ($hash -ne $xexSha256) { throw "Unsupported default.xex (SHA-256 $hash). Expected $xexSha256." }
 Write-Host 'default.xex is the supported version.'

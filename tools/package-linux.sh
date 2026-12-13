@@ -13,8 +13,8 @@
 # The AppImage runtime (the part that mounts the AppImage before AppRun runs) is built from the pinned AppImage/type2-runtime
 # source with the project's patch (tools/build-appimage-runtime.sh): that needs root or sudo, network access the first time,
 # and is skipped while the pins and patches are unchanged.
-# Needs generated/default (tools/codegen.ps1) and game/extracted/default.xex: the build re-runs codegen
-# when its inputs look changed, and it never packages either of them.
+# Needs no game files: the program makes the game's code on the player's computer (src/game_code.cpp), with the small
+# compiler from tools/build-game-compiler.sh, which the first run builds (a download of about 160 MB and a long build).
 # The ReXGlue runtime and GPU plugin are built from source with the project's patches
 # (tools/build-patched-rexruntime.sh) the first time, which also needs network access and the packages in
 # docs/rexglue-runtime-patch.md.
@@ -28,7 +28,6 @@ MAX_GLIBC=2.31
 
 SDK_VERSION=0.10.0
 SDK_SHA256=0388edb3f8fb1444f1b0ad5d440cb02d9690ac20a76b04fd6b7dcc19f59328a6
-XEX_SHA256=6d5d9980a1d17dc74b9ccf540cec16c2e144e7cee3a74938e78c237b8aceeb88
 APPIMAGETOOL_VERSION=1.9.1
 APPIMAGETOOL_SHA256=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
 
@@ -89,22 +88,17 @@ clang++-20 --version | sed -n 1p
 cmake --version | sed -n 1p
 
 echo "== Inputs"
-[ -f "$ROOT/generated/default/sources.cmake" ] || fail "generated/default is missing (run tools/codegen.ps1 first)"
 [ -f "$ROOT/third_party/trg-launcher/CMakeLists.txt" ] || fail "run: git submodule update --init third_party/trg-launcher"
-XEX="$ROOT/game/extracted/default.xex"
-[ -f "$XEX" ] || fail "missing $XEX (extract your own XBLA package into game/extracted first)"
-echo "$XEX_SHA256  $XEX" | sha256sum -c --status - || fail "unsupported $XEX"
 
 echo "== Source -> $WORK"
-mkdir -p "$WORK/game/extracted" "$WORK/third_party" "$WORK/tools"
+mkdir -p "$WORK/third_party" "$WORK/tools"
 for f in CMakeLists.txt CMakePresets.json geometry_wars_retro_evolved_2_manifest.toml LICENSE recomplauncher.json tools/build-patched-rexruntime.sh; do
   rsync -a "$ROOT/$f" "$WORK/$f"
 done
-for d in assets config src tests generated packaging patches/rexglue-sdk patches/trg-launcher third_party/trg-launcher; do
+for d in assets config src tests game-code packaging patches/rexglue-sdk patches/trg-launcher third_party/trg-launcher; do
   mkdir -p "$WORK/$d"
   rsync -a --delete --exclude .git "$ROOT/$d/" "$WORK/$d/"
 done
-rsync -a "$XEX" "$WORK/game/extracted/default.xex"
 
 echo "== ReXGlue SDK $SDK_VERSION (linux-amd64)"
 SDK="$WORK/tools/rexglue/linux-amd64"
@@ -142,6 +136,9 @@ if ! "$SDK/bin/rexglue" --version >/dev/null 2>&1; then
   [ "$("$SDK/bin/rexglue" --version | tr -d '[:space:]')" = "$SDK_VERSION" ] || fail "the built rexglue is not ReXGlue $SDK_VERSION"
 fi
 
+echo "== Game compiler"
+bash "$ROOT/tools/build-game-compiler.sh" "$WORK/tools/game-compiler/linux-amd64" "${GW2_LLVM_WORK:-$WORK/game-compiler-build}"
+
 echo "== Build ($PRESET)"
 BIN="$WORK/out/build/$PRESET"
 [ "$CLEAN" = 1 ] && rm -rf "$BIN"
@@ -156,12 +153,13 @@ APPDIR="$WORK/AppDir"
 DOC="$APPDIR/usr/share/doc/geometry_wars_retro_evolved_2"
 rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib" "$DOC"
-cp "$BIN/geometry_wars_retro_evolved_2" "$BIN/librexruntime.so" "$BIN/librexgpu-xenos.so" \
+cp "$BIN/geometry_wars_retro_evolved_2" "$BIN/rexglue" "$BIN/librexruntime.so" "$BIN/librexgpu-xenos.so" \
   "$BIN/geometry_wars_retro_evolved_2.toml" "$APPDIR/usr/bin/"
+cp -r "$BIN/compiler" "$APPDIR/usr/bin/compiler"
 mkdir -p "$APPDIR/usr/bin/assets/launcher"
 cp "$BIN/assets/launcher/header-art.png" "$APPDIR/usr/bin/assets/launcher/"
 # Debug sections carry the build machine's folders.
-strip --strip-unneeded "$APPDIR/usr/bin/geometry_wars_retro_evolved_2"
+strip --strip-unneeded "$APPDIR/usr/bin/geometry_wars_retro_evolved_2" "$APPDIR/usr/bin/rexglue"
 # ReXGlue needs GLIBCXX_3.4.32 (GCC 13); AppRun uses this copy only on systems without it.
 for lib in libstdc++.so.6 libgcc_s.so.1; do
   src="$(g++ -print-file-name=$lib 2>/dev/null || true)"
@@ -170,7 +168,7 @@ for lib in libstdc++.so.6 libgcc_s.so.1; do
 done
 grep -q GLIBCXX_3.4.32 "$APPDIR/usr/lib/libstdc++.so.6" || fail "the build machine's libstdc++ is older than GCC 13"
 cp "$WORK/LICENSE" "$WORK/packaging/licenses/ReXGlue-LICENSE.txt" "$WORK/packaging/licenses/THIRD-PARTY-LICENSES.txt" \
-  "$WORK/packaging/licenses/THIRD-PARTY-LICENSES-LINUX.txt" "$DOC/"
+  "$WORK/packaging/licenses/THIRD-PARTY-LICENSES-LINUX.txt" "$WORK/packaging/licenses/LLVM-LICENSE.txt" "$DOC/"
 for component in type2-runtime libfuse squashfuse Zstandard zlib mimalloc musl libgcc; do
   grep -qF "AppImage runtime: $component" "$DOC/THIRD-PARTY-LICENSES-LINUX.txt" ||
     fail "THIRD-PARTY-LICENSES-LINUX.txt has no notice for the AppImage runtime component $component"
@@ -192,7 +190,9 @@ mkdir -p "$THEME/scalable/apps"
 cp "$ICONS/app-icon.svg" "$THEME/scalable/apps/geometry_wars_retro_evolved_2.svg"
 cp "$ICONS/app-icon-256.png" "$APPDIR/geometry_wars_retro_evolved_2.png"
 cp "$ICONS/app-icon-256.png" "$APPDIR/.DirIcon"
-chmod 755 "$APPDIR/AppRun" "$APPDIR/usr/bin/geometry_wars_retro_evolved_2"
+find "$APPDIR/usr/bin/compiler" -type d -exec chmod 755 {} + -o -type f -exec chmod 644 {} +
+chmod 755 "$APPDIR/AppRun" "$APPDIR/usr/bin/geometry_wars_retro_evolved_2" "$APPDIR/usr/bin/rexglue" \
+  "$APPDIR/usr/bin/compiler/gw2cc"
 chmod 644 "$APPDIR/"*.desktop "$APPDIR/recomplauncher.json" "$APPDIR/"*.png "$APPDIR/.DirIcon" "$APPDIR/usr/bin/"*.so \
   "$APPDIR/usr/bin/geometry_wars_retro_evolved_2.toml" "$APPDIR/usr/bin/assets/launcher/header-art.png" \
   "$APPDIR/usr/lib/"* "$DOC/"*
@@ -208,6 +208,7 @@ while IFS= read -r -d '' item; do
   case "$base" in
     default.xex | Data.bin | game | game-install-temp | game-install-backup | user_data | user_data.migrating | content | cache | logs | saves | \
       settings.toml | settings.toml.bak | ArcadeInfo.xml | nxeart | 584108FF) problem "forbidden name: $rel" ;;
+    gw2_game.* | *_recomp* | *_init.cpp | *_funcs.*) problem "translated game code: $rel" ;;
     *.xex | *.log | *.dmp | *.pdb | *.xsh | *.xpso | *.bak | *.tmp | *.sav) problem "forbidden file type: $rel" ;;
   esac
   case "${base,,}" in
@@ -223,11 +224,19 @@ while IFS= read -r -d '' item; do
   fi
   if [ -f "$item" ]; then
     case "$(head -c 4 "$item" | tr -d '\0')" in LIVE | PIRS | "CON ") problem "Xbox 360 package: $rel" ;; esac
+    # clang looks for Red Hat's compilers in /opt/rh/devtoolset-<n>/root, which holds root's home folder by name only.
     for path in "$ROOT" "$WORK" "$HOME"; do
-      grep -qaF "$path" "$item" && problem "local path in file: $rel ($path)"
+      LC_ALL=C sed -E 's|/opt/rh/[a-z]+-toolset-[0-9]+/root||g; s|/opt/rh/devtoolset-[0-9]+/root||g' "$item" |
+        LC_ALL=C grep -caF "$path" >/dev/null && problem "local path in file: $rel ($path)"
     done
     grep -qaE '[A-Za-z]:[\\/](Users|VisualStudio|Decomp)|/mnt/[a-z]/|gw2-linux-build' "$item" &&
       problem "local path in file: $rel (developer folder)"
+    # The translated game comes with a table of its functions: thousands of entries with a guest address in the game's
+    # code range and a pointer. The program's own table of replaced functions is far shorter.
+    if [ "$(head -c 4 "$item" | tail -c 3)" = ELF ] &&
+      LC_ALL=C perl -0777 -ne 'exit(/(?:..[\x03-\x17]\x82\0\0\0\0.{8}){200}/s ? 0 : 1)' "$item"; then
+      problem "translated game code in $rel"
+    fi
     [ "$(head -c 2 "$item")" = MZ ] && problem "Windows binary: $rel"
   fi
 done < <(find "$APPDIR" -mindepth 1 -print0)
@@ -241,9 +250,11 @@ usr/bin/geometry_wars_retro_evolved_2
 usr/bin/geometry_wars_retro_evolved_2.toml
 usr/bin/librexgpu-xenos.so
 usr/bin/librexruntime.so
+usr/bin/rexglue
 usr/lib/libgcc_s.so.1
 usr/lib/libstdc++.so.6
 usr/share/doc/geometry_wars_retro_evolved_2/LICENSE
+usr/share/doc/geometry_wars_retro_evolved_2/LLVM-LICENSE.txt
 usr/share/doc/geometry_wars_retro_evolved_2/ReXGlue-LICENSE.txt
 usr/share/doc/geometry_wars_retro_evolved_2/THIRD-PARTY-LICENSES-LINUX.txt
 usr/share/doc/geometry_wars_retro_evolved_2/THIRD-PARTY-LICENSES.txt
@@ -257,7 +268,11 @@ usr/share/icons/hicolor/48x48/apps/geometry_wars_retro_evolved_2.png
 usr/share/icons/hicolor/512x512/apps/geometry_wars_retro_evolved_2.png
 usr/share/icons/hicolor/64x64/apps/geometry_wars_retro_evolved_2.png
 usr/share/icons/hicolor/scalable/apps/geometry_wars_retro_evolved_2.svg"
-ACTUAL="$(cd "$APPDIR" && find . ! -type d | sed 's|^\./||' | LC_ALL=C sort)"
+# The compiler folder holds exactly what game-code/stage.cmake puts there.
+ACTUAL="$(cd "$APPDIR" && find . ! -type d ! -path './usr/bin/compiler/*' | sed 's|^\./||' | LC_ALL=C sort)"
+COMPILER="$(cd "$APPDIR/usr/bin/compiler" && find . ! -type d | sed 's|^\./||' |
+  grep -vE '^(gw2cc|geometry_wars_retro_evolved_2_manifest\.toml|config/(overrides|discovered-functions)\.toml|module/gw2_(module\.cpp|module\.h|module_abi\.h|hooks\.inc|imports\.inc|jump\.S)|module/(std|clang|include/(rex|simde))/.*)$' || true)"
+[ -z "$COMPILER" ] || problem "unexpected files in the compiler folder: $COMPILER"
 [ "$ACTUAL" = "$EXPECTED" ] || { problem "unexpected AppDir contents:"; diff <(echo "$EXPECTED") <(echo "$ACTUAL") >&2 || true; }
 grep -qxF "StartupWMClass=$APP_ID" "$APPDIR/$APP_ID.desktop" || problem "StartupWMClass in $APP_ID.desktop is not $APP_ID"
 grep -qaF "$APP_ID" "$APPDIR/usr/bin/geometry_wars_retro_evolved_2" || problem "the program does not contain the application id $APP_ID"

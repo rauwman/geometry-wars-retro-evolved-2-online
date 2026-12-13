@@ -39,17 +39,26 @@ $Sdk = Join-Path $SdkRoot 'bin'
 . (Join-Path $PSScriptRoot 'rexruntime-patch.ps1')
 
 $Utf8NoBom = New-Object System.Text.UTF8Encoding $false
-$RootFiles = @('geometry_wars_retro_evolved_2.exe', 'trg-updater.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'geometry_wars_retro_evolved_2.toml', 'README.txt', 'LICENSE', 'recomplauncher.json')
-$LicenseFiles = @('ReXGlue-LICENSE.txt', 'THIRD-PARTY-LICENSES.txt')
+$RootFiles = @('geometry_wars_retro_evolved_2.exe', 'trg-updater.exe', 'rexglue.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'geometry_wars_retro_evolved_2.toml', 'README.txt', 'LICENSE', 'recomplauncher.json')
+$LicenseFiles = @('ReXGlue-LICENSE.txt', 'THIRD-PARTY-LICENSES.txt', 'LLVM-LICENSE.txt')
+# The compiler and the sources the launcher makes the game's code with (game-code\stage.cmake).
+$CompilerFiles = @('compiler\gw2cc.exe', 'compiler\geometry_wars_retro_evolved_2_manifest.toml', 'compiler\config\overrides.toml',
+    'compiler\config\discovered-functions.toml', 'compiler\module\gw2_module.cpp', 'compiler\module\gw2_module.h',
+    'compiler\module\gw2_module_abi.h', 'compiler\module\gw2_hooks.inc', 'compiler\module\gw2_imports.inc', 'compiler\module\gw2_jump.S')
+$CompilerHeaders = '^compiler\\module\\(std|clang|include\\(rex|simde))\\'
 $AssetFiles = @('assets\launcher\header-art.png')
 # Names that mean game data, a package, saves, settings, caches, logs, symbols, updater leftovers or debugging tools.
 $ForbiddenNames = @('default.xex', 'Data.bin', 'game', 'game-install-temp', 'game-install-backup', 'user_data',
     'user_data.migrating', 'content', 'cache', 'logs', 'settings.toml', 'settings.toml.bak', 'ArcadeInfo.xml', 'nxeart', '584108FF',
     'vulkan-1.dll')
 $ForbiddenPatterns = @('*.xex', '*.log', '*.dmp', '*.pdb', '*.debug', '*.xsh', '*.xpso', '*.bak', '*.tmp', '*.sav', 'trg-update-*',
-    'VkLayer_*', 'renderdoc*')
+    'VkLayer_*', 'renderdoc*', 'gw2_game.*', '*_recomp*', '*_init.cpp', '*_funcs.*')
 # First bytes of an Xbox 360 package or executable.
 $ForbiddenMagic = @('LIVE', 'PIRS', 'CON ', 'XEX2')
+
+# The translated game comes with a table of its functions: thousands of entries with a guest address in the game's code
+# range and a pointer. The program's own table of replaced functions is far shorter.
+$FunctionTable = New-Object Text.RegularExpressions.Regex '(?:[\x00-\xFF][\x00-\xFF][\x03-\x17]\x82\x00\x00\x00\x00[\x00-\xFF]{8}){200}', 'CultureInvariant'
 
 # This machine's folders (the repository and the user profile), as text or UTF-16, in either slash style.
 $Latin1 = [Text.Encoding]::GetEncoding(28591)
@@ -71,6 +80,7 @@ function Test-ReleaseFolder([string]$Dir) {
             foreach ($path in $LocalPaths) {
                 if ($text.IndexOf($path, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $problems.Add("local path in file: $relative"); break }
             }
+            if ($item.Extension -in '.exe', '.dll' -and $FunctionTable.IsMatch($text)) { $problems.Add("translated game code in file: $relative") }
             if ($text.IndexOf('DEBUG_SAULO', [StringComparison]::Ordinal) -ge 0) { $problems.Add("DEBUG_SAULO marker in file: $relative") }
             if ($item.Length -ge 4 -and ($ForbiddenMagic -contains $text.Substring(0, 4))) { $problems.Add("Xbox 360 package or executable: $relative") }
         }
@@ -80,8 +90,12 @@ function Test-ReleaseFolder([string]$Dir) {
         }
         $parts = $relative -split '\\'
         if ($parts.Count -eq 1) {
-            if ($item.PSIsContainer) { if ($item.Name -notin @('licenses', 'assets')) { $problems.Add("unexpected folder: $relative") } }
+            if ($item.PSIsContainer) { if ($item.Name -notin @('licenses', 'assets', 'compiler')) { $problems.Add("unexpected folder: $relative") } }
             elseif ($RootFiles -notcontains $item.Name) { $problems.Add("unexpected file: $relative") }
+        } elseif ($parts[0] -eq 'compiler') {
+            if (-not $item.PSIsContainer -and $CompilerFiles -notcontains $relative -and $relative -notmatch $CompilerHeaders) {
+                $problems.Add("unexpected item: $relative")
+            }
         } elseif ($parts[0] -eq 'assets') {
             if ($item.PSIsContainer) {
                 if ($relative -ne 'assets\launcher') { $problems.Add("unexpected folder: $relative") }
@@ -98,7 +112,7 @@ function Test-ReleaseFolder([string]$Dir) {
     foreach ($leaf in $LicenseFiles) {
         if (-not (Test-Path -LiteralPath (Join-Path $base "licenses\$leaf") -PathType Leaf)) { $problems.Add("missing: licenses\$leaf") }
     }
-    foreach ($asset in $AssetFiles) {
+    foreach ($asset in $AssetFiles + $CompilerFiles) {
         if (-not (Test-Path -LiteralPath (Join-Path $base $asset) -PathType Leaf)) { $problems.Add("missing: $asset") }
     }
     return $problems
@@ -168,7 +182,7 @@ if (-not $SkipBuild) {
 $runtimeProblems = @(Test-PatchedRuntime $SdkRoot 'Release') + @(Test-StagedRuntime $SdkRoot $ReleaseBuild 'Release')
 if ($runtimeProblems.Count) { Write-Problems $runtimeProblems; throw 'tools\rexglue or the release build does not hold the runtime and GPU plugin this branch needs (build without -SkipBuild)' }
 
-foreach ($leaf in @('geometry_wars_retro_evolved_2.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'geometry_wars_retro_evolved_2.toml')) {
+foreach ($leaf in @('geometry_wars_retro_evolved_2.exe', 'rexglue.exe', 'compiler', 'rexruntime.dll', 'rexgpu-xenos.dll', 'geometry_wars_retro_evolved_2.toml')) {
     if (-not (Test-Path (Join-Path $ReleaseBuild $leaf))) { throw "Release build output is missing $leaf (run without -SkipBuild)" }
 }
 $Updater = Join-Path $UpdaterBuild 'trg-updater.exe'
@@ -186,8 +200,8 @@ foreach ($old in $Stage, $Symbols) { if (Test-Path -LiteralPath $old) { Remove-I
 New-Item -ItemType Directory $Stage, (Join-Path $Stage 'licenses'), $Symbols | Out-Null
 Copy-Item -LiteralPath $UpdaterDebug $Symbols
 
-foreach ($leaf in @('geometry_wars_retro_evolved_2.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'geometry_wars_retro_evolved_2.toml')) {
-    Copy-Item (Join-Path $ReleaseBuild $leaf) $Stage
+foreach ($leaf in @('geometry_wars_retro_evolved_2.exe', 'rexglue.exe', 'compiler', 'rexruntime.dll', 'rexgpu-xenos.dll', 'geometry_wars_retro_evolved_2.toml')) {
+    Copy-Item (Join-Path $ReleaseBuild $leaf) $Stage -Recurse
 }
 Copy-Item -LiteralPath $Updater $Stage
 foreach ($leaf in @('rexruntime.dll', 'rexgpu-xenos.dll')) {

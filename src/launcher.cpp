@@ -45,6 +45,7 @@
 #include "dpi.h"
 #include "frame_limiter.h"
 #include "game_files.h"
+#include "game_module.h"
 #include "imgui_gamepad.h"
 #include "keybinds.h"
 #include "launcher_achievements.h"
@@ -209,6 +210,12 @@ const char* StatusDetail(GameFileState state) {
   }
   return "";
 }
+
+constexpr const char* kPreparingTitle = "Preparing the game";
+constexpr const char* kPreparingText =
+    "Building the game code from your copy. This is only needed once and can take up to a minute.";
+constexpr const char* kPrepareFailedTitle = "The game could not be prepared";
+constexpr const char* kPrepareFailedText = "Try again, or open the log for details.";
 
 // Written by the install job, read once the Task has finished.
 struct InstallOutcome {
@@ -384,6 +391,7 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
       return;
     }
     PollInstall();
+    PollGameCode();
     online_.Poll();
     PollUpdate();
     TrackPlacement();
@@ -450,6 +458,11 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
  private:
   void Finish(std::function<void()> action) {
     done_ = true;
+    // The compilers are stopped and their files removed here: a Linux quit ends the process without destructors.
+    preparing_.Cancel();
+    while (preparing_.running()) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
     if (updater_) {
       updater_->Cancel();
       if (updater_->Busy()) {
@@ -472,7 +485,7 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
 
   // PLAY saves the settings once here, and only then starts the transition. A failed save keeps the launcher open.
   void RequestPlay() {
-    if (play_.starting() || install_.running()) {
+    if (play_.starting() || install_.running() || preparing_.running()) {
       return;
     }
     files_ = CheckAndLogGameFiles(paths_.game_dir);
@@ -623,7 +636,12 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
         return trg::PlayCheck{false, "Wait for the install to finish.", 0};
       }
       if (files_ == GameFileState::kValid) {
-        return trg::PlayCheck{};
+        if (GameModuleLoaded()) {
+          return trg::PlayCheck{};
+        }
+        return prepare_failed_
+                   ? trg::PlayCheck{false, std::string(kPrepareFailedTitle) + ". " + kPrepareFailedText, 0}
+                   : trg::PlayCheck{false, std::string(kPreparingTitle) + "...", 0};
       }
       return trg::PlayCheck{false, "The game files are not ready: see the Play page.", 0};
     };
@@ -635,7 +653,7 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     switch (page) {
       case PageId::kPlay:
         return {name, "Check the game files and start playing.", [this](trg::Ui& ui) { PagePlay(ui); },
-                [this] { return files_ != GameFileState::kValid; }};
+                [this] { return files_ != GameFileState::kValid || prepare_failed_; }};
       case PageId::kDisplay:
         return {name, "Window, monitor and how the picture fits your screen.",
                 [this](trg::Ui& ui) { PageDisplay(ui); }, nullptr};
@@ -661,6 +679,14 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
   void PagePlay(trg::Ui& ui) {
     if (install_.running()) {
       ui.StatusCard(trg::Status::kBusy, "Installing game files", nullptr, std::max(0.0f, install_.fraction()));
+    } else if (preparing_.running()) {
+      ui.StatusCard(trg::Status::kBusy, kPreparingTitle, nullptr, std::max(0.0f, preparing_.fraction()));
+      ui.Help(kPreparingText);
+    } else if (prepare_failed_) {
+      ui.StatusCard(trg::Status::kAttention, kPrepareFailedTitle, kPrepareFailedText);
+      if (ui.AccentButton("Try again")) {
+        prepare_failed_ = false;
+      }
     } else {
       const trg::Status status = files_ == GameFileState::kValid ? trg::Status::kReady : trg::Status::kAttention;
       const std::string dir = Utf8(paths_.game_dir);
@@ -1018,7 +1044,7 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
   }
 
   void BrowseAndInstall() {
-    if (install_.running()) {
+    if (install_.running() || preparing_.running()) {
       return;
     }
     if (!PackagePickerAvailable()) {
@@ -1056,6 +1082,38 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     if (started) {
       REXLOG_INFO("Installing game files from {}", picked);
     }
+  }
+
+  // The game code is made as soon as the game files are there and it has not been made from them before.
+  void PollGameCode() {
+    std::string error;
+    if (preparing_.Finish(&error) != trg::Task::State::kIdle) {
+      const std::shared_ptr<GameCodeResult> result = std::move(prepared_);
+      std::string problem = result->detail.empty() ? error : result->detail;
+      if (result->status == GameCodeStatus::kBuilt) {
+        problem = LoadGameModule(result->file);
+      }
+      if (GameModuleLoaded()) {
+        REXLOG_INFO("Game code: made in {:.1f} s", ImGui::GetTime() - prepare_started_);
+      } else {
+        REXLOG_ERROR("Game code: could not be made: {}", problem);
+        prepare_failed_ = true;
+      }
+    }
+    if (files_ != GameFileState::kValid || GameModuleLoaded() || prepare_failed_ || install_.running() ||
+        preparing_.running()) {
+      return;
+    }
+    prepared_ = std::make_shared<GameCodeResult>();
+    prepare_started_ = ImGui::GetTime();
+    REXLOG_INFO("Game code: making it from the installed game files");
+    preparing_.Start(kPreparingTitle, [result = prepared_, paths = paths_.game_code](trg::Task& task) {
+      *result = BuildGameCode(paths, [&task](size_t done, size_t total) {
+        task.Progress(static_cast<long long>(done), static_cast<long long>(total));
+        return !task.cancelled();
+      });
+      return result->status == GameCodeStatus::kBuilt ? std::string() : std::string(kPrepareFailedTitle);
+    });
   }
 
   void PollUpdate() {
@@ -1163,6 +1221,10 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
   std::string install_failure_text_;
   std::shared_ptr<InstallOutcome> outcome_;
   trg::Task install_;
+  std::shared_ptr<GameCodeResult> prepared_;
+  trg::Task preparing_;
+  double prepare_started_ = 0.0;
+  bool prepare_failed_ = false;
   std::unique_ptr<trg::update::UpdateController> updater_;
   bool skip_finish_save_ = false;
 };

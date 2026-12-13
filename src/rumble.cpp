@@ -19,7 +19,7 @@
 #include "launcher_cvars.h"
 #include "player_records.h"
 
-REX_EXTERN(__imp__sub_820383B8);
+REX_EXTERN(sub_820383B8);
 
 namespace gw2::rumble {
 namespace {
@@ -163,7 +163,7 @@ uint32_t SetMotors(PPCContext& ctx, uint8_t* base, uint32_t slot, uint32_t user,
   frame.ctx.r3.u64 = slot;
   frame.ctx.f1.f64 = left;
   frame.ctx.f2.f64 = right;
-  __imp__sub_820383B8(frame, base);
+  sub_820383B8(frame, base);
   return frame.ctx.r3.u32;
 }
 

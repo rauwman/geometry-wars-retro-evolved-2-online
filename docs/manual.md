@@ -155,7 +155,7 @@ If the game does not start or crashes, please open an [issue](https://github.com
 
 ## Building it yourself
 
-The recompiled C++ is generated from your own game files, so the repository does not contain it. Clone with submodules, so the TRG launcher is included:
+The repository and the program contain no code of the game: the launcher makes it on your PC from your own game files (see [docs/minimal-native-build.md](minimal-native-build.md#the-game-code)), so building needs no game files. Clone with submodules, so the TRG launcher is included:
 
 ```powershell
 git clone --recurse-submodules https://github.com/rauwman/geometry-wars-retro-evolved-2-online.git
@@ -164,9 +164,9 @@ git clone --recurse-submodules https://github.com/rauwman/geometry-wars-retro-ev
 In an existing clone, run `git submodule update --init --recursive`.
 
 1. Install Visual Studio with the C++ and LLVM/Clang components. See [docs/minimal-native-build.md](minimal-native-build.md).
-2. Extract your package's files into `game\extracted` (`.\tools\extract_stfs.ps1 -Package "<package file>" -OutDir game\extracted`), so that `game\extracted\default.xex` exists.
-3. `.\tools\codegen.ps1` downloads the pinned ReXGlue SDK 0.10.0, checks `default.xex` and generates the C++ into `generated\`.
-4. `.\tools\build.ps1` builds `build\geometry_wars_retro_evolved_2.exe`. `.\tools\build.ps1 -Run` also starts it. The first build also builds the project's patched ReXGlue runtime (see [docs/rexglue-runtime-patch.md](rexglue-runtime-patch.md)).
+2. `.\tools\codegen.ps1` downloads the pinned ReXGlue SDK 0.10.0.
+3. `.\tools\build.ps1` builds `build\geometry_wars_retro_evolved_2.exe`. The first build also builds the project's patched ReXGlue runtime (see [docs/rexglue-runtime-patch.md](rexglue-runtime-patch.md)) and the small compiler the program ships (a download of about 160 MB and a long build).
+4. To start it with `.\tools\build.ps1 -Run`, extract your package's files into `game\extracted` (`.\tools\extract_stfs.ps1 -Package "<package file>" -OutDir game\extracted`), so that `game\extracted\default.xex` exists.
 5. `.\tools\package-release.ps1` builds a Release into `build-release\` (add `-Clean` for a clean build), builds the update helper `trg-updater.exe` with MSYS2 CLANG64 (`pacman -S mingw-w64-clang-x86_64-toolchain`) and makes the release ZIP and its `.sha256` file in `dist\`.
 
 On Linux, `tools/build.sh` is the normal build and `tools/package-linux.sh` makes the AppImage. See [docs/linux.md](linux.md).

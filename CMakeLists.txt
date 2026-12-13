@@ -1,5 +1,3 @@
-# SDK boilerplate lives in generated/rexglue.cmake.
-
 cmake_minimum_required(VERSION 3.25)
 project(geometry_wars_retro_evolved_2 VERSION 0.6.1 LANGUAGES C CXX)
 set(GW2_VERSION_SUFFIX "")
@@ -23,7 +21,7 @@ list(APPEND CMAKE_PREFIX_PATH "${GW2_SDK_DIR}")
 # Release binaries must not carry the build machine's folders (__FILE__ in log calls).
 add_compile_options("$<$<CONFIG:Release>:-fmacro-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=.>")
 
-include(generated/rexglue.cmake)
+find_package(rexglue 0.10.0 REQUIRED CONFIG)
 
 # TRG Launcher: the third_party/trg-launcher submodule, or a local checkout
 # named by GW2_TRG_LAUNCHER_DIR while the submodule is not checked out.
@@ -229,6 +227,8 @@ set(GW2_SOURCES
     src/updater/update_ui.cpp
     src/updater/update_zip.cpp
     src/updater/version.cpp
+    src/game_code.cpp
+    src/game_module.cpp
     src/frame_counter.cpp
     src/frame_limiter.cpp
     src/frame_wait.cpp
@@ -270,8 +270,35 @@ else()
     add_executable(geometry_wars_retro_evolved_2 ${GW2_SOURCES})
 endif()
 
-rexglue_setup_target(geometry_wars_retro_evolved_2 GPU_PLUGINS xenos)
-target_link_libraries(geometry_wars_retro_evolved_2 PRIVATE trg::launcher)
+target_include_directories(geometry_wars_retro_evolved_2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(geometry_wars_retro_evolved_2 PRIVATE rex::runtime trg::launcher)
+rexglue_configure_target(geometry_wars_retro_evolved_2 GPU_PLUGINS xenos)
+
+if(WIN32)
+    # Not cached, stable locations first: the versioned Microsoft Store PowerShell folder that PowerShell puts on PATH
+    # is removed when the Store updates it.
+    file(TO_CMAKE_PATH "$ENV{LOCALAPPDATA}/Microsoft/WindowsApps" _gw2_store_aliases)
+    file(TO_CMAKE_PATH "$ENV{ProgramFiles}/PowerShell/7" _gw2_pwsh_install)
+    unset(GW2_POWERSHELL CACHE)
+    find_program(GW2_POWERSHELL NAMES pwsh powershell HINTS "${_gw2_store_aliases}" "${_gw2_pwsh_install}"
+        NO_CACHE REQUIRED)
+endif()
+
+# The program holds no code of the game. It makes that on the player's computer (src/game_code.cpp) with the tools and
+# sources staged here: rexglue, and in compiler/ the small compiler of tools/build-game-compiler.* and game-code/.
+if(WIN32)
+    set(GW2_GAME_COMPILER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-compiler/win-amd64")
+else()
+    set(GW2_GAME_COMPILER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-compiler/linux-amd64")
+endif()
+add_custom_target(gw2_compiler_staging ALL
+    COMMAND ${CMAKE_COMMAND} "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}" "-DSDK=${GW2_SDK_DIR}"
+        "-DCOMPILER=${GW2_GAME_COMPILER_DIR}" "-DRUNNER=$<TARGET_FILE:rex::rexglue>" "-DWIN32=$<BOOL:${WIN32}>"
+        "-DOUT=$<TARGET_FILE_DIR:geometry_wars_retro_evolved_2>"
+        "-DPOWERSHELL=${GW2_POWERSHELL}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/game-code/stage.cmake"
+    VERBATIM
+)
 if(WIN32)
     target_link_libraries(geometry_wars_retro_evolved_2 PRIVATE advapi32 bcrypt dxgi shcore synchronization shell32 winhttp)
 else()
@@ -289,13 +316,6 @@ endif()
 # Every build checks that tools/rexglue holds the runtime and GPU plugin this branch's patches need, and that the
 # copies next to the program are those; tools/build.ps1 and tools/build.sh prepare them when they are not.
 if(WIN32)
-    # Not cached, stable locations first: the versioned Microsoft Store PowerShell folder that PowerShell puts on PATH
-    # is removed when the Store updates it.
-    file(TO_CMAKE_PATH "$ENV{LOCALAPPDATA}/Microsoft/WindowsApps" _gw2_store_aliases)
-    file(TO_CMAKE_PATH "$ENV{ProgramFiles}/PowerShell/7" _gw2_pwsh_install)
-    unset(GW2_POWERSHELL CACHE)
-    find_program(GW2_POWERSHELL NAMES pwsh powershell HINTS "${_gw2_store_aliases}" "${_gw2_pwsh_install}"
-        NO_CACHE REQUIRED)
     set(GW2_REXGLUE_CHECK "${GW2_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
         -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/build-patched-rexruntime.ps1" -Check -Config $<CONFIG>)
     set(GW2_REXGLUE_STAGED -Staged)
@@ -340,9 +360,6 @@ function(gw2_enable_thinlto target)
     endif()
 endfunction()
 gw2_enable_thinlto(geometry_wars_retro_evolved_2)
-if(TARGET geometry_wars_retro_evolved_2_recomp)
-    gw2_enable_thinlto(geometry_wars_retro_evolved_2_recomp)
-endif()
 
 # Release packages ship the MSYS2 CLANG64 build of these sources (tools/build-updater.ps1).
 if(WIN32)
@@ -431,6 +448,7 @@ gw2_add_test(frame_limiter_tests src/frame_wait.cpp)
 gw2_add_test(visual_interpolation_tests src/visual_interpolation.cpp)
 gw2_add_test(launcher_placement_tests)
 gw2_add_test(user_data_tests src/user_data.cpp)
+gw2_add_test(game_code_tests src/game_code.cpp src/updater/sha256.cpp src/updater/update_paths.cpp)
 gw2_add_test(log_path_tests src/log_path.cpp)
 gw2_add_test(recomp_launcher_tests src/recomp_launcher.cpp)
 gw2_add_test(dpi_tests)

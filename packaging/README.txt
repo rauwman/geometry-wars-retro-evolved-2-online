@@ -10,6 +10,9 @@ https://github.com/rauwman/geometry-wars-retro-evolved-2-online
 
 NO GAME FILES ARE INCLUDED
 --------------------------
+The download contains no game files and no game code: on the first start, the
+launcher builds the game code on your PC from your own copy.
+
 You need your own copy of the game: the Geometry Wars: Retro Evolved 2 Xbox
 Live Arcade package. This port only runs this exact release:
 
@@ -139,8 +142,8 @@ The original project code of this port is licensed under the GNU General
 Public License v2.0 only (GPL-2.0-only). The full text is in LICENSE.
 
 Third-party components keep their own licenses. Their license files and
-notices are in the "licenses" folder: ReXGlue-LICENSE.txt and
-THIRD-PARTY-LICENSES.txt.
+notices are in the "licenses" folder: ReXGlue-LICENSE.txt, LLVM-LICENSE.txt
+(the compiler in the "compiler" folder) and THIRD-PARTY-LICENSES.txt.
 
 Game files are not included and are not covered by this project's license.
 This port is not affiliated with or endorsed by the makers or publishers of

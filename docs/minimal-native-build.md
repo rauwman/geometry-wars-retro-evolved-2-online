@@ -1,6 +1,18 @@
 # Minimal Native Build
 
-The build turns the user's own `default.xex` into a native Windows x64 executable with ReXGlue 0.10.0. The game data is not part of the repository.
+The build makes a native Windows x64 program that holds no code of the game. The program turns the player's own `default.xex` into native code when it first starts, with ReXGlue 0.10.0 and a small compiler it ships. The game data is not part of the repository.
+
+## The game code
+
+When the launcher finds valid game files and no finished game code for them, it makes a module, `gw2_game.dll` (`gw2_game.so` on Linux):
+
+1. `rexglue codegen` translates `default.xex` into about 25 C++ files.
+2. `compiler/gw2cc`, clang and lld 22.1.3 in one program, compiles them with the sources in `compiler/module` and links the module.
+3. The module goes to `user_data/game_code/<key>/`. The key is a SHA-256 over `default.xex`, the sources, the flags and the tools, so later starts load the finished module, and a new version of the program makes a new one and removes the old.
+
+On a fast desktop PC this takes about 10 seconds. The program and the module meet only in the two structures of `game-code/gw2_module_abi.h`: the module gets the runtime's functions and the program's replacements for game functions (`game-code/gw2_hooks.inc`), the program gets the function table.
+
+`tools/package-release.ps1` and `tools/package-linux.sh` refuse a package that holds translated game code.
 
 ## Layout
 
@@ -10,15 +22,19 @@ The build turns the user's own `default.xex` into a native Windows x64 executabl
 | `config/overrides.toml` | yes | Manual function-boundary hints from the boot analysis |
 | `config/discovered-functions.toml` | yes, generated | HIGH-confidence candidates from `tools/find-missing-functions.py --apply-high` |
 | `config/geometry_wars_retro_evolved_2.toml` | yes | Runtime cvars, copied next to the executable |
-| `CMakeLists.txt` | yes | Executable target, ReXGlue setup, cvar copy |
+| `CMakeLists.txt` | yes | Executable target, ReXGlue setup, cvar copy, staging of the compiler folder |
+| `game-code/` | yes | Sources and headers the game's module is built with, and `stage.cmake`, which puts `compiler/` together |
+| `src/game_code.cpp`, `src/game_module.cpp` | yes | Make the module on the player's computer; load it |
 | `src/main.cpp`, `src/geometry_wars_retro_evolved_2_app.h` | yes | Application class and entry point |
-| `tools/codegen.ps1`, `tools/build.ps1` | yes | Pinned SDK, codegen, build and `-Run` |
+| `tools/codegen.ps1`, `tools/build.ps1` | yes | Pinned SDK and codegen for the analysis; build and `-Run` |
+| `tools/build-game-compiler.ps1`, `.sh`, `tools/game-compiler.cmake` | yes | Build the small compiler from the pinned LLVM source |
 | `tools/extract_stfs.ps1`, `tools/StfsExtract.cs` | yes | Package extraction with a title-ID check |
 | `tools/dump_image/` | yes | Analysis tool that writes the decompressed image |
 | `tools/find-missing-functions.py` | yes | Discovery of code reached only through pointers |
 | `game/` | no | `game/extracted/` (runtime game files), `game/analysis/` (analysis image) |
 | `tools/rexglue/` | no | Pinned ReXGlue SDK (zip and extracted tree) |
-| `generated/` | no | Codegen output |
+| `tools/game-compiler/` | no | The built compiler and the clang headers it needs |
+| `generated/` | no | Codegen output of `tools/codegen.ps1`, for the analysis tools |
 | `build/` | no | CMake build, logs, `user_data`, `dump_image` |
 
 ## ReXGlue SDK
@@ -38,7 +54,7 @@ If `tools/rexglue/win-amd64/bin/rexglue.exe` is missing, the script uses an exis
 
 ## Game files
 
-`game/extracted/default.xex` must have SHA-256 `6D5D9980A1D17DC74B9CCF540CEC16C2E144E7CEE3A74938E78C237B8ACEEB88`. Both `codegen.ps1` and `build.ps1` check it.
+The build needs no game files; running the game and the analysis tools do. `game/extracted/default.xex` must have SHA-256 `6D5D9980A1D17DC74B9CCF540CEC16C2E144E7CEE3A74938E78C237B8ACEEB88`. `codegen.ps1`, `build.ps1 -Run` and the launcher check it.
 
 The package is an Xbox 360 STFS file. Extract it into a new folder:
 
@@ -51,14 +67,14 @@ The script refuses any package whose title ID is not `0x584108FF` and refuses a 
 ## Commands
 
 ```powershell
-.\tools\codegen.ps1      # SDK check, XEX check, codegen into generated\default
-.\tools\build.ps1        # prepare the patched ReXGlue runtime when needed, configure and build build\geometry_wars_retro_evolved_2.exe
+.\tools\codegen.ps1      # SDK download and check; with game files also codegen into generated\default
+.\tools\build.ps1        # prepare the patched ReXGlue runtime and the game compiler when needed, configure and build build\geometry_wars_retro_evolved_2.exe
 .\tools\build.ps1 -Run   # build, then launch with --game_data_root and --user_data_root
 ```
 
 The game reads `game\extracted` by default. Other extracted folders can be used by launching the executable with `--game_data_root="<folder>"`.
 
-Codegen takes about 1.5 s. The first build compiles all 24 generated translation units and takes several minutes. Logs are written to `build\logs\geometry_wars_retro_evolved_2_NNN.log`.
+The first build downloads the LLVM source (about 160 MB) and builds the game compiler, which takes several minutes to an hour depending on the PC. Logs are written to `build\logs\geometry_wars_retro_evolved_2_NNN.log`.
 
 ## Manifest and configuration
 
