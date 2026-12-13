@@ -246,6 +246,7 @@ set(GW2_SOURCES
     src/launcher_settings.cpp
     src/log_filter.cpp
     src/log_path.cpp
+    src/logo_screens.cpp
     src/recomp_launcher.cpp
     src/session_log.cpp
     src/user_data.cpp
