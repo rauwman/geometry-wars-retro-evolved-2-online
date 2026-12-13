@@ -15,6 +15,7 @@
 #include "trg/platform.h"
 
 #include "dpi.h"
+#include "graphics_api.h"
 #include "launcher_placement.h"
 #include "session_log.h"
 
@@ -226,7 +227,7 @@ const char* ArchitectureName() {
 }
 
 const char* GraphicsBackendName() {
-  return "Direct3D 12";
+  return ChosenGraphicsApi() == GraphicsApi::kD3D12 ? "Direct3D 12" : "Vulkan";
 }
 
 }  // namespace gw2

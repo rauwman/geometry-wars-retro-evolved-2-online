@@ -34,6 +34,7 @@ std::vector<ManagedSetting> BuildManagedSettings() {
       {kVSyncKey, ValueKind::kBool},
       {kAspectKey, ValueKind::kString},
       {kGraphicsAdapterKey, ValueKind::kString},
+      {kGraphicsApiKey, ValueKind::kString},
       {kRenderScaleKey, ValueKind::kInt},
       {kInternalRenderScaleKey, ValueKind::kInt},
       {kAntiAliasingKey, ValueKind::kString},
@@ -75,9 +76,10 @@ std::vector<ManagedSetting> BuildManagedSettings() {
 
 const std::vector<ManagedSetting> kManagedSettings = BuildManagedSettings();
 
-// The graphics card and the aspect ratio are applied while the process starts, before the launcher shows.
+// The graphics card, the graphics API and the aspect ratio are applied while the process starts, before the launcher
+// shows.
 constexpr std::string_view kWindowKeys[] = {kWindowWidthKey, kWindowHeightKey, kMonitorKey, kVSyncKey,
-                                            kGraphicsAdapterKey, kAspectKey};
+                                            kGraphicsAdapterKey, kGraphicsApiKey, kAspectKey};
 
 constexpr std::string_view kPlacementKeys[] = {kLauncherXKey, kLauncherYKey, kLauncherWidthKey, kLauncherHeightKey,
                                                 kLauncherMaximizedKey, kLauncherFullscreenKey};

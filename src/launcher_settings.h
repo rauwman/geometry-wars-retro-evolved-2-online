@@ -31,6 +31,8 @@ inline constexpr const char* kRetiredCheatKeys[] = {"gw2_cheat_invincible", "gw2
                                                     "gw2_cheat_infinite_bombs", "gw2_cheat_movement_speed"};
 inline constexpr char kGraphicsAdapterKey[] = "gw2_graphics_adapter";
 inline constexpr char kD3D12AdapterKey[] = "d3d12_adapter";
+// Windows: vulkan (native renderer) or d3d12 (src/graphics_api.h).
+inline constexpr char kGraphicsApiKey[] = "gw2_graphics_api";
 inline constexpr char kRenderScaleKey[] = "resolution_scale";
 inline constexpr char kInternalRenderScaleKey[] = "gw2_internal_render_scale";
 inline constexpr char kD3D12RenderTargetPathKey[] = "render_target_path_d3d12";

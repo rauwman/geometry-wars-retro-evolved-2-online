@@ -1,4 +1,4 @@
-// Native renderer (gw2_renderer=native, the default on Linux): hands the calls the game makes to its D3D library to the GPU
+// Native renderer (gw2_renderer=native, the default): hands the calls the game makes to its D3D library to the GPU
 // plugin, which draws them itself instead of emulating the Xbox 360 GPU (patches/rexglue-sdk/0072). Without the native
 // renderer the plugin ignores the calls. The original functions always run, so nothing changes for the game.
 #include <cstdint>
@@ -23,7 +23,15 @@ using NativeCall = void (*)(uint32_t call, const uint8_t* memory, const uint32_t
 // The plugin is loaded before the game makes its first call.
 NativeCall Plugin() {
 #if defined(_WIN32)
-  static const NativeCall call = reinterpret_cast<NativeCall>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleA("rexgpu-xenos.dll"), "gw2_native_call")));
+  // RelWithDebInfo and Debug builds name the plugin rexgpu-xenosrd.dll and rexgpu-xenosd.dll.
+  static const NativeCall call = [] {
+    for (const char* name : {"rexgpu-xenos.dll", "rexgpu-xenosrd.dll", "rexgpu-xenosd.dll"}) {
+      if (const HMODULE plugin = GetModuleHandleA(name)) {
+        return reinterpret_cast<NativeCall>(reinterpret_cast<void*>(GetProcAddress(plugin, "gw2_native_call")));
+      }
+    }
+    return NativeCall(nullptr);
+  }();
 #else
   static void* const library = dlopen("librexgpu-xenos.so", RTLD_NOLOAD | RTLD_LAZY);
   static const NativeCall call = library ? reinterpret_cast<NativeCall>(dlsym(library, "gw2_native_call")) : nullptr;

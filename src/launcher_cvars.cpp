@@ -260,6 +260,15 @@ void ApplyGraphicsAdapter() {
   }
   rex::cvar::SetFlagByName(kD3D12AdapterKey, std::to_string(*index));
   rex::cvar::SetFlagByName("gw2_graphics_adapter", std::to_string(*index));
+  if (ChosenGraphicsApi() == GraphicsApi::kVulkan) {
+    // The same card for Vulkan, found by its LUID; without a match the SDK picks the device.
+    const std::optional<int> vulkan = VulkanDeviceForAdapter(*index);
+    if (vulkan) {
+      rex::cvar::SetFlagByName("vulkan_device", std::to_string(*vulkan));
+    } else {
+      REXLOG_WARN("Graphics card {} has no Vulkan device, the GPU plugin picks one", chosen->name);
+    }
+  }
 #endif
 }
 

@@ -141,6 +141,10 @@ std::vector<SettingChoice> HdrChoices() {
   return {{"false", "Off"}, {"true", "On"}};
 }
 
+std::vector<SettingChoice> GraphicsApiChoices() {
+  return {{"vulkan", "Vulkan"}, {"d3d12", "Direct3D 12"}};
+}
+
 std::vector<SettingChoice> HdrPaperWhiteChoices() {
   std::vector<SettingChoice> choices{{kHdrPaperWhiteAuto, "Windows SDR brightness (Recommended)"}};
   for (const int nits : {100, 150, 200, 250, 300, 400}) {

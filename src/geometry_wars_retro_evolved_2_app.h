@@ -12,6 +12,7 @@
 #include <rex/logging.h>
 #include <rex/rex_app.h>
 #include <rex/runtime.h>
+#include <rex/system/gpu_plugin.h>
 #include <rex/system/kernel_state.h>
 #include <rex/ui/overlay/debug_overlay.h>
 #include <rex/ui/windowed_app_context.h>
@@ -23,6 +24,7 @@
 #include "game_code.h"
 #include "game_files.h"
 #include "game_module.h"
+#include "graphics_api.h"
 #include "graphics_fallback.h"
 #include "guest_functions.h"
 #include "input_summary.h"
@@ -125,8 +127,19 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
 
   // The requested window is recorded before the display fit caps it, so a size the player saved is not reported as
   // changed.
-  void OnPreSetup(rex::RuntimeConfig&) override {
-    settings_ = std::make_unique<gw2::GameSettings>(cvars_, gw2::LauncherSettingsPath(user_data_root()),
+  void OnPreSetup(rex::RuntimeConfig& config) override {
+#if defined(_WIN32)
+    // The SDK would load the plugin with any backend, which on Windows is Direct3D 12. A plugin that fails here is
+    // loaded by the SDK the usual way.
+    if (!config.graphics && !config.gpu_plugin.empty()) {
+      const std::string_view backend = gw2::GraphicsApiBackend(gw2::ChosenGraphicsApi());
+      config.graphics = rex::system::LoadGpuPlugin(config.gpu_plugin, backend);
+      REXLOG_INFO("Graphics API: {}", backend);
+    }
+#else
+    (void)config;
+#endif
+    settings_ =std::make_unique<gw2::GameSettings>(cvars_, gw2::LauncherSettingsPath(user_data_root()),
                                                     shipped_config_);
     settings_->Capture();
     settings_->MarkWindowCreated();

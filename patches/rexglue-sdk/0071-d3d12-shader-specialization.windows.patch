@@ -33,14 +33,11 @@ index 76d1bc6..24fdfd3 100644
  #include <rex/graphics/d3d12/render_target_cache.h>
  #include <rex/graphics/flags.h>
  #include <rex/graphics/format/dxbc.h>
-@@ -63,6 +64,11 @@ REXCVAR_DEFINE_INT32(d3d12_pipeline_creation_threads, -1, "GPU/D3D12",
+@@ -63,6 +64,8 @@ REXCVAR_DEFINE_INT32(d3d12_pipeline_creation_threads, -1, "GPU/D3D12",
  REXCVAR_DEFINE_BOOL(d3d12_tessellation_wireframe, false, "GPU/D3D12",
                      "Render tessellation as wireframe");
  
-+REXCVAR_DEFINE_BOOL(gw2_shader_specialization, true, "GPU",
-+                    "Build the texture signs that are the same for a whole draw into the pixel "
-+                    "shader instead of checking them for every texture access")
-+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
++REXCVAR_DECLARE(bool, gw2_shader_specialization);
 +
  namespace rex::graphics::d3d12 {
  

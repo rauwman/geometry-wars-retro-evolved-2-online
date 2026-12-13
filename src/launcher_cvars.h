@@ -7,6 +7,7 @@
 
 #include <rex/cvar.h>
 
+#include "graphics_api.h"
 #include "launcher_settings.h"
 
 REXCVAR_DECLARE(bool, show_launcher);
@@ -50,13 +51,9 @@ class RexCvars final : public CvarAccess {
   bool RestartPending() const override { return !rex::cvar::GetPendingRestartFlags().empty(); }
 };
 
-// Smooth glow exists in D3D12 (Windows) and in the native renderer (Linux), not in the emulated Vulkan renderer.
+// Smooth glow exists in D3D12 and in the native renderer, not in the emulated Vulkan renderer.
 inline bool SmoothGlowAvailable() {
-#if defined(_WIN32)
-  return true;
-#else
-  return rex::cvar::GetFlagByName("gw2_renderer") == "native";
-#endif
+  return ChosenGraphicsApi() == GraphicsApi::kD3D12 || rex::cvar::GetFlagByName("gw2_renderer") == "native";
 }
 
 // Loads the player's settings over the shipped config. Values for cvars registered later are kept for them.

@@ -203,6 +203,7 @@ set(GW2_SOURCES
     src/gpu_fence_wait.cpp
     src/native_renderer_hooks.cpp
     src/graphics_adapters.cpp
+    src/graphics_api.cpp
     src/imgui_gamepad.cpp
     src/live_stats.cpp
     src/local_stats.cpp
@@ -502,7 +503,7 @@ endif()
 add_executable(gw2_physical_heap_stress EXCLUDE_FROM_ALL tests/physical_heap_stress.cpp)
 target_link_libraries(gw2_physical_heap_stress PRIVATE rex::runtime)
 add_executable(gw2_restart_state_tests EXCLUDE_FROM_ALL tests/restart_state_tests.cpp src/launcher_cvars.cpp
-    src/launcher_settings.cpp src/launcher_options.cpp src/graphics_adapters.cpp src/diagnostics.cpp
+    src/launcher_settings.cpp src/launcher_options.cpp src/graphics_adapters.cpp src/graphics_api.cpp src/diagnostics.cpp
     src/system_info.cpp src/game_files.cpp src/stfs.cpp src/crash_report.cpp)
 target_include_directories(gw2_restart_state_tests PRIVATE src)
 target_compile_options(gw2_restart_state_tests PRIVATE -Wall -Wextra)

@@ -1,0 +1,399 @@
+diff --git a/include/rex/ui/presenter.h b/include/rex/ui/presenter.h
+index 22dcf15..c4dcaf9 100644
+--- a/include/rex/ui/presenter.h
++++ b/include/rex/ui/presenter.h
+@@ -392,6 +392,10 @@ class Presenter {
+  protected:
+   // Called by the implementation with the display its swap chain is on. sdr_white_nits is the
+   // brightness Windows shows SDR content at on it, 0 if unknown.
++#if REX_PLATFORM_WIN32
++  // Finds the display of the window and calls SetHdrDisplayInfo.
++  void UpdateHdrDisplay(HWND window);
++#endif
+   void SetHdrDisplayInfo(bool active, float peak_nits, float sdr_white_nits) {
+     hdr_display_active_.store(active, std::memory_order_relaxed);
+     hdr_display_peak_nits_.store(peak_nits, std::memory_order_relaxed);
+diff --git a/include/rex/ui/vulkan/immediate_drawer.h b/include/rex/ui/vulkan/immediate_drawer.h
+index 2c2c63c..e4ace8d 100644
+--- a/include/rex/ui/vulkan/immediate_drawer.h
++++ b/include/rex/ui/vulkan/immediate_drawer.h
+@@ -50,6 +50,10 @@ class VulkanImmediateDrawer : public ImmediateDrawer {
+     struct Vertex {
+       float coordinate_space_size_inv[2];
+     } vertex;
++    struct Fragment {
++      // HDR swapchain only: the scRGB value of white.
++      float white;
++    } fragment;
+   };
+ 
+   class VulkanImmediateTexture : public ImmediateTexture {
+diff --git a/include/rex/ui/vulkan/instance.h b/include/rex/ui/vulkan/instance.h
+index 4edde2b..b0d525f 100644
+--- a/include/rex/ui/vulkan/instance.h
++++ b/include/rex/ui/vulkan/instance.h
+@@ -106,6 +106,7 @@ class VulkanInstance {
+ #ifdef VK_USE_PLATFORM_METAL_EXT
+     bool ext_EXT_metal_surface = false;  // #217
+ #endif
++    bool ext_EXT_swapchain_colorspace = false;  // #105
+     bool ext_1_1_KHR_get_physical_device_properties2 = false;  // #60
+     bool ext_EXT_debug_utils = false;                          // #129
+     bool ext_KHR_portability_enumeration = false;              // #395
+diff --git a/include/rex/ui/vulkan/presenter.h b/include/rex/ui/vulkan/presenter.h
+index 56ee43b..73545a5 100644
+--- a/include/rex/ui/vulkan/presenter.h
++++ b/include/rex/ui/vulkan/presenter.h
+@@ -10,6 +10,7 @@
+  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+  */
+ 
++#include <atomic>
+ #include <algorithm>
+ #include <array>
+ #include <cstddef>
+@@ -69,6 +70,15 @@ class VulkanPresenter final : public Presenter {
+   static constexpr size_t kMaxActiveGuestOutputImageVersions = kGuestOutputMailboxSize;
+ 
+   static constexpr VkFormat kGuestOutputFormat = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
++  // Of the guest output with hdr_output, and of an HDR (scRGB) swapchain.
++  static constexpr VkFormat kHdrFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
++  static bool IsHdrGuestOutput() { return IsHdrOutputEnabled(); }
++  static VkFormat GetGuestOutputFormat() {
++    return IsHdrGuestOutput() ? kHdrFormat : kGuestOutputFormat;
++  }
++  // Whether the guest output must be linear scRGB. With an HDR guest output, but a swapchain
++  // without HDR, it must be in the gamma space like without HDR.
++  bool IsHdrSwapchain() const { return hdr_swapchain_.load(std::memory_order_relaxed); }
+   // The guest output is expected to be acquired and released in this state by
+   // the refresher. The exception is the first write to the current guest output
+   // image - in this case, a barrier is only needed from
+@@ -93,7 +103,7 @@ class VulkanPresenter final : public Presenter {
+           image_version_(image_version),
+           image_ever_written_previously_(image_ever_written_previously) {}
+ 
+-    // The format is kGuestOutputFormat.
++    // The format is GetGuestOutputFormat().
+     // Supports usage as a color attachment and as a sampled image, as well as
+     // transfer source (but the reason of that is guest output capturing).
+     VkImage image() const { return image_; }
+@@ -479,6 +489,9 @@ class VulkanPresenter final : public Presenter {
+   // (ConnectOrReconnectPaintingToSurfaceFromUIThread,
+   // DisconnectPaintingFromSurfaceFromUIThreadImpl) by the thread doing it, as
+   // well as by presenter initialization and shutdown.
++  // From connecting to the surface, for the thread refreshing the guest output.
++  std::atomic<bool> hdr_swapchain_{false};
++
+   PaintContext paint_context_;
+ 
+ #if defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
+diff --git a/src/ui/presenter.cpp b/src/ui/presenter.cpp
+index 2a68935..41897da 100644
+--- a/src/ui/presenter.cpp
++++ b/src/ui/presenter.cpp
+@@ -13,7 +13,9 @@
+ #include <atomic>
+ #include <cctype>
+ #include <chrono>
++#include <cwchar>
+ #include <utility>
++#include <vector>
+ 
+ #include <rex/assert.h>
+ #include <rex/cvar.h>
+@@ -22,6 +24,10 @@
+ #include <rex/ui/presenter.h>
+ #include <rex/ui/window.h>
+ 
++#if REX_PLATFORM_WIN32
++#include <dxgi1_6.h>
++#endif
++
+ #if defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
+ #include <ffx_api/ffx_api.h>
+ #include <ffx_api/ffx_upscale.h>
+@@ -869,6 +875,78 @@ Presenter::HdrOutputParameters Presenter::GetHdrOutputParameters() const {
+   return parameters;
+ }
+ 
++#if REX_PLATFORM_WIN32
++namespace {
++
++// The SDR content brightness Windows uses for the display with the GDI device name, or 0.
++float GetSdrWhiteNits(const wchar_t* gdi_device_name) {
++  UINT32 path_count = 0, mode_count = 0;
++  if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &path_count, &mode_count) !=
++      ERROR_SUCCESS) {
++    return 0.0f;
++  }
++  std::vector<DISPLAYCONFIG_PATH_INFO> paths(path_count);
++  std::vector<DISPLAYCONFIG_MODE_INFO> modes(mode_count);
++  if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &path_count, paths.data(), &mode_count,
++                         modes.data(), nullptr) != ERROR_SUCCESS) {
++    return 0.0f;
++  }
++  for (UINT32 i = 0; i < path_count; ++i) {
++    const DISPLAYCONFIG_PATH_INFO& path = paths[i];
++    DISPLAYCONFIG_SOURCE_DEVICE_NAME source_name = {};
++    source_name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
++    source_name.header.size = sizeof(source_name);
++    source_name.header.adapterId = path.sourceInfo.adapterId;
++    source_name.header.id = path.sourceInfo.id;
++    if (DisplayConfigGetDeviceInfo(&source_name.header) != ERROR_SUCCESS ||
++        wcscmp(source_name.viewGdiDeviceName, gdi_device_name)) {
++      continue;
++    }
++    DISPLAYCONFIG_SDR_WHITE_LEVEL white_level = {};
++    white_level.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL;
++    white_level.header.size = sizeof(white_level);
++    white_level.header.adapterId = path.targetInfo.adapterId;
++    white_level.header.id = path.targetInfo.id;
++    if (DisplayConfigGetDeviceInfo(&white_level.header) != ERROR_SUCCESS) {
++      return 0.0f;
++    }
++    // In thousandths of 80 nits.
++    return float(white_level.SDRWhiteLevel) * (80.0f / 1000.0f);
++  }
++  return 0.0f;
++}
++
++}  // namespace
++
++void Presenter::UpdateHdrDisplay(HWND window) {
++  bool display_hdr = false;
++  float peak_nits = 0.0f;
++  float sdr_white_nits = 0.0f;
++  const HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
++  Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
++  if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) {
++    Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
++    for (UINT i = 0; SUCCEEDED(factory->EnumAdapters1(i, adapter.ReleaseAndGetAddressOf())); ++i) {
++      Microsoft::WRL::ComPtr<IDXGIOutput> output;
++      for (UINT j = 0; SUCCEEDED(adapter->EnumOutputs(j, output.ReleaseAndGetAddressOf())); ++j) {
++        Microsoft::WRL::ComPtr<IDXGIOutput6> output6;
++        DXGI_OUTPUT_DESC1 output_desc;
++        if (SUCCEEDED(output.As(&output6)) && SUCCEEDED(output6->GetDesc1(&output_desc)) &&
++            output_desc.Monitor == monitor) {
++          display_hdr = output_desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
++          peak_nits = output_desc.MaxLuminance;
++          sdr_white_nits = GetSdrWhiteNits(output_desc.DeviceName);
++        }
++      }
++    }
++  }
++  SetHdrDisplayInfo(display_hdr, peak_nits, sdr_white_nits);
++  REXLOG_INFO("HDR output: scRGB swapchain, display {} (peak {:.0f} nits, SDR white {:.0f} nits)",
++              display_hdr ? "in HDR mode" : "in SDR mode (Windows HDR is off)", peak_nits,
++              sdr_white_nits);
++}
++#endif
++
+ bool Presenter::InitializeCommonSurfaceIndependent() {
+   {
+     std::lock_guard<std::mutex> config_lock(guest_output_paint_config_mutex_);
+diff --git b/src/ui/shaders/vulkan_spirv/immediate_hdr_ps.h b/src/ui/shaders/vulkan_spirv/immediate_hdr_ps.h
+new file mode 100644
+index 0000000..53a3a19
+--- /dev/null
++++ b/src/ui/shaders/vulkan_spirv/immediate_hdr_ps.h
+@@ -0,0 +1,47 @@
++	// 1116.6.0
++	 #pragma once
++const uint32_t immediate_hdr_ps[] = {
++	0x07230203,0x00010000,0x0008000b,0x00000037,0x00000000,0x00020011,0x00000001,0x0006000b,
++	0x00000001,0x4c534c47,0x6474732e,0x3035342e,0x00000000,0x0003000e,0x00000000,0x00000001,
++	0x0008000f,0x00000004,0x00000004,0x6e69616d,0x00000000,0x00000011,0x00000016,0x0000001a,
++	0x00030010,0x00000004,0x00000007,0x00030003,0x00000002,0x000001c2,0x00040005,0x00000004,
++	0x6e69616d,0x00000000,0x00040005,0x00000009,0x6f6c6f63,0x00000072,0x00040005,0x0000000d,
++	0x72756f73,0x00006563,0x00050005,0x00000011,0x63786574,0x64726f6f,0x00000000,0x00040005,
++	0x00000016,0x746e6974,0x00000000,0x00040005,0x0000001a,0x75736572,0x0000746c,0x00050005,
++	0x00000025,0x736e6f43,0x746e6174,0x00000073,0x00050006,0x00000025,0x00000000,0x74696877,
++	0x00000065,0x00030005,0x00000027,0x00000000,0x00040047,0x0000000d,0x00000021,0x00000000,
++	0x00040047,0x0000000d,0x00000022,0x00000000,0x00040047,0x00000011,0x0000001e,0x00000000,
++	0x00040047,0x00000016,0x0000001e,0x00000001,0x00040047,0x0000001a,0x0000001e,0x00000000,
++	0x00030047,0x00000025,0x00000002,0x00050048,0x00000025,0x00000000,0x00000023,0x00000008,
++	0x00020013,0x00000002,0x00030021,0x00000003,0x00000002,0x00030016,0x00000006,0x00000020,
++	0x00040017,0x00000007,0x00000006,0x00000004,0x00040020,0x00000008,0x00000007,0x00000007,
++	0x00090019,0x0000000a,0x00000006,0x00000001,0x00000000,0x00000000,0x00000000,0x00000001,
++	0x00000000,0x0003001b,0x0000000b,0x0000000a,0x00040020,0x0000000c,0x00000000,0x0000000b,
++	0x0004003b,0x0000000c,0x0000000d,0x00000000,0x00040017,0x0000000f,0x00000006,0x00000002,
++	0x00040020,0x00000010,0x00000001,0x0000000f,0x0004003b,0x00000010,0x00000011,0x00000001,
++	0x0004002b,0x00000006,0x00000013,0x00000000,0x00040020,0x00000015,0x00000001,0x00000007,
++	0x0004003b,0x00000015,0x00000016,0x00000001,0x00040020,0x00000019,0x00000003,0x00000007,
++	0x0004003b,0x00000019,0x0000001a,0x00000003,0x00040017,0x0000001b,0x00000006,0x00000003,
++	0x0004002b,0x00000006,0x0000001e,0x3f800000,0x0004002b,0x00000006,0x00000022,0x400ccccd,
++	0x0006002c,0x0000001b,0x00000023,0x00000022,0x00000022,0x00000022,0x0003001e,0x00000025,
++	0x00000006,0x00040020,0x00000026,0x00000009,0x00000025,0x0004003b,0x00000026,0x00000027,
++	0x00000009,0x00040015,0x00000028,0x00000020,0x00000001,0x0004002b,0x00000028,0x00000029,
++	0x00000000,0x00040020,0x0000002a,0x00000009,0x00000006,0x00040015,0x0000002e,0x00000020,
++	0x00000000,0x0004002b,0x0000002e,0x0000002f,0x00000003,0x00040020,0x00000030,0x00000007,
++	0x00000006,0x00050036,0x00000002,0x00000004,0x00000000,0x00000003,0x000200f8,0x00000005,
++	0x0004003b,0x00000008,0x00000009,0x00000007,0x0004003d,0x0000000b,0x0000000e,0x0000000d,
++	0x0004003d,0x0000000f,0x00000012,0x00000011,0x00070058,0x00000007,0x00000014,0x0000000e,
++	0x00000012,0x00000002,0x00000013,0x0004003d,0x00000007,0x00000017,0x00000016,0x00050085,
++	0x00000007,0x00000018,0x00000014,0x00000017,0x0003003e,0x00000009,0x00000018,0x0004003d,
++	0x00000007,0x0000001c,0x00000009,0x0008004f,0x0000001b,0x0000001d,0x0000001c,0x0000001c,
++	0x00000000,0x00000001,0x00000002,0x00060050,0x0000001b,0x0000001f,0x00000013,0x00000013,
++	0x00000013,0x00060050,0x0000001b,0x00000020,0x0000001e,0x0000001e,0x0000001e,0x0008000c,
++	0x0000001b,0x00000021,0x00000001,0x0000002b,0x0000001d,0x0000001f,0x00000020,0x0007000c,
++	0x0000001b,0x00000024,0x00000001,0x0000001a,0x00000021,0x00000023,0x00050041,0x0000002a,
++	0x0000002b,0x00000027,0x00000029,0x0004003d,0x00000006,0x0000002c,0x0000002b,0x0005008e,
++	0x0000001b,0x0000002d,0x00000024,0x0000002c,0x00050041,0x00000030,0x00000031,0x00000009,
++	0x0000002f,0x0004003d,0x00000006,0x00000032,0x00000031,0x00050051,0x00000006,0x00000033,
++	0x0000002d,0x00000000,0x00050051,0x00000006,0x00000034,0x0000002d,0x00000001,0x00050051,
++	0x00000006,0x00000035,0x0000002d,0x00000002,0x00070050,0x00000007,0x00000036,0x00000033,
++	0x00000034,0x00000035,0x00000032,0x0003003e,0x0000001a,0x00000036,0x000100fd,0x00010038
++};
+diff --git a/src/ui/vulkan/vulkan_immediate_drawer.cpp b/src/ui/vulkan/vulkan_immediate_drawer.cpp
+index fa574c4..9a9f827 100644
+--- a/src/ui/vulkan/vulkan_immediate_drawer.cpp
++++ b/src/ui/vulkan/vulkan_immediate_drawer.cpp
+@@ -27,6 +27,7 @@ namespace vulkan {
+ 
+ // Generated with `xb buildshaders`.
+ namespace shaders {
++#include "../shaders/vulkan_spirv/immediate_hdr_ps.h"
+ #include "../shaders/vulkan_spirv/immediate_ps.h"
+ #include "../shaders/vulkan_spirv/immediate_vs.h"
+ }  // namespace shaders
+@@ -141,10 +142,13 @@ bool VulkanImmediateDrawer::Initialize() {
+   vertex_buffer_pool_ = std::make_unique<VulkanUploadBufferPool>(
+       vulkan_device_, VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+ 
+-  VkPushConstantRange push_constant_ranges[1];
++  VkPushConstantRange push_constant_ranges[2];
+   push_constant_ranges[0].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+   push_constant_ranges[0].offset = offsetof(PushConstants, vertex);
+   push_constant_ranges[0].size = sizeof(PushConstants::Vertex);
++  push_constant_ranges[1].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
++  push_constant_ranges[1].offset = offsetof(PushConstants, fragment);
++  push_constant_ranges[1].size = sizeof(PushConstants::Fragment);
+   VkPipelineLayoutCreateInfo pipeline_layout_create_info;
+   pipeline_layout_create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+   pipeline_layout_create_info.pNext = nullptr;
+@@ -253,6 +257,11 @@ void VulkanImmediateDrawer::Begin(UIDrawContext& ui_draw_context, float coordina
+   dfn.vkCmdPushConstants(draw_command_buffer, pipeline_layout_, VK_SHADER_STAGE_VERTEX_BIT,
+                          offsetof(PushConstants, vertex), sizeof(PushConstants::Vertex),
+                          &push_constants_vertex);
++  PushConstants::Fragment push_constants_fragment;
++  push_constants_fragment.white = presenter()->GetHdrOutputParameters().paper_white;
++  dfn.vkCmdPushConstants(draw_command_buffer, pipeline_layout_, VK_SHADER_STAGE_FRAGMENT_BIT,
++                         offsetof(PushConstants, fragment), sizeof(PushConstants::Fragment),
++                         &push_constants_fragment);
+   current_scissor_.offset.x = 0;
+   current_scissor_.offset.y = 0;
+   current_scissor_.extent.width = 0;
+@@ -562,8 +571,13 @@ bool VulkanImmediateDrawer::EnsurePipelinesCreatedForCurrentRenderPass() {
+   stages[0].pName = "main";
+   stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+   stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+-  stages[1].module = util::CreateShaderModule(vulkan_device_, shaders::immediate_ps,
+-                                              sizeof(shaders::immediate_ps));
++  if (render_pass_format == VulkanPresenter::kHdrFormat) {
++    stages[1].module = util::CreateShaderModule(vulkan_device_, shaders::immediate_hdr_ps,
++                                                sizeof(shaders::immediate_hdr_ps));
++  } else {
++    stages[1].module = util::CreateShaderModule(vulkan_device_, shaders::immediate_ps,
++                                                sizeof(shaders::immediate_ps));
++  }
+   if (stages[1].module == VK_NULL_HANDLE) {
+     REXLOG_ERROR("VulkanImmediateDrawer: Failed to create the fragment shader module");
+     dfn.vkDestroyShaderModule(device, stages[0].module, nullptr);
+diff --git a/src/ui/vulkan/vulkan_instance.cpp b/src/ui/vulkan/vulkan_instance.cpp
+index 914b311..959f4a0 100644
+--- a/src/ui/vulkan/vulkan_instance.cpp
++++ b/src/ui/vulkan/vulkan_instance.cpp
+@@ -140,6 +140,9 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
+   if (with_surface) {
+     // #1.
+     requested_extensions.emplace("VK_KHR_surface", &vulkan_instance->extensions_.ext_KHR_surface);
++    // #105.
++    requested_extensions.emplace("VK_EXT_swapchain_colorspace",
++                                 &vulkan_instance->extensions_.ext_EXT_swapchain_colorspace);
+ #ifdef VK_USE_PLATFORM_XCB_KHR
+     // #6.
+     requested_extensions.emplace("VK_KHR_xcb_surface",
+diff --git a/src/ui/vulkan/vulkan_presenter.cpp b/src/ui/vulkan/vulkan_presenter.cpp
+index b7c8939..dac1c0a 100644
+--- a/src/ui/vulkan/vulkan_presenter.cpp
++++ b/src/ui/vulkan/vulkan_presenter.cpp
+@@ -351,7 +351,7 @@ bool VulkanPresenter::DispatchTemporalUpscaler(VkCommandBuffer command_buffer, V
+   VkImageCreateInfo source_image_create_info = {};
+   source_image_create_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+   source_image_create_info.imageType = VK_IMAGE_TYPE_2D;
+-  source_image_create_info.format = kGuestOutputFormat;
++  source_image_create_info.format = GetGuestOutputFormat();
+   source_image_create_info.extent.width = input_width;
+   source_image_create_info.extent.height = input_height;
+   source_image_create_info.extent.depth = 1;
+@@ -462,6 +462,9 @@ Surface::TypeFlags VulkanPresenter::GetSupportedSurfaceTypes() const {
+ }
+ 
+ bool VulkanPresenter::CaptureGuestOutput(RawImage& image_out) {
++  if (IsHdrGuestOutput()) {
++    return false;
++  }
+   std::shared_ptr<GuestOutputImage> guest_output_image;
+   {
+     uint32_t guest_output_mailbox_index;
+@@ -894,6 +897,15 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
+   // paint_context_.DestroySwapchainAndVulkanSurface must be called before
+   // returning.
+ 
++  hdr_swapchain_.store(new_swapchain_format == kHdrFormat, std::memory_order_relaxed);
++  SetHdrDisplayInfo(false, 0.0f, 0.0f);
++#if REX_PLATFORM_WIN32
++  if (new_swapchain_format == kHdrFormat &&
++      new_surface.GetType() == Surface::kTypeIndex_Win32Hwnd) {
++    UpdateHdrDisplay(static_cast<const Win32HwndSurface&>(new_surface).hwnd());
++  }
++#endif
++
+   // Update the render pass to the new format.
+   if (paint_context_.swapchain_render_pass_format != new_swapchain_format) {
+     util::DestroyAndNullHandle(dfn.vkDestroyRenderPass, device,
+@@ -1294,6 +1306,17 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
+       image_format = surface_formats.front();
+     }
+   }
++  if (IsHdrGuestOutput()) {
++    for (const VkSurfaceFormatKHR& surface_format : surface_formats) {
++      if (surface_format.format == kHdrFormat &&
++          surface_format.colorSpace == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT) {
++        image_format = surface_format;
++      }
++    }
++    if (image_format.format != kHdrFormat) {
++      REXLOG_WARN("VulkanPresenter: The surface doesn't support the scRGB color space");
++    }
++  }
+ 
+   // Get presentation modes.
+   std::vector<VkPresentModeKHR> present_modes;
+@@ -1490,7 +1513,7 @@ bool VulkanPresenter::GuestOutputImage::Initialize() {
+   image_create_info.pNext = nullptr;
+   image_create_info.flags = 0;
+   image_create_info.imageType = VK_IMAGE_TYPE_2D;
+-  image_create_info.format = kGuestOutputFormat;
++  image_create_info.format = GetGuestOutputFormat();
+   image_create_info.extent.width = extent_.width;
+   image_create_info.extent.height = extent_.height;
+   image_create_info.extent.depth = 1;
+@@ -1520,7 +1543,7 @@ bool VulkanPresenter::GuestOutputImage::Initialize() {
+   image_view_create_info.flags = 0;
+   image_view_create_info.image = image_;
+   image_view_create_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+-  image_view_create_info.format = kGuestOutputFormat;
++  image_view_create_info.format = GetGuestOutputFormat();
+   image_view_create_info.components.r = VK_COMPONENT_SWIZZLE_IDENTITY;
+   image_view_create_info.components.g = VK_COMPONENT_SWIZZLE_IDENTITY;
+   image_view_create_info.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
+@@ -2493,7 +2516,7 @@ bool VulkanPresenter::InitializeSurfaceIndependent() {
+ 
+   VkAttachmentDescription intermediate_render_pass_attachment;
+   intermediate_render_pass_attachment.flags = 0;
+-  intermediate_render_pass_attachment.format = kGuestOutputFormat;
++  intermediate_render_pass_attachment.format = GetGuestOutputFormat();
+   intermediate_render_pass_attachment.samples = VK_SAMPLE_COUNT_1_BIT;
+   intermediate_render_pass_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+   intermediate_render_pass_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;

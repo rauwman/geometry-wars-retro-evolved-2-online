@@ -804,6 +804,12 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
                "The GPU that renders the game. A change restarts the game once when you press Play.",
                kGraphicsAdapterKey, value.c_str(), ToTrgOptions(GraphicsAdapterChoices(graphics_adapters_)));
     }
+#if defined(_WIN32)
+    ui.Choice("Graphics API",
+              "Vulkan draws the game directly and uses less power. Direct3D 12 emulates the Xbox 360 graphics chip; "
+              "use it if Vulkan shows problems. A change restarts the game once when you press Play.",
+              kGraphicsApiKey, "vulkan", ToTrgOptions(GraphicsApiChoices()));
+#endif
     ui.Combo("Render resolution",
              "Draw resolution scale for both axes. Higher is sharper and costs more GPU time. Window size is separate.",
              kRenderScaleKey, "1", ToTrgOptions(RenderScaleChoices(SelectedAspectRatio())));

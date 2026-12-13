@@ -149,7 +149,7 @@ function Install-PatchedRuntime([string[]]$Configs) {
         Push-Location $src
         try {
             $pgoProfile = (Get-RuntimePgo).Profile.Replace('\', '/')
-            Invoke-Native 'ReXGlue configure' { cmake --preset win-amd64 "-DCMAKE_C_FLAGS=$flags" "-DCMAKE_CXX_FLAGS=$flags" "-DREXGPU_PGO_USE=$pgoProfile" }
+            Invoke-Native 'ReXGlue configure' { cmake --preset win-amd64 "-DCMAKE_C_FLAGS=$flags" "-DCMAKE_CXX_FLAGS=$flags" "-DREXGPU_PGO_USE=$pgoProfile" "-DREXGLUE_USE_VULKAN=ON" }
             $parallel = @(if ($Jobs -gt 0) { '--parallel'; $Jobs } else { '--parallel' })
             foreach ($c in $Configs) {
                 Invoke-Native "ReXGlue build ($c)" { cmake --build out/build/win-amd64 --config $c --target $patched @parallel }

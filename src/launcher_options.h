@@ -50,6 +50,7 @@ std::vector<SettingChoice> BloomChoices();
 // Windows D3D12 only.
 std::vector<SettingChoice> SmoothGlowChoices();
 std::vector<SettingChoice> HdrChoices();
+std::vector<SettingChoice> GraphicsApiChoices();
 std::vector<SettingChoice> HdrPaperWhiteChoices();
 std::vector<SettingChoice> HdrPeakChoices();
 // "Auto", "60 - Original" and the screen's rates above 60. A stored value outside these stays selectable.
