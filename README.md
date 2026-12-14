@@ -12,7 +12,7 @@
 
 <img width="1905" height="1071" alt="2026-10-11_18-47" src="https://github.com/user-attachments/assets/08b1ed2c-3244-41c1-94f1-e2ae4c1b76d1" />
 
-This is an unofficial fan-made PC version of the Xbox 360 game Geometry Wars: Retro Evolved 2, with a global leaderboard, replays, player cards and a native Linux / Steam Deck build. It is based on [saulob's PC port](https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled), which statically recompiled the game to a native program with the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk). The original port is their work, with all credit to them; this project is now developed on its own. It is not affiliated with or endorsed by the game's makers or publishers. **No game files are included.**
+This is an unofficial fan-made PC version of the Xbox 360 game Geometry Wars: Retro Evolved 2, with a global leaderboard, replays, player cards and a native Linux / Steam Deck build. It is based on [saulob's PC port](https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled), which statically recompiled the game to a native program with the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk). The original port is their work, with all credit to them; this project is now developed on its own. It is not affiliated with or endorsed by the game's makers or publishers. **No game files are included.** The download contains no game files and no game code: on the first start, the launcher builds the game code on your PC from your own copy.
 
 ## What this version adds
 
@@ -33,11 +33,11 @@ The leaderboard server is hosted for you at `gw2.rauwman.org`; the launcher has 
 
 ## Download
 
-**GeometryWarsRetroEvolved2-v1.4.2-windows-x64.zip** from the [latest release](https://github.com/rauwman/geometry-wars-retro-evolved-2-online/releases/latest). This project has its own version numbers; this release is based on v0.6.1 of saulob's port. The launcher checks this repository's releases for updates.
+**GeometryWarsRetroEvolved2-v1.5.0-windows-x64.zip** from the [latest release](https://github.com/rauwman/geometry-wars-retro-evolved-2-online/releases/latest). This project has its own version numbers; this release is based on v0.6.1 of saulob's port. The launcher checks this repository's releases for updates.
 
-You need Windows 10 or 11 (64-bit), a DirectX 12 graphics card and **your own Geometry Wars: Retro Evolved 2 Xbox Live Arcade package**. Extract the ZIP, run `geometry_wars_retro_evolved_2.exe` and install the game from your package on the launcher's **Play** page. The exact game version, launcher pages, saves and troubleshooting are in the [full manual](docs/manual.md).
+You need Windows 10 or 11 (64-bit), a graphics card with Vulkan or DirectX 12 and **your own Geometry Wars: Retro Evolved 2 Xbox Live Arcade package**. Extract the ZIP, run `geometry_wars_retro_evolved_2.exe` and install the game from your package on the launcher's **Play** page. The exact game version, launcher pages, saves and troubleshooting are in the [full manual](docs/manual.md).
 
-**Linux / Steam Deck (native, tested on one Steam Deck):** download **GeometryWarsRetroEvolved2Recompiled-v1.4.2-x86_64.tar.gz** from the same release and unpack it (the unpacked AppImage starts with a double click; a bare AppImage download first needs "Is executable" under Properties > Permissions). The game files go into a `game` folder next to the AppImage, installed from your package on the launcher's **Play** page. Steps for the Steam Deck, requirements and known limits are in [docs/linux.md](docs/linux.md). The online leaderboard is built into it too (it needs the system `libcurl.so.4`).
+**Linux / Steam Deck (native, tested on one Steam Deck):** download **GeometryWarsRetroEvolved2Recompiled-v1.5.0-x86_64.tar.gz** from the same release and unpack it (the unpacked AppImage starts with a double click; a bare AppImage download first needs "Is executable" under Properties > Permissions). The game files go into a `game` folder next to the AppImage, installed from your package on the launcher's **Play** page. Steps for the Steam Deck, requirements and known limits are in [docs/linux.md](docs/linux.md). The online leaderboard is built into it too (it needs the system `libcurl.so.4`).
 
 **Frame rate (Steam Deck and every other PC):** the game simulates at 60 steps per second. Leave **Frame rate** on the launcher's **Display** page on **Auto** and it follows your screen. If busy scenes stutter on a faster screen, choose **60 - Original**.
 

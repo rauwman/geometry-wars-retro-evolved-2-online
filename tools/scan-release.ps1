@@ -93,18 +93,47 @@ if (-not $key) {
 if (-not $key) { throw 'No API key given.' }
 $Headers = @{ 'x-apikey' = $key }
 
-# Uploads with curl.exe (Windows 10 and later): multipart forms need it in Windows PowerShell 5.1. The key goes in on
-# standard input, so it does not show in the process list. Returns $false when VirusTotal already has the file in its
-# queue, which is fine: the result is then fetched by the file's hash.
+# Uploads with .NET's HttpClient: Windows PowerShell 5.1 has no multipart forms of its own, and piping the key into
+# curl.exe adds a byte order mark in some consoles, which curl then rejects. Returns $false when VirusTotal already has
+# the file in its queue, which is fine: the result is then fetched by the file's hash. Files over 32 MB go to a one-time
+# upload address that VirusTotal hands out first (up to 650 MB, also with the free key).
 function Send-ToVirusTotal([string]$path) {
-    $config = 'header = "x-apikey: ' + $key + '"'
-    $raw = $config | & curl.exe --silent --show-error --config - --form "file=@$path" "$Api/files"
-    if ($LASTEXITCODE -ne 0) { throw "curl.exe failed ($LASTEXITCODE)" }
-    $answer = $raw | ConvertFrom-Json
+    Add-Type -AssemblyName System.Net.Http
+    $target = "$Api/files"
+    if ((Get-Item $path).Length -gt 32MB) {
+        $target = (Invoke-RestMethod -Uri "$Api/files/upload_url" -Headers $Headers).data
+        if (-not $target) { throw 'VirusTotal gave no upload address.' }
+    }
+    $client = New-Object System.Net.Http.HttpClient
+    $client.Timeout = [TimeSpan]::FromMinutes(30)
+    $stream = [IO.File]::OpenRead($path)
+    try {
+        $client.DefaultRequestHeaders.Add('x-apikey', $key)
+        $form = New-Object System.Net.Http.MultipartFormDataContent
+        # VirusTotal's upload server answers "Malformed" to a quoted boundary and to the filename* that .NET adds, so
+        # both headers are written here.
+        $boundary = $form.Headers.ContentType.Parameters | Where-Object { $_.Name -eq 'boundary' }
+        $boundary.Value = $boundary.Value.Trim('"')
+        $file = New-Object System.Net.Http.StreamContent $stream
+        $file.Headers.ContentType = New-Object System.Net.Http.Headers.MediaTypeHeaderValue 'application/octet-stream'
+        $disposition = New-Object System.Net.Http.Headers.ContentDispositionHeaderValue 'form-data'
+        $disposition.Name = '"file"'
+        $disposition.FileName = '"' + (Split-Path $path -Leaf) + '"'
+        $file.Headers.ContentDisposition = $disposition
+        $form.Add($file)
+        $response = $client.PostAsync($target, $form).GetAwaiter().GetResult()
+        $raw = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+    } finally {
+        $stream.Dispose()
+        $client.Dispose()
+    }
+    try { $answer = $raw | ConvertFrom-Json }
+    catch { throw "VirusTotal upload failed: HTTP $([int]$response.StatusCode): $raw" }
     if ($answer.error) {
         if ($answer.error.code -eq 'AlreadySubmittedError') { return $false }
         throw "VirusTotal: $($answer.error.code): $($answer.error.message)"
     }
+    if (-not $response.IsSuccessStatusCode) { throw "VirusTotal upload failed: HTTP $([int]$response.StatusCode)" }
     return $true
 }
 
@@ -128,8 +157,6 @@ Write-Host '=== VirusTotal ===' -ForegroundColor Cyan
 $summary = @()
 foreach ($file in $Files) {
     $name = Split-Path $file -Leaf
-    $size = (Get-Item $file).Length
-    if ($size -gt 32MB) { Write-Warning "$name is larger than 32 MB: the free upload path does not take it; upload it on the website."; continue }
     $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
     $report = Get-FileReport $hash
     if ($report) {

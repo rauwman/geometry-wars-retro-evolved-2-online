@@ -26,7 +26,7 @@ Evolved 2".
 REQUIREMENTS
 ------------
 - Windows 10 or 11, 64-bit
-- A DirectX 12 capable graphics card
+- A graphics card with Vulkan or DirectX 12
 - The latest Microsoft Visual C++ Redistributable 2015-2022 (x64). Most PCs
   have it. If Windows reports a missing VCRUNTIME140.dll or MSVCP140.dll,
   install it from https://aka.ms/vs/17/release/vc_redist.x64.exe

@@ -43,7 +43,7 @@ What is new in each version is in the [release notes](https://github.com/rauwman
 
 ## What you need
 
-- Windows 10 or 11, 64-bit, and a DirectX 12 graphics card, **or** 64-bit Linux / a Steam Deck with Vulkan
+- Windows 10 or 11, 64-bit, and a graphics card with Vulkan or DirectX 12, **or** 64-bit Linux / a Steam Deck with Vulkan
 - **Your own Geometry Wars: Retro Evolved 2 Xbox Live Arcade package**, this exact game version:
 
 | | |
