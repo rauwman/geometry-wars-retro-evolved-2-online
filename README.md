@@ -23,6 +23,9 @@ This is an unofficial fan-made PC version of the Xbox 360 game Geometry Wars: Re
 - **Nothing blocks the game.** Without a server or a connection the game shows your own scores, as before.
 - **Frame rate follows your screen.** On **Auto** a 90 or 144 Hz screen gets that frame rate on Windows and Linux, while the game itself still runs at 60 steps per second.
 - **Controllers.** The launcher works fully with a gamepad, and the first pad to press a button is player one.
+- **Drawn natively.** The game is drawn directly with Vulkan instead of emulating the Xbox 360 graphics chip, on Windows and Linux. It needs less power: a Steam Deck takes about 7.8 instead of 15 W at 2560x1440, an RTX 4090 about 43 instead of 64 W at 144 FPS (compared with v1.4.1). On Windows the launcher's **Graphics** page can switch back to **Direct3D 12**.
+- **HDR.** With HDR on in Windows, or on a Steam Deck OLED in Game Mode, the launcher's **HDR** row makes the neon light the game adds up go brighter than white.
+- **Achievements.** The game's Achievements item and **F7** open the in-game menu (**F1**) on a page with all 12 achievements, their descriptions and the day you unlocked them.
 - **Linux / Steam Deck build that runs well.** The native Linux build ran at about 30 FPS on a Steam Deck, with the music slowing down along with it, and stuttered after that was fixed. This project fixes both in the ReXGlue runtime: on the maintainer's Steam Deck the game follows the screen at 60 and 90 Hz. Details: [docs/linux.md](docs/linux.md) and [docs/rexglue-runtime-patch.md](docs/rexglue-runtime-patch.md#why-0058-and-0059).
 
 The leaderboard server is hosted for you at `gw2.rauwman.org`; the launcher has its address built in, so there is nothing to set up. How the game side works is described in [docs/online.md](docs/online.md).
