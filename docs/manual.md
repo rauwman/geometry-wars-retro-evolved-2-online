@@ -14,7 +14,7 @@
 
 </div>
 
-<img width="1905" height="1071" alt="2026-10-11_18-47" src="https://github.com/user-attachments/assets/08b1ed2c-3244-41c1-94f1-e2ae4c1b76d1" />
+<img width="1920" height="1080" alt="Evolved mode: a large explosion around the player's ship" src="images/evolved-explosion.webp" />
 
 > **This project is based on** [saulob's PC port](https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled). It adds an
 > optional **online leaderboard**: a hosted global board plus a friends board, shown in the game's own
@@ -145,9 +145,13 @@ There is no Xbox Live connection and no Microsoft sign-in. Without an online nam
 
 ## Screenshots
 
-<img width="1887" height="1057" alt="2026-10-11_18-48" src="https://github.com/user-attachments/assets/c4351235-675b-4864-9371-d0346097c55f" />
+<img width="1920" height="1080" alt="The game's main menu" src="images/main-menu.webp" />
 
-<img width="1881" height="1068" alt="2026-10-11_18-48_1" src="https://github.com/user-attachments/assets/13a3fc2f-6281-4170-95db-bd62a82cd1d7" />
+<img width="1920" height="1080" alt="Evolved mode: explosions on the grid" src="images/evolved-bursts.webp" />
+
+<img width="1920" height="1080" alt="Evolved mode: the grid lit orange" src="images/evolved-grid.webp" />
+
+<img width="1920" height="1080" alt="Evolved mode: the grid lit green" src="images/evolved-green-grid.webp" />
 
 ## Reporting problems
 
