@@ -846,6 +846,14 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     ui.Choice("HDR peak brightness",
               "The brightest the highlights go in HDR. Display's peak uses what the display reports to Windows.",
               kHdrPeakKey, kHdrPeakAuto, ToTrgOptions(HdrPeakChoices()));
+#else
+    ui.Choice("HDR",
+              "Outputs HDR, where the neon light the game adds up goes brighter than white. Needs an HDR display in "
+              "Game Mode, like the Steam Deck OLED's. Turns Smooth glow on. A change restarts the game once when you "
+              "press Play.",
+              kHdrKey, kHdrDefault ? "true" : "false", ToTrgOptions(HdrChoices()));
+    ui.Choice("HDR paper white", "Brightness of the game's normal white and of the overlays in HDR.", kHdrPaperWhiteKey,
+              kHdrPaperWhiteAuto, ToTrgOptions(HdrPaperWhiteChoices()));
 #endif
     ui.EndRows();
   }

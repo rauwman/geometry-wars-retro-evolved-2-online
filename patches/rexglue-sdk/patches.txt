@@ -62,6 +62,7 @@
 0061-first-press-claims-player-one.patch                    windows,linux   rexruntime
 0062-sdl-steam-lizard-refresh-off-polling-thread.linux.patch   linux     rexruntime
 0063-vulkan-forced-fifo-presentation.linux.patch             windows,linux     rexruntime
+0064-hdr-output-presenter.patch                         windows,linux   rexruntime
 0065-follow-host-present-rate.patch                         windows,linux   rexruntime,rexgpu-xenos
 0066-native-resolve-common.patch                             windows,linux   rexgpu-xenos
 0067-posix-wait-multiple-blocking.linux.patch                windows,linux     rexruntime
@@ -70,5 +71,5 @@
 0070-d3d12-native-resolve.windows.patch                      windows   rexgpu-xenos
 0071-d3d12-shader-specialization.windows.patch               windows   rexgpu-xenos
 0072-vulkan-native-renderer.linux.patch                      windows,linux   rexgpu-xenos
-0073-vulkan-hdr-output.windows.patch                         windows   rexruntime,rexgpu-xenos
+0073-vulkan-hdr-output.windows.patch                         windows,linux   rexruntime,rexgpu-xenos
 0074-windows-query-protect-cheap.windows.patch               windows   rexruntime

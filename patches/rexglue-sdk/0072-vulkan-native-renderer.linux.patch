@@ -33,7 +33,7 @@ index c0d5e59..1009a3a 100644
        swap_framebuffers_;
  
 diff --git a/src/graphics/CMakeLists.txt b/src/graphics/CMakeLists.txt
-index 1879857..235ed1b 100644
+index 85f5101..92c0858 100644
 --- a/src/graphics/CMakeLists.txt
 +++ b/src/graphics/CMakeLists.txt
 @@ -45,6 +45,7 @@ set(REXGPU_XENOS_SPIRV_SOURCES
@@ -45,7 +45,7 @@ index 1879857..235ed1b 100644
      vulkan/command_processor.cpp
      vulkan/pipeline_cache.cpp
 diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
-index 7c9ebfa..f038b58 100644
+index 7c9ebfa..2707195 100644
 --- a/src/graphics/vulkan/command_processor.cpp
 +++ b/src/graphics/vulkan/command_processor.cpp
 @@ -44,8 +44,11 @@
@@ -77,7 +77,7 @@ index 7c9ebfa..f038b58 100644
  REXCVAR_DEFINE_BOOL(vulkan_dynamic_rendering, true, "GPU/Vulkan",
                      "Use VK_KHR_dynamic_rendering for Vulkan GPU emulation when supported by the "
                      "device (falls back to render passes otherwise)")
-@@ -769,6 +782,217 @@ bool VulkanCommandProcessor::CompileGlslToSpirv(VkShaderStageFlagBits stage,
+@@ -769,6 +782,213 @@ bool VulkanCommandProcessor::CompileGlslToSpirv(VkShaderStageFlagBits stage,
    return CompileGlslToSpirvInternal(glslang_stage, source, spirv_out, error_out);
  }
  
@@ -103,9 +103,7 @@ index 7c9ebfa..f038b58 100644
 +    REXGPU_WARN("native renderer: different horizontal and vertical scales, using the emulated one");
 +    return;
 +  }
-+#if REX_PLATFORM_WIN32
 +  device.hdr = ui::vulkan::VulkanPresenter::IsHdrGuestOutput();
-+#endif
 +  device.smooth_glow = device.hdr || REXCVAR_QUERY(bool, float_resolve_copies);
 +  device.device = vulkan_device->device();
 +  device.get_proc = instance.vkGetDeviceProcAddr;
@@ -145,7 +143,6 @@ index 7c9ebfa..f038b58 100644
 +  return native_renderer_ && !native_renderer_->failed();
 +}
 +
-+#if REX_PLATFORM_WIN32
 +// The HDR output of D3D12 (shaders/hdr/apply_hdr.cs.hlsl) for Vulkan.
 +static constexpr const char* kHdrShaderSource = R"(#version 450
 +#extension GL_EXT_samplerless_texture_functions : require
@@ -290,25 +287,22 @@ index 7c9ebfa..f038b58 100644
 +  // The presenter submits its own commands for displaying the image.
 +  EndSubmission(true);
 +}
-+#endif
 +
  bool VulkanCommandProcessor::SetupContext() {
    if (!CommandProcessor::SetupContext()) {
      REXGPU_ERROR("Failed to initialize base command processor context");
-@@ -1510,6 +1734,12 @@ bool VulkanCommandProcessor::SetupContext() {
+@@ -1510,6 +1730,10 @@ bool VulkanCommandProcessor::SetupContext() {
      return false;
    }
  
-+#if REX_PLATFORM_WIN32
 +  if (!SetupHdrPipeline()) {
 +    return false;
 +  }
-+#endif
 +
    // Gamma application render pass. Doesn't make assumptions about outer usage
    // (explicit barriers must be used instead) for simplicity of use in different
    // scenarios with different pipelines.
-@@ -1900,11 +2130,18 @@ bool VulkanCommandProcessor::SetupContext() {
+@@ -1900,11 +2124,18 @@ bool VulkanCommandProcessor::SetupContext() {
    // Just not to expose uninitialized memory.
    std::memset(&system_constants_, 0, sizeof(system_constants_));
  
@@ -327,7 +321,7 @@ index 7c9ebfa..f038b58 100644
    InvalidateAllVertexBufferResidency();
    ShutdownOcclusionQueryResources();
  
-@@ -1962,6 +2199,8 @@ void VulkanCommandProcessor::ShutdownContext() {
+@@ -1962,6 +2193,8 @@ void VulkanCommandProcessor::ShutdownContext() {
  
    ui::vulkan::util::DestroyAndNullHandle(dfn.vkDestroyPipeline, device,
                                           swap_fxaa_extreme_pipeline_);
@@ -336,7 +330,7 @@ index 7c9ebfa..f038b58 100644
    ui::vulkan::util::DestroyAndNullHandle(dfn.vkDestroyPipeline, device, swap_fxaa_pipeline_);
    ui::vulkan::util::DestroyAndNullHandle(dfn.vkDestroyPipeline, device,
                                           swap_apply_gamma_compute_pwl_fxaa_luma_pipeline_);
-@@ -2319,9 +2558,24 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontb
+@@ -2319,9 +2552,24 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontb
    uint32_t frontbuffer_width_unscaled = 0, frontbuffer_height_unscaled = 0;
    xenos::TextureFormat frontbuffer_format;
    bool swap_source_needs_rb_swap = false;
@@ -364,21 +358,19 @@ index 7c9ebfa..f038b58 100644
    if (swap_texture_view == VK_NULL_HANDLE) {
      REXGPU_ERROR("XELOG_GPU PRESENT: swap_texture_view=NULL");
      return;
-@@ -2427,6 +2681,13 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontb
+@@ -2427,6 +2675,11 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontb
  
          auto& vulkan_context =
              static_cast<ui::vulkan::VulkanPresenter::VulkanGuestOutputRefreshContext&>(context);
-+#if REX_PLATFORM_WIN32
 +        if (hdr_pipeline_ != VK_NULL_HANDLE) {
 +          RefreshHdrGuestOutput(vulkan_context, swap_texture_view, guest_output_width,
 +                                guest_output_height);
 +          return true;
 +        }
-+#endif
          uint64_t guest_output_image_version = vulkan_context.image_version();
  
          const ui::vulkan::VulkanDevice* const vulkan_device = GetVulkanDevice();
-@@ -3632,6 +3893,9 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -3632,6 +3885,9 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
  #if XE_GPU_FINE_GRAINED_DRAW_SCOPES
    SCOPE_profile_cpu_f("gpu");
  #endif  // XE_GPU_FINE_GRAINED_DRAW_SCOPES
@@ -388,7 +380,7 @@ index 7c9ebfa..f038b58 100644
  
    const RegisterFile& regs = *register_file_;
    (void)index_buffer_info;
-@@ -6907,3 +7171,12 @@ uint32_t VulkanCommandProcessor::WriteTransientTextureBindings(
+@@ -6907,3 +7163,12 @@ uint32_t VulkanCommandProcessor::WriteTransientTextureBindings(
  }
  
  }  // namespace rex::graphics::vulkan

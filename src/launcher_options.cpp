@@ -146,7 +146,11 @@ std::vector<SettingChoice> GraphicsApiChoices() {
 }
 
 std::vector<SettingChoice> HdrPaperWhiteChoices() {
+#if defined(_WIN32)
   std::vector<SettingChoice> choices{{kHdrPaperWhiteAuto, "Windows SDR brightness (Recommended)"}};
+#else
+  std::vector<SettingChoice> choices{{kHdrPaperWhiteAuto, "Automatic (Recommended)"}};
+#endif
   for (const int nits : {100, 150, 200, 250, 300, 400}) {
     choices.push_back({std::to_string(nits), std::to_string(nits) + " nits"});
   }

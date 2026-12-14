@@ -1,6 +1,7 @@
 #include "launcher_settings.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
@@ -214,13 +215,24 @@ GameSettings::GameSettings(CvarAccess& cvars, std::filesystem::path player_file,
   false_value = "false";
 }
 
+// Whole-number settings stored in floating-point cvars (HDR nits) read back as "0.000000"; the launcher's choices
+// use the whole number.
+static std::string WholeNumber(std::string_view key, std::string value) {
+  if (KindOf(key) != ValueKind::kInt || value.empty()) {
+    return value;
+  }
+  char* end = nullptr;
+  const double number = std::strtod(value.c_str(), &end);
+  return end && *end == '\0' ? std::to_string(std::llround(number)) : value;
+}
+
 void GameSettings::Capture() {
   saved_.clear();
   unregistered_.clear();
   for (const ManagedSetting& setting : kManagedSettings) {
     const std::string key(setting.key);
     if (cvars_.IsRegistered(key)) {
-      saved_[key] = cvars_.Value(key);
+      saved_[key] = WholeNumber(key, cvars_.Value(key));
     } else {
       unregistered_.insert(key);
     }
@@ -235,7 +247,7 @@ void GameSettings::CaptureLateRegistered() {
       continue;
     }
     if (pending_[*it].empty()) {
-      saved_[*it] = pending_[*it] = cvars_.Value(*it);
+      saved_[*it] = pending_[*it] = WholeNumber(*it, cvars_.Value(*it));
     }
     it = unregistered_.erase(it);
   }

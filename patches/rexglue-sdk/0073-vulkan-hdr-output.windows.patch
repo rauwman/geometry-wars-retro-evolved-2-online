@@ -191,7 +191,7 @@ index 2a68935..41897da 100644
  bool Presenter::InitializeCommonSurfaceIndependent() {
    {
      std::lock_guard<std::mutex> config_lock(guest_output_paint_config_mutex_);
-diff --git b/src/ui/shaders/vulkan_spirv/immediate_hdr_ps.h b/src/ui/shaders/vulkan_spirv/immediate_hdr_ps.h
+diff --git a/src/ui/shaders/vulkan_spirv/immediate_hdr_ps.h b/src/ui/shaders/vulkan_spirv/immediate_hdr_ps.h
 new file mode 100644
 index 0000000..53a3a19
 --- /dev/null
@@ -314,7 +314,7 @@ index 914b311..959f4a0 100644
      // #6.
      requested_extensions.emplace("VK_KHR_xcb_surface",
 diff --git a/src/ui/vulkan/vulkan_presenter.cpp b/src/ui/vulkan/vulkan_presenter.cpp
-index b7c8939..dac1c0a 100644
+index b7c8939..b183b02 100644
 --- a/src/ui/vulkan/vulkan_presenter.cpp
 +++ b/src/ui/vulkan/vulkan_presenter.cpp
 @@ -351,7 +351,7 @@ bool VulkanPresenter::DispatchTemporalUpscaler(VkCommandBuffer command_buffer, V
@@ -336,7 +336,7 @@ index b7c8939..dac1c0a 100644
    std::shared_ptr<GuestOutputImage> guest_output_image;
    {
      uint32_t guest_output_mailbox_index;
-@@ -894,6 +897,15 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
+@@ -894,6 +897,22 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
    // paint_context_.DestroySwapchainAndVulkanSurface must be called before
    // returning.
  
@@ -347,12 +347,19 @@ index b7c8939..dac1c0a 100644
 +      new_surface.GetType() == Surface::kTypeIndex_Win32Hwnd) {
 +    UpdateHdrDisplay(static_cast<const Win32HwndSurface&>(new_surface).hwnd());
 +  }
++#else
++  // Without a display query, the scRGB swapchain stands for an HDR display: gamescope (the Steam Deck's Game Mode)
++  // offers it only with HDR on. Paper white and peak come from the settings, else 200 and 1000 nits.
++  if (new_swapchain_format == kHdrFormat) {
++    SetHdrDisplayInfo(true, 0.0f, 0.0f);
++    REXLOG_INFO("HDR output: scRGB swapchain, display in HDR mode");
++  }
 +#endif
 +
    // Update the render pass to the new format.
    if (paint_context_.swapchain_render_pass_format != new_swapchain_format) {
      util::DestroyAndNullHandle(dfn.vkDestroyRenderPass, device,
-@@ -1294,6 +1306,17 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
+@@ -1294,6 +1313,17 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
        image_format = surface_formats.front();
      }
    }
@@ -370,7 +377,7 @@ index b7c8939..dac1c0a 100644
  
    // Get presentation modes.
    std::vector<VkPresentModeKHR> present_modes;
-@@ -1490,7 +1513,7 @@ bool VulkanPresenter::GuestOutputImage::Initialize() {
+@@ -1490,7 +1520,7 @@ bool VulkanPresenter::GuestOutputImage::Initialize() {
    image_create_info.pNext = nullptr;
    image_create_info.flags = 0;
    image_create_info.imageType = VK_IMAGE_TYPE_2D;
@@ -379,7 +386,7 @@ index b7c8939..dac1c0a 100644
    image_create_info.extent.width = extent_.width;
    image_create_info.extent.height = extent_.height;
    image_create_info.extent.depth = 1;
-@@ -1520,7 +1543,7 @@ bool VulkanPresenter::GuestOutputImage::Initialize() {
+@@ -1520,7 +1550,7 @@ bool VulkanPresenter::GuestOutputImage::Initialize() {
    image_view_create_info.flags = 0;
    image_view_create_info.image = image_;
    image_view_create_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
@@ -388,7 +395,7 @@ index b7c8939..dac1c0a 100644
    image_view_create_info.components.r = VK_COMPONENT_SWIZZLE_IDENTITY;
    image_view_create_info.components.g = VK_COMPONENT_SWIZZLE_IDENTITY;
    image_view_create_info.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
-@@ -2493,7 +2516,7 @@ bool VulkanPresenter::InitializeSurfaceIndependent() {
+@@ -2493,7 +2523,7 @@ bool VulkanPresenter::InitializeSurfaceIndependent() {
  
    VkAttachmentDescription intermediate_render_pass_attachment;
    intermediate_render_pass_attachment.flags = 0;

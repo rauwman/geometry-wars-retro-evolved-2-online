@@ -2,8 +2,8 @@
 # Full (purchased) license for XamContentGetLicenseMask; the SDK default 0 means trial.
 license_mask = 1
 gpu_plugin = "xenos"
-# D3D12 on Windows and the native renderer on Linux. Resolves keep the precision and range of the floating-point render targets
-# (Smooth glow in the launcher). HDR is Windows only, off by default and needs Windows HDR on for the display.
+# Resolves keep the precision and range of the floating-point render targets (Smooth glow in the launcher). HDR is off by
+# default and needs HDR on for the display: Windows HDR, or Game Mode on an HDR Steam Deck.
 float_resolve_copies = true
 hdr_output = false
 hdr_paper_white_nits = 0

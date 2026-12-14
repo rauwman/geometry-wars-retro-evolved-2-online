@@ -223,6 +223,20 @@ void TestLateRegisteredSettings() {
   CHECK(settings.Get(kRenderScaleKey, "1") == "2");
 }
 
+void TestWholeNumberFromFloatCvar() {
+  Section("whole numbers from floating-point cvars");
+  const fs::path dir = FreshDir("whole");
+  FakeCvars cvars;
+  RegisterGameDefaults(cvars);
+  cvars.Register(kHdrPaperWhiteKey, "0.000000");
+  cvars.Register(kHdrPeakKey, "1000.000000");
+  GameSettings settings(cvars, LauncherSettingsPath(dir), dir / "missing.toml");
+  settings.Capture();
+  CHECK(settings.Get(kHdrPaperWhiteKey, "x") == "0");
+  CHECK(settings.Get(kHdrPeakKey, "x") == "1000");
+  CHECK(settings.Get(kRenderScaleKey, "x") == cvars.Value(kRenderScaleKey));
+}
+
 void TestApplyAndRestartNeeds() {
   Section("apply");
   const fs::path dir = FreshDir("apply");
@@ -1323,6 +1337,7 @@ int main() {
   TestSaveWritesChangedValuesOnly();
   TestSaveRefusesUnregisteredSetting();
   TestLateRegisteredSettings();
+  TestWholeNumberFromFloatCvar();
   TestApplyAndRestartNeeds();
   TestWindowChangeDetection();
   TestWindowChangeIgnoresFitAndCapture();
