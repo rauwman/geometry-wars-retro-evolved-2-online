@@ -14,7 +14,7 @@
 
 </div>
 
-<img width="1920" height="1080" alt="Evolved mode: a large explosion around the player's ship" src="images/evolved-explosion.webp" />
+<img width="1920" height="1080" alt="The game's main menu" src="images/main-menu.webp" />
 
 > **This project is based on** [saulob's PC port](https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled). It adds an
 > optional **online leaderboard**: a hosted global board plus a friends board, shown in the game's own
@@ -145,7 +145,7 @@ There is no Xbox Live connection and no Microsoft sign-in. Without an online nam
 
 ## Screenshots
 
-<img width="1920" height="1080" alt="The game's main menu" src="images/main-menu.webp" />
+<img width="1920" height="1080" alt="Evolved mode: a large explosion around the player's ship" src="images/evolved-explosion.webp" />
 
 <img width="1920" height="1080" alt="Evolved mode: explosions on the grid" src="images/evolved-bursts.webp" />
 

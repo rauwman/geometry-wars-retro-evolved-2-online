@@ -10,7 +10,7 @@
 
 </div>
 
-<img width="1920" height="1080" alt="Evolved mode: a large explosion around the player's ship" src="docs/images/evolved-explosion.webp" />
+<img width="1920" height="1080" alt="The game's main menu" src="docs/images/main-menu.webp" />
 
 This is an unofficial fan-made PC version of the Xbox 360 game Geometry Wars: Retro Evolved 2, with a global leaderboard, replays, player cards and a native Linux / Steam Deck build. It is based on [saulob's PC port](https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled), which statically recompiled the game to a native program with the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk). The original port is their work, with all credit to them; this project is now developed on its own. It is not affiliated with or endorsed by the game's makers or publishers. **No game files are included.** The download contains no game files and no game code: on the first start, the launcher builds the game code on your PC from your own copy.
 
