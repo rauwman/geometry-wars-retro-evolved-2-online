@@ -33,8 +33,8 @@ Each download has a matching `.sha256` file. Compare the SHA-256 of the file you
 
 ### Virus scan
 
-Microsoft Defender found nothing on my PC, and VirusTotal scanned the files on 2026-12-13. Each report is linked, the numbers are the engines that flagged the file.
+Microsoft Defender found nothing on my PC, and VirusTotal scanned the files on 2026-12-13 (Windows) and 2026-12-14 (Linux). Each report is linked, the numbers are the engines that flagged the file.
 
 - [GeometryWarsRetroEvolved2-v1.5.0-windows-x64.zip](https://www.virustotal.com/gui/file/0edc2c889d75b9e0e31491f75e806a47f95b9ea9e3bf05794d05be244c2c3f87): 0 of 66 engines
-- [GeometryWarsRetroEvolved2Recompiled-v1.5.0-x86_64.AppImage](https://www.virustotal.com/gui/file/65adeae09dd7173bc17a0b89a25643c6f0207d5d314814940ee31c100b115740): 1 of 63 engines (Microsoft's machine-learning guess `Wacatac.B!ml`; Microsoft Defender itself found nothing in the same file)
-- [GeometryWarsRetroEvolved2Recompiled-v1.5.0-x86_64.tar.gz](https://www.virustotal.com/gui/file/5532466a6074149764926cc914965e0e9fb6db409cf64c877996d6a8ac7f16a3): 0 of 62 engines
+- [GeometryWarsRetroEvolved2Recompiled-v1.5.0-x86_64.AppImage](https://www.virustotal.com/gui/file/fcd2fccfdcce6b041fad3cf1fc7742b7de107436d5bc62211f15795bf60d97f4): 0 of 58 engines
+- [GeometryWarsRetroEvolved2Recompiled-v1.5.0-x86_64.tar.gz](https://www.virustotal.com/gui/file/2294d932c2c29ecd2bde7af369f569929f44af6c96086011410a5f83035668e6): 0 of 57 engines
