@@ -116,7 +116,7 @@ mkdir -p "$WORK/third_party" "$WORK/tools"
 for f in CMakeLists.txt CMakePresets.json geometry_wars_retro_evolved_2_manifest.toml LICENSE recomplauncher.json tools/build-patched-rexruntime.sh; do
   rsync -a "$ROOT/$f" "$WORK/$f"
 done
-for d in assets config src tests game-code packaging patches/rexglue-sdk patches/trg-launcher third_party/trg-launcher; do
+for d in assets config src game-code packaging patches/rexglue-sdk patches/trg-launcher third_party/trg-launcher; do
   mkdir -p "$WORK/$d"
   rsync -a --delete --exclude .git "$ROOT/$d/" "$WORK/$d/"
 done
