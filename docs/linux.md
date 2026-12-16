@@ -79,8 +79,9 @@ failure rules.
   the simulation gate and the high-frame-rate present change are the same code on both systems.
 - **Native renderer.** Linux draws the game from the calls it makes to its D3D library instead of emulating the
   Xbox 360 GPU (patch 0072 in [rexglue-runtime-patch.md](rexglue-runtime-patch.md)), which needs less power; Windows
-  uses it too, with Vulkan, and keeps Direct3D 12 with the emulated GPU as a choice. If the renderer meets something it does not know, or the graphics driver lacks a
-  feature it needs, the emulated GPU takes over and the log says so. To start with the emulated GPU, add
+  uses it too, with Vulkan, and keeps Direct3D 12 with the emulated GPU as a choice. No part of the emulated GPU runs
+  alongside it (patch 0075). If the graphics driver lacks a feature the renderer needs, the game starts with the emulated
+  GPU and the log says so. To start with the emulated GPU, add
   `--gw2_renderer=emulated` to the command line (in Steam: Properties > Launch options, `%command% --gw2_renderer=emulated`).
   Smooth glow is not available then.
 - **HDR.** The launcher's HDR row turns on HDR output under gamescope, the Steam Deck's Game Mode, which offers it only
