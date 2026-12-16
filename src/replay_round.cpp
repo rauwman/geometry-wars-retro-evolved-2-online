@@ -54,6 +54,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <rex/hook.h>
@@ -820,6 +821,39 @@ void StartRound(PPCContext& ctx, uint8_t* base, uint32_t setup, uint32_t pad) {
 // A test run started from a file (GW2_REPLAY_VIEWTEST): handed to the viewer, defined below.
 void RequestViewTest(const std::string& path);
 
+// Replay check (GW2_REPLAY_VERIFY=<result file>, with GW2_REPLAY_VIEWTEST=<replay>): the replay is played as fast as
+// the host can (frame_limiter.cpp), then this writes what the game reached as one JSON object and ends the process.
+// Playback writes nothing of the player's, so nothing is lost by the hard exit. status: match (the game reached the
+// header's score), mismatch, aborted, or refused (the file could not be played: reason).
+const char* VerifyResultPath() {
+  static const char* path = [] {
+    const char* text = std::getenv("GW2_REPLAY_VERIFY");
+    return text && *text ? text : nullptr;
+  }();
+  return path;
+}
+
+std::string JsonText(std::string_view text) {
+  std::string out = "\"";
+  for (const char c : text) {
+    if (c == '"' || c == '\\') out += '\\';
+    if (static_cast<unsigned char>(c) < 0x20) continue;
+    out += c;
+  }
+  return out + '"';
+}
+
+[[noreturn]] void FinishVerify(std::string_view status, const std::string& fields) {
+  const std::string json = "{\"status\": " + JsonText(status) + fields + ", \"checker\": " + JsonText(GW2_PORT_VERSION) + "}\n";
+  if (std::FILE* file = std::fopen(VerifyResultPath(), "wb")) {
+    std::fwrite(json.data(), 1, json.size(), file);
+    std::fclose(file);
+  }
+  REXLOG_INFO("Replay check: {}", json.substr(0, json.size() - 1));
+  rex::FlushLogging();
+  std::_Exit(0);
+}
+
 // Starts a round without touching the pad (test only): drives pad 0 through the game's own menus. While no pad is the
 // active player (0x821993DC is -1: intro and title screen) it taps A about once a second, which skips the intro and
 // answers "Press Start". Once a pad is active it waits, walks the 2x3 single player menu (left column Deadline, King,
@@ -1130,6 +1164,16 @@ class Viewer {
           have_result_ = true;
           REXLOG_INFO("Viewer: playback over (reached score {}, header score {})", result_.reached_score,
                       result_.header_score);
+          if (VerifyResultPath()) {
+            const bool match = !result_.aborted && result_.reached_score == int64_t(result_.header_score);
+            FinishVerify(result_.aborted ? "aborted" : match ? "match" : "mismatch",
+                         ", \"mode\": " + std::to_string(replay_.mode) + ", \"steps\": " + std::to_string(replay_.steps()) +
+                             ", \"real_ms\": " + std::to_string(replay_.real_ms) +
+                             ", \"header_score\": " + std::to_string(result_.header_score) +
+                             ", \"reached_score\": " + std::to_string(result_.reached_score) +
+                             ", \"game_build\": " + std::to_string(replay_.game_build) +
+                             ", \"client_version\": " + JsonText(replay_.client_version));
+          }
         }
         return;
       case Phase::kSettling:
@@ -1178,7 +1222,10 @@ void RequestViewTest(const std::string& path) {
   const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
   std::string why;
   const auto result = TheViewer().Request(bytes, &why);
-  if (result != gw2::replay::ViewStart::kOk) REXLOG_ERROR("Viewtest: {} refused: {}", path, why);
+  if (result != gw2::replay::ViewStart::kOk) {
+    REXLOG_ERROR("Viewtest: {} refused: {}", path, why);
+    if (VerifyResultPath()) FinishVerify("refused", ", \"reason\": " + JsonText(why));
+  }
 }
 
 }  // namespace

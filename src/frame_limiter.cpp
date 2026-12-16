@@ -147,7 +147,15 @@ int RunningFrameRate() {
   return ConfiguredFrameRate();
 }
 
+// Replay check (GW2_REPLAY_VERIFY, replay_round.cpp): a replay round runs as fast as the host can, one game step per
+// guest frame and no wait for the frame rate. The steps keep the game's own length, so the result is the same.
+bool ReplayFast() {
+  static const bool on = [] { const char* t = std::getenv("GW2_REPLAY_VERIFY"); return t && *t; }();
+  return on && g_replay_round.load(std::memory_order_relaxed);
+}
+
 void PaceGuestFrame() {
+  if (ReplayFast()) return;
   const int rate = ProjectLimiterRate(RunningFrameRate());
   if (const auto deadline = g_limiter.Next(ExactLimiterRate(rate, HostPresentRate()), LimiterClock::now())) {
     WaitUntil(*deadline);
@@ -225,6 +233,13 @@ bool BeginSimulationTick(uint8_t* base, LimiterClock::time_point now) {
   }
   const double interval = std::chrono::duration<double>(now - *state.previous_simulation).count();
   state.previous_simulation = now;
+  if (ReplayFast()) {
+    if (state.modified) {
+      StoreBE32(base, kGameDeltaAddress, *state.original_bits);
+      state.modified = false;
+    }
+    return true;
+  }
   if (ReplayFixedStep() || g_replay_round.load(std::memory_order_relaxed)) {
     // Fixed steps: never a longer step and never two in one frame. A slow frame makes the game run slower for a
     // moment (as on the console); at most two steps of lag are kept.
