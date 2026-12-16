@@ -8,6 +8,8 @@
 #   tools/package-linux.sh --out-dir DIR    write the AppImage, the .tar.gz and their .sha256 files to DIR instead of dist/
 #   tools/package-linux.sh --online-url https://host   the leaderboard server built into the program (CMake GW2_ONLINE_URL)
 #   tools/package-linux.sh --offline  a package without a leaderboard server
+#   tools/package-linux.sh --unsigned  a package without a release key (your own server, which does not ask for one)
+# A package with a server also takes the release key from GW2_RELEASE_KEY (from Windows: WSLENV=GW2_RELEASE_KEY).
 # Without --online-url the environment variable GW2_ONLINE_URL names the server; with neither (and no --offline) it stops.
 #
 # Needs clang-20, clang++-20, lld-20, cmake 3.25+, ninja, rsync, wget or curl, unzip or python3, binutils and the
@@ -38,6 +40,8 @@ CLEAN=0
 OUT_DIR="$ROOT/dist"
 ONLINE_URL="${GW2_ONLINE_URL:-}"
 OFFLINE=0
+UNSIGNED=0
+RELEASE_KEY="${GW2_RELEASE_KEY:-}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --clean) CLEAN=1 ;;
@@ -48,6 +52,7 @@ while [ $# -gt 0 ]; do
       [ $# -ge 2 ] && [ -n "$2" ] || { echo "--online-url needs an address" >&2; exit 2; }
       ONLINE_URL="$2"; shift ;;
     --offline) OFFLINE=1 ;;
+    --unsigned) UNSIGNED=1 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -56,6 +61,10 @@ done
 fail() { echo "ERROR: $*" >&2; exit 1; }
 if [ "$OFFLINE" = 1 ]; then ONLINE_URL=""; elif [ -z "$ONLINE_URL" ]; then
   fail "name the leaderboard server the package uses: --online-url https://host or GW2_ONLINE_URL (--offline: none)"
+fi
+
+if [ "$OFFLINE" = 1 ] || [ "$UNSIGNED" = 1 ]; then RELEASE_KEY=""; elif [ -z "$RELEASE_KEY" ]; then
+  fail "set GW2_RELEASE_KEY (--unsigned: a package without a release key)"
 fi
 
 mkdir -p "$OUT_DIR" && OUT_DIR="$(cd "$OUT_DIR" && pwd)" || fail "cannot create the output folder"
@@ -154,7 +163,7 @@ bash "$ROOT/tools/build-game-compiler.sh" "$WORK/tools/game-compiler/linux-amd64
 echo "== Build ($PRESET)"
 BIN="$WORK/out/build/$PRESET"
 [ "$CLEAN" = 1 ] && rm -rf "$BIN"
-(cd "$WORK" && cmake --preset "$PRESET" "-DGW2_ONLINE_URL=$ONLINE_URL" >/dev/null && cmake --build --preset "$PRESET")
+(cd "$WORK" && cmake --preset "$PRESET" "-DGW2_ONLINE_URL=$ONLINE_URL" "-DGW2_RELEASE_KEY=$RELEASE_KEY" >/dev/null && cmake --build --preset "$PRESET")
 grep -qx "GW2_ONLINE_URL:STRING=$ONLINE_URL" "$BIN/CMakeCache.txt" || fail "the build does not have the leaderboard server '$ONLINE_URL' built in"
 echo "Leaderboard server built in: ${ONLINE_URL:-none}"
 for f in geometry_wars_retro_evolved_2 librexruntime.so librexgpu-xenos.so geometry_wars_retro_evolved_2.toml assets/launcher/header-art.png; do

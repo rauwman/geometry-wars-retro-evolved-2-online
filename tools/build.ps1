@@ -29,7 +29,8 @@ param(
     [int]$Jobs = 0,
     [string]$BuildDir,  # relative to the repository root; default: build
     [string[]]$ExtraArgs,  # extra arguments for the game with -Run, e.g. --gw2_skip_launcher=true
-    [string]$OnlineUrl     # leaderboard server built in (CMake GW2_ONLINE_URL); not given: the build folder's value, at first the environment variable GW2_ONLINE_URL
+    [string]$OnlineUrl,    # leaderboard server built in (CMake GW2_ONLINE_URL); not given: the build folder's value, at first the environment variable GW2_ONLINE_URL
+    [string]$ReleaseKey    # release signature key (CMake GW2_RELEASE_KEY); not given: the environment variable GW2_RELEASE_KEY, else the build folder's value
 )
 $ErrorActionPreference = 'Stop'
 
@@ -100,6 +101,8 @@ try {
         (Select-String -Path $cache -SimpleMatch "CMAKE_BUILD_TYPE:STRING=$Config" -Quiet) -and
         (Select-String -Path $cache -SimpleMatch "CMAKE_CXX_COMPILER:FILEPATH=$($ClangXX -replace '\\', '/')" -Quiet)
     $online = @(if ($PSBoundParameters.ContainsKey('OnlineUrl')) { "-DGW2_ONLINE_URL=$OnlineUrl" })
+    if ($PSBoundParameters.ContainsKey('ReleaseKey')) { $online += "-DGW2_RELEASE_KEY=$ReleaseKey" }
+    elseif ($env:GW2_RELEASE_KEY) { $online += "-DGW2_RELEASE_KEY=$env:GW2_RELEASE_KEY" }
     if (-not $configured -or $online.Count) {
         Write-Host 'Configuring...'
         & $CMake -S $Root -B $BuildDir -G Ninja "-DCMAKE_BUILD_TYPE=$Config" `

@@ -33,6 +33,9 @@ std::string UrlEncode(std::string_view text);
 // Enough for the server's small answers; not a general JSON parser.
 std::map<std::string, std::string> ParseFlatJson(std::string_view json);
 
+// The release signature key, "<id>:<64 hex digits>"; the program starts with the one built in (tests set their own).
+void SetReleaseKey(std::string_view spec);
+
 struct HttpRequest {
   std::string method;  // GET, POST, PUT
   std::string url;

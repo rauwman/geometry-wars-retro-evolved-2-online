@@ -21,6 +21,10 @@ A release is a ZIP built on your PC and attached to a GitHub release by hand. No
    accident. A fork that wants a leaderboard runs its own server and names that one here.
    The Linux package takes the same address: `tools/package-linux.sh --online-url https://gw2.rauwman.org`.
 
+   A release for this server also needs the maintainer's release key in the environment variable `GW2_RELEASE_KEY`
+   (for the Linux package from Windows: `$env:WSLENV = 'GW2_RELEASE_KEY'`). A fork with its own server packages with
+   `-Unsigned` (`--unsigned` on Linux).
+
    This builds `build-release\` and writes `dist\GeometryWarsRetroEvolved2-vx.y.z-windows-x64.zip` and its `.sha256` file.
    Open the ZIP once and check that `geometry_wars_retro_evolved_2.toml` has an empty `gw2_online_url` value.
 3. Scan the ZIP, the `.tar.gz` and the AppImage with Defender and VirusTotal before you publish them.

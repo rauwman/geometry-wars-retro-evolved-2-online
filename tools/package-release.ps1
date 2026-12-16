@@ -24,12 +24,14 @@
   to package a build whose geometry_wars_retro_evolved_2.toml holds one. Which server is built in is set here: -OnlineUrl,
   or the environment variable GW2_ONLINE_URL; without either the script stops, unless -Offline says the package has none.
   The examples below without either take it from GW2_ONLINE_URL.
+  A package with a server also takes the release key from the environment variable GW2_RELEASE_KEY, unless -Unsigned.
 #>
 param(
     [switch]$Clean,
     [switch]$SkipBuild,
     [string]$OnlineUrl = $env:GW2_ONLINE_URL,  # leaderboard server built into the program (CMake GW2_ONLINE_URL)
     [switch]$Offline,     # a package without a leaderboard server
+    [switch]$Unsigned,    # a package without a release key (your own server, which does not ask for one)
     [string]$OutDir,      # relative to the repository root; default: dist
     [string]$VerifyOnly   # only check a staged folder or a release ZIP for game or user files, then exit
 )
@@ -179,8 +181,11 @@ Write-Host "Geometry Wars: Retro Evolved 2 $Version - Windows release package (l
 if ($Offline) { $OnlineUrl = '' }
 elseif (-not $OnlineUrl) { throw 'Name the leaderboard server the package uses: -OnlineUrl https://host or the environment variable GW2_ONLINE_URL (-Offline: none)' }
 
+$releaseKey = if ($Offline -or $Unsigned) { '' } else { "$env:GW2_RELEASE_KEY" }
+if (-not $releaseKey -and -not $Offline -and -not $Unsigned) { throw 'Set the environment variable GW2_RELEASE_KEY (-Unsigned: a package without a release key)' }
+
 if (-not $SkipBuild) {
-    $build = @{ Config = 'Release'; BuildDir = $ReleaseBuild; OnlineUrl = $OnlineUrl }
+    $build = @{ Config = 'Release'; BuildDir = $ReleaseBuild; OnlineUrl = $OnlineUrl; ReleaseKey = $releaseKey }
     if ($Clean) { $build.Clean = $true }
     & (Join-Path $PSScriptRoot 'build.ps1') @build
     & (Join-Path $PSScriptRoot 'build-updater.ps1') -OutDir $UpdaterBuild
@@ -198,6 +203,10 @@ $builtUrl = (Select-String -LiteralPath (Join-Path $ReleaseBuild 'CMakeCache.txt
 $builtUrl = if ($builtUrl) { $builtUrl.Matches[0].Groups[1].Value } else { '' }
 if ($builtUrl -ne $OnlineUrl) { throw "build-release\ has the leaderboard server '$builtUrl' built in, not '$OnlineUrl' (build without -SkipBuild)" }
 Write-Host "Leaderboard server built in: $(if ($OnlineUrl) { $OnlineUrl } else { 'none' })"
+$builtKey = (Select-String -LiteralPath (Join-Path $ReleaseBuild 'CMakeCache.txt') -Pattern '^GW2_RELEASE_KEY:STRING=(.*)$' | Select-Object -First 1)
+$builtKey = if ($builtKey) { $builtKey.Matches[0].Groups[1].Value } else { '' }
+if ($builtKey -ne $releaseKey) { throw 'build-release\ does not hold the release key asked for (build without -SkipBuild)' }
+Write-Host "Release key built in: $(if ($releaseKey) { $releaseKey.Split(':')[0] } else { 'none' })"
 $Updater = Join-Path $UpdaterBuild 'trg-updater.exe'
 $UpdaterDebug = Join-Path $UpdaterBuild 'trg-updater.debug'
 foreach ($file in $Updater, $UpdaterDebug) {

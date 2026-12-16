@@ -390,6 +390,17 @@ else()
     message(STATUS "No leaderboard server built in (GW2_ONLINE_URL): the build stays offline")
 endif()
 
+# The key a release signs its requests to that server with, "<id>:<64 hex digits>"; the maintainer's, never in the
+# repository. Empty for any other build. Taken like GW2_ONLINE_URL. Written to a header, not to the compiler's command line.
+set(GW2_RELEASE_KEY "$ENV{GW2_RELEASE_KEY}" CACHE STRING "Release signature key (<id>:<64 hex>); empty: none")
+string(LENGTH "${GW2_RELEASE_KEY}" gw2_key_length)
+if(GW2_RELEASE_KEY AND (NOT GW2_RELEASE_KEY MATCHES "^[0-9a-z]+:[0-9a-f]+$" OR gw2_key_length LESS 66 OR gw2_key_length GREATER 73))
+    message(FATAL_ERROR "GW2_RELEASE_KEY must be <id>:<64 hex digits>")
+endif()
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/release_key/gw2_release_key.h"
+    CONTENT "#define GW2_RELEASE_KEY \"@GW2_RELEASE_KEY@\"\n" @ONLY)
+target_include_directories(geometry_wars_retro_evolved_2 PRIVATE "${CMAKE_BINARY_DIR}/release_key")
+
 target_compile_definitions(geometry_wars_retro_evolved_2 PRIVATE
     GW2_PORT_VERSION="${GW2_MOD_VERSION}"
     GW2_DEFAULT_ONLINE_URL="${GW2_ONLINE_URL}"
