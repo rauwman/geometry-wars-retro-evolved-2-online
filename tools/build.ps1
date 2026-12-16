@@ -19,6 +19,7 @@
   .\tools\build.ps1 -Clean -Run
   .\tools\build.ps1 -Config Release -BuildDir build-release   # separate tree, used by package-release.ps1
   .\tools\build.ps1 -Run -ExtraArgs '--gw2_skip_launcher=true','--gw2_frame_rate=-60'   # extra game arguments
+  .\tools\build.ps1 -OnlineUrl https://host   # leaderboard server built into the program (kept until -Clean)
 #>
 param(
     [switch]$Clean,
@@ -27,7 +28,8 @@ param(
     [string]$Config = 'RelWithDebInfo',
     [int]$Jobs = 0,
     [string]$BuildDir,  # relative to the repository root; default: build
-    [string[]]$ExtraArgs  # extra arguments for the game with -Run, e.g. --gw2_skip_launcher=true
+    [string[]]$ExtraArgs,  # extra arguments for the game with -Run, e.g. --gw2_skip_launcher=true
+    [string]$OnlineUrl     # leaderboard server built in (CMake GW2_ONLINE_URL); not given: the build folder's value, at first the environment variable GW2_ONLINE_URL
 )
 $ErrorActionPreference = 'Stop'
 
@@ -97,10 +99,11 @@ try {
     $configured = (Test-Path (Join-Path $BuildDir 'build.ninja')) -and (Test-Path $cache) -and
         (Select-String -Path $cache -SimpleMatch "CMAKE_BUILD_TYPE:STRING=$Config" -Quiet) -and
         (Select-String -Path $cache -SimpleMatch "CMAKE_CXX_COMPILER:FILEPATH=$($ClangXX -replace '\\', '/')" -Quiet)
-    if (-not $configured) {
+    $online = @(if ($PSBoundParameters.ContainsKey('OnlineUrl')) { "-DGW2_ONLINE_URL=$OnlineUrl" })
+    if (-not $configured -or $online.Count) {
         Write-Host 'Configuring...'
         & $CMake -S $Root -B $BuildDir -G Ninja "-DCMAKE_BUILD_TYPE=$Config" `
-            "-DCMAKE_CXX_COMPILER:FILEPATH=$ClangXX" "-DCMAKE_LINKER:FILEPATH=$LldLink" "-DCMAKE_MAKE_PROGRAM:FILEPATH=$Ninja"
+            "-DCMAKE_CXX_COMPILER:FILEPATH=$ClangXX" "-DCMAKE_LINKER:FILEPATH=$LldLink" "-DCMAKE_MAKE_PROGRAM:FILEPATH=$Ninja" @online
         if ($LASTEXITCODE) { throw "CMake configure failed ($LASTEXITCODE)" }
     }
 

@@ -157,9 +157,13 @@ before compiling the program, with the command to run, when the SDK does not mat
 Run on Linux or WSL, from a clone with the TRG launcher submodule. It needs no game files:
 
 ```sh
-tools/package-linux.sh            # incremental Release build, then package
-tools/package-linux.sh --clean    # clean Release build first
+tools/package-linux.sh --online-url https://host    # incremental Release build with that leaderboard server, then package
+tools/package-linux.sh --online-url https://host --clean    # clean Release build first
+tools/package-linux.sh --offline  # a package without a leaderboard server
 ```
+
+The leaderboard server is built into the program only when the package names it (`--online-url` or the environment
+variable `GW2_ONLINE_URL`); a build from the source has none and stays offline (see [releasing](releasing.md)).
 
 It needs `clang-20`, `clang++-20`, `lld-20` (Release and RelWithDebInfo link with ThinLTO), CMake 3.25+, Ninja,
 rsync, wget or curl, unzip or python3, binutils and the GCC 13 or newer C++ runtime and headers.
@@ -175,7 +179,7 @@ carry them. To make the environment in WSL:
 ```sh
 wsl --import GeometryFocalBuild <folder> ubuntu-base-20.04.5-base-amd64.tar.gz
 wsl -d GeometryFocalBuild -u root -- bash tools/setup-linux-build-env.sh
-wsl -d GeometryFocalBuild -u root -- bash tools/package-linux.sh
+wsl -d GeometryFocalBuild -u root -- bash tools/package-linux.sh --online-url https://host
 ```
 
 The base image is `ubuntu-base-20.04.5-base-amd64.tar.gz` from cdimage.ubuntu.com (SHA-256

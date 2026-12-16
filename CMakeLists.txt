@@ -377,8 +377,22 @@ if(WIN32)
     set_target_properties(trg-updater PROPERTIES OUTPUT_NAME "trg-updater")
 endif()
 
+# The leaderboard server the launcher and the game use when the player settings name none. Empty (the default) keeps a
+# build offline; tools/package-release.ps1 and tools/package-linux.sh set it for the release packages (docs/releasing.md).
+# The first configure takes it from the environment variable GW2_ONLINE_URL; later changes need -DGW2_ONLINE_URL=...
+set(GW2_ONLINE_URL "$ENV{GW2_ONLINE_URL}" CACHE STRING "Leaderboard server built into the program (https://host); empty: none")
+if(GW2_ONLINE_URL AND NOT GW2_ONLINE_URL MATCHES "^https?://[A-Za-z0-9.:-]+/?$")
+    message(FATAL_ERROR "GW2_ONLINE_URL must be http(s)://host, not '${GW2_ONLINE_URL}'")
+endif()
+if(GW2_ONLINE_URL)
+    message(STATUS "Leaderboard server built in: ${GW2_ONLINE_URL}")
+else()
+    message(STATUS "No leaderboard server built in (GW2_ONLINE_URL): the build stays offline")
+endif()
+
 target_compile_definitions(geometry_wars_retro_evolved_2 PRIVATE
     GW2_PORT_VERSION="${GW2_MOD_VERSION}"
+    GW2_DEFAULT_ONLINE_URL="${GW2_ONLINE_URL}"
     GW2_UPSTREAM_VERSION="${PROJECT_VERSION}${GW2_VERSION_SUFFIX}"
     GW2_BUILD_CONFIG="$<CONFIG>"
     GW2_TRG_LAUNCHER_VERSION="${GW2_TRG_VERSION}")
@@ -410,6 +424,17 @@ add_custom_command(TARGET geometry_wars_retro_evolved_2 POST_BUILD
     VERBATIM
 )
 
+# The tests are the maintainers' own and not part of this repository (GW2_TESTS_DIR); a build without them has no test
+# targets.
+# Without GW2_TESTS_DIR: maint/tests in the notes folder, GW2_NOTES or ../private/gw2-dev next to this repository.
+if(NOT GW2_TESTS_DIR)
+    if(DEFINED ENV{GW2_NOTES})
+        set(GW2_TESTS_DIR "$ENV{GW2_NOTES}/maint/tests")
+    else()
+        set(GW2_TESTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../private/gw2-dev/maint/tests")
+    endif()
+endif()
+if(EXISTS "${GW2_TESTS_DIR}/live_tests.cpp")
 # Unit tests need no game files and no ReXGlue runtime. They are not part of the default build:
 #   cmake --build <dir> --target gw2_tests
 # and the programs land in <dir>/tests. The maintainers' test.ps1 builds and runs the same set on Windows.
@@ -424,17 +449,6 @@ function(gw2_add_test name)
     if(NOT WIN32)
         target_link_libraries(${name} PRIVATE Threads::Threads)
     endif()
-# The tests are the maintainers' own and not part of this repository (GW2_TESTS_DIR); a build without them has no test
-# targets.
-# Without GW2_TESTS_DIR: maint/tests in the notes folder, GW2_NOTES or ../private/gw2-dev next to this repository.
-if(NOT GW2_TESTS_DIR)
-    if(DEFINED ENV{GW2_NOTES})
-        set(GW2_TESTS_DIR "$ENV{GW2_NOTES}/maint/tests")
-    else()
-        set(GW2_TESTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../private/gw2-dev/maint/tests")
-    endif()
-endif()
-if(EXISTS "${GW2_TESTS_DIR}/live_tests.cpp")
     add_dependencies(gw2_tests ${name})
 endfunction()
 if(NOT WIN32)

@@ -77,7 +77,12 @@ inline constexpr char kDetailedLoggingKey[] = "detailed_logging";
 // The global leaderboard account. The server comes with the game (kDefaultOnlineUrl); gw2_online_url overrides it,
 // for testing. The name and the account key are made by the launcher's Online page; the key is kept in its own file
 // (account_key_file.h), not in the player settings. Reset to defaults leaves all three alone.
-inline constexpr char kDefaultOnlineUrl[] = "https://gw2.rauwman.org";
+// The address is set at build time (CMake GW2_ONLINE_URL): the release packages set it, a build from the source has
+// none and stays offline, so a fork does not send its scores and accounts to this project's server by accident.
+#ifndef GW2_DEFAULT_ONLINE_URL
+#define GW2_DEFAULT_ONLINE_URL ""
+#endif
+inline constexpr char kDefaultOnlineUrl[] = GW2_DEFAULT_ONLINE_URL;
 inline constexpr char kOnlineUrlKey[] = "gw2_online_url";
 inline constexpr char kOnlineNameKey[] = "gw2_online_name";
 inline constexpr char kOnlineTokenKey[] = "gw2_online_token";

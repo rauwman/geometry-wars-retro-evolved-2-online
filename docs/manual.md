@@ -171,7 +171,7 @@ In an existing clone, run `git submodule update --init --recursive`.
 2. `.\tools\codegen.ps1` downloads the pinned ReXGlue SDK 0.10.0.
 3. `.\tools\build.ps1` builds `build\geometry_wars_retro_evolved_2.exe`. The first build also builds the project's patched ReXGlue runtime (see [docs/rexglue-runtime-patch.md](rexglue-runtime-patch.md)) and the small compiler the program ships (a download of about 160 MB and a long build).
 4. To start it with `.\tools\build.ps1 -Run`, extract your package's files into `game\extracted` (`.\tools\extract_stfs.ps1 -Package "<package file>" -OutDir game\extracted`), so that `game\extracted\default.xex` exists.
-5. `.\tools\package-release.ps1` builds a Release into `build-release\` (add `-Clean` for a clean build), builds the update helper `trg-updater.exe` with MSYS2 CLANG64 (`pacman -S mingw-w64-clang-x86_64-toolchain`) and makes the release ZIP and its `.sha256` file in `dist\`.
+5. `.\tools\package-release.ps1 -OnlineUrl https://host` builds a Release with that leaderboard server built in (a build from the source has none and stays offline; `-Offline` packages without one) into `build-release\` (add `-Clean` for a clean build), builds the update helper `trg-updater.exe` with MSYS2 CLANG64 (`pacman -S mingw-w64-clang-x86_64-toolchain`) and makes the release ZIP and its `.sha256` file in `dist\`.
 
 On Linux, `tools/build.sh` is the normal build and `tools/package-linux.sh` makes the AppImage. See [docs/linux.md](linux.md).
 

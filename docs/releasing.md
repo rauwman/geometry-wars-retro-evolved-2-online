@@ -12,8 +12,14 @@ A release is a ZIP built on your PC and attached to a GitHub release by hand. No
 
    ```powershell
    Copy-Item config\geometry_wars_retro_evolved_2.toml build-release\ -Force
-   .\tools\package-release.ps1
+   .\tools\package-release.ps1 -OnlineUrl https://gw2.rauwman.org
    ```
+
+   The server address is built in only when a package names it (`-OnlineUrl`, or the environment variable
+   `GW2_ONLINE_URL`); the script stops without one, and `-Offline` makes a package without a server. A build from the
+   source has no server built in and stays offline, so a fork does not send scores and accounts to this server by
+   accident. A fork that wants a leaderboard runs its own server and names that one here.
+   The Linux package takes the same address: `tools/package-linux.sh --online-url https://gw2.rauwman.org`.
 
    This builds `build-release\` and writes `dist\GeometryWarsRetroEvolved2-vx.y.z-windows-x64.zip` and its `.sha256` file.
    Open the ZIP once and check that `geometry_wars_retro_evolved_2.toml` has an empty `gw2_online_url` value.

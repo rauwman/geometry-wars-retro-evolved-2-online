@@ -13,18 +13,23 @@
   The ZIP holds the files at its root; it is extracted again and checked.
 
 .EXAMPLE
-  .\tools\package-release.ps1              # incremental Release build, then package
+  .\tools\package-release.ps1 -OnlineUrl https://host   # incremental Release build with that leaderboard server, then package
+  .\tools\package-release.ps1 -Offline   # a package without a leaderboard server
   .\tools\package-release.ps1 -Clean       # clean Release build first
   .\tools\package-release.ps1 -SkipBuild   # package the existing build-release\ output
   .\tools\package-release.ps1 -SkipBuild -OutDir build-release\package   # write somewhere other than dist\
   .\tools\package-release.ps1 -VerifyOnly dist\GeometryWarsRetroEvolved2-v1.2.1-windows-x64.zip   # check a staged folder or a ZIP
 
   The leaderboard server is built into the program, so the package carries no server address, and the script refuses
-  to package a build whose geometry_wars_retro_evolved_2.toml holds one.
+  to package a build whose geometry_wars_retro_evolved_2.toml holds one. Which server is built in is set here: -OnlineUrl,
+  or the environment variable GW2_ONLINE_URL; without either the script stops, unless -Offline says the package has none.
+  The examples below without either take it from GW2_ONLINE_URL.
 #>
 param(
     [switch]$Clean,
     [switch]$SkipBuild,
+    [string]$OnlineUrl = $env:GW2_ONLINE_URL,  # leaderboard server built into the program (CMake GW2_ONLINE_URL)
+    [switch]$Offline,     # a package without a leaderboard server
     [string]$OutDir,      # relative to the repository root; default: dist
     [string]$VerifyOnly   # only check a staged folder or a release ZIP for game or user files, then exit
 )
@@ -171,8 +176,11 @@ $ShaFile = Join-Path $Dist "$Name.sha256"
 Write-Host ''
 Write-Host "Geometry Wars: Retro Evolved 2 $Version - Windows release package (local only)"
 
+if ($Offline) { $OnlineUrl = '' }
+elseif (-not $OnlineUrl) { throw 'Name the leaderboard server the package uses: -OnlineUrl https://host or the environment variable GW2_ONLINE_URL (-Offline: none)' }
+
 if (-not $SkipBuild) {
-    $build = @{ Config = 'Release'; BuildDir = $ReleaseBuild }
+    $build = @{ Config = 'Release'; BuildDir = $ReleaseBuild; OnlineUrl = $OnlineUrl }
     if ($Clean) { $build.Clean = $true }
     & (Join-Path $PSScriptRoot 'build.ps1') @build
     & (Join-Path $PSScriptRoot 'build-updater.ps1') -OutDir $UpdaterBuild
@@ -185,6 +193,11 @@ if ($runtimeProblems.Count) { Write-Problems $runtimeProblems; throw 'tools\rexg
 foreach ($leaf in @('geometry_wars_retro_evolved_2.exe', 'rexglue.exe', 'compiler', 'rexruntime.dll', 'rexgpu-xenos.dll', 'geometry_wars_retro_evolved_2.toml')) {
     if (-not (Test-Path (Join-Path $ReleaseBuild $leaf))) { throw "Release build output is missing $leaf (run without -SkipBuild)" }
 }
+# The build holds the leaderboard server asked for, also with -SkipBuild.
+$builtUrl = (Select-String -LiteralPath (Join-Path $ReleaseBuild 'CMakeCache.txt') -Pattern '^GW2_ONLINE_URL:STRING=(.*)$' | Select-Object -First 1)
+$builtUrl = if ($builtUrl) { $builtUrl.Matches[0].Groups[1].Value } else { '' }
+if ($builtUrl -ne $OnlineUrl) { throw "build-release\ has the leaderboard server '$builtUrl' built in, not '$OnlineUrl' (build without -SkipBuild)" }
+Write-Host "Leaderboard server built in: $(if ($OnlineUrl) { $OnlineUrl } else { 'none' })"
 $Updater = Join-Path $UpdaterBuild 'trg-updater.exe'
 $UpdaterDebug = Join-Path $UpdaterBuild 'trg-updater.debug'
 foreach ($file in $Updater, $UpdaterDebug) {
