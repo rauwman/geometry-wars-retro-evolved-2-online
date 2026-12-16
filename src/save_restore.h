@@ -6,7 +6,7 @@
 #include <map>
 
 // "Restore from server": rebuilds the saved scores and the unlocked modes of one account from the scores the server
-// has. Nothing here touches the runtime, so tests\save_restore_tests.cpp covers all of it.
+// has. Nothing here touches the runtime, so the maintainers' tests cover all of it.
 namespace gw2 {
 
 // The game's 48-byte profile (title setting 0x63E83FFF), twelve big-endian words:

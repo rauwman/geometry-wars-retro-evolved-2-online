@@ -84,6 +84,3 @@ Choosing Achievements in the game, or pressing F7 at any time, opens the Achieve
 
 The log says once at startup whether the local Live services are on and whether the stats file was loaded, missing or corrupt. A warning is logged when a new best score could not be written to the file.
 
-## Tests
-
-`.\tools\test.ps1` builds and runs `tests\live_tests.cpp`: the stats file (saving, restart, corruption, interrupted saves), the leaderboard answers and the guest buffers they write. It needs no game files.

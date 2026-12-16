@@ -25,7 +25,7 @@ param(
     [switch]$Check,       # only verify tools\rexglue for -Config, and the DLLs in -Staged
     [string]$Staged,      # with -Check: a build folder that must hold the SDK's runtime and GPU plugin
     [switch]$Restore,     # reinstall every stock runtime and GPU plugin file from the SDK download and exit
-    [switch]$StressTest,  # run tests\physical_heap_stress.cpp against the installed runtime
+    [switch]$StressTest,  # run the maintainers' physical_heap_stress test against the installed runtime (needs GW2_TESTS_DIR)
     [switch]$SkipBuild,   # with -StressTest: do not build the runtime first
     [int]$Jobs = 0
 )

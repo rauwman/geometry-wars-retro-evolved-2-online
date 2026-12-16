@@ -412,10 +412,10 @@ add_custom_command(TARGET geometry_wars_retro_evolved_2 POST_BUILD
 
 # Unit tests need no game files and no ReXGlue runtime. They are not part of the default build:
 #   cmake --build <dir> --target gw2_tests
-# and the programs land in <dir>/tests. On Windows tools/test.ps1 builds and runs the same set.
+# and the programs land in <dir>/tests. The maintainers' test.ps1 builds and runs the same set on Windows.
 add_custom_target(gw2_tests)
 function(gw2_add_test name)
-    add_executable(${name} EXCLUDE_FROM_ALL tests/${name}.cpp ${ARGN})
+    add_executable(${name} EXCLUDE_FROM_ALL ${GW2_TESTS_DIR}/${name}.cpp ${ARGN})
     target_include_directories(${name} PRIVATE src)
     target_include_directories(${name} SYSTEM PRIVATE "${GW2_SDK_DIR}/include" "${_trg_patched_dir}/include")
     target_compile_options(${name} PRIVATE -Wall -Wextra)
@@ -424,6 +424,17 @@ function(gw2_add_test name)
     if(NOT WIN32)
         target_link_libraries(${name} PRIVATE Threads::Threads)
     endif()
+# The tests are the maintainers' own and not part of this repository (GW2_TESTS_DIR); a build without them has no test
+# targets.
+# Without GW2_TESTS_DIR: maint/tests in the notes folder, GW2_NOTES or ../private/gw2-dev next to this repository.
+if(NOT GW2_TESTS_DIR)
+    if(DEFINED ENV{GW2_NOTES})
+        set(GW2_TESTS_DIR "$ENV{GW2_NOTES}/maint/tests")
+    else()
+        set(GW2_TESTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../private/gw2-dev/maint/tests")
+    endif()
+endif()
+if(EXISTS "${GW2_TESTS_DIR}/live_tests.cpp")
     add_dependencies(gw2_tests ${name})
 endfunction()
 if(NOT WIN32)
@@ -500,9 +511,9 @@ else()
 endif()
 
 # Tests that need the ReXGlue runtime, not part of the default build: cmake --build <dir> --target <name>
-add_executable(gw2_physical_heap_stress EXCLUDE_FROM_ALL tests/physical_heap_stress.cpp)
+add_executable(gw2_physical_heap_stress EXCLUDE_FROM_ALL ${GW2_TESTS_DIR}/physical_heap_stress.cpp)
 target_link_libraries(gw2_physical_heap_stress PRIVATE rex::runtime)
-add_executable(gw2_restart_state_tests EXCLUDE_FROM_ALL tests/restart_state_tests.cpp src/launcher_cvars.cpp
+add_executable(gw2_restart_state_tests EXCLUDE_FROM_ALL ${GW2_TESTS_DIR}/restart_state_tests.cpp src/launcher_cvars.cpp
     src/launcher_settings.cpp src/launcher_options.cpp src/graphics_adapters.cpp src/graphics_api.cpp src/diagnostics.cpp
     src/system_info.cpp src/game_files.cpp src/stfs.cpp src/crash_report.cpp)
 target_include_directories(gw2_restart_state_tests PRIVATE src)
@@ -512,25 +523,25 @@ target_link_libraries(gw2_restart_state_tests PRIVATE rex::runtime gw2_trg_test_
 if(WIN32)
     target_link_libraries(gw2_restart_state_tests PRIVATE advapi32 bcrypt dxgi)
 endif()
-add_executable(gw2_title_thread_shutdown_tests EXCLUDE_FROM_ALL tests/title_thread_shutdown_tests.cpp)
+add_executable(gw2_title_thread_shutdown_tests EXCLUDE_FROM_ALL ${GW2_TESTS_DIR}/title_thread_shutdown_tests.cpp)
 target_link_libraries(gw2_title_thread_shutdown_tests PRIVATE rex::runtime)
-add_executable(gw2_shutdown_order_tests EXCLUDE_FROM_ALL tests/shutdown_order_tests.cpp)
+add_executable(gw2_shutdown_order_tests EXCLUDE_FROM_ALL ${GW2_TESTS_DIR}/shutdown_order_tests.cpp)
 target_link_libraries(gw2_shutdown_order_tests PRIVATE rex::runtime)
 target_compile_options(gw2_title_thread_shutdown_tests PRIVATE -Wall -Wextra)
 target_compile_options(gw2_shutdown_order_tests PRIVATE -Wall -Wextra)
-add_executable(gw2_active_log_tests EXCLUDE_FROM_ALL tests/active_log_tests.cpp src/active_log.cpp
+add_executable(gw2_active_log_tests EXCLUDE_FROM_ALL ${GW2_TESTS_DIR}/active_log_tests.cpp src/active_log.cpp
     src/log_filter.cpp)
 target_include_directories(gw2_active_log_tests PRIVATE src)
 target_include_directories(gw2_active_log_tests SYSTEM PRIVATE "${GW2_SDK_DIR}/include")
 target_compile_options(gw2_active_log_tests PRIVATE -Wall -Wextra)
 target_link_libraries(gw2_active_log_tests PRIVATE rex::runtime)
-add_executable(gw2_crash_report_tests EXCLUDE_FROM_ALL tests/crash_report_tests.cpp src/crash_report.cpp)
+add_executable(gw2_crash_report_tests EXCLUDE_FROM_ALL ${GW2_TESTS_DIR}/crash_report_tests.cpp src/crash_report.cpp)
 target_include_directories(gw2_crash_report_tests PRIVATE src)
 target_compile_options(gw2_crash_report_tests PRIVATE -Wall -Wextra)
 if(WIN32)
     target_link_libraries(gw2_crash_report_tests PRIVATE shell32)
 endif()
-add_executable(gw2_log_filter_tests EXCLUDE_FROM_ALL tests/log_filter_tests.cpp src/active_log.cpp
+add_executable(gw2_log_filter_tests EXCLUDE_FROM_ALL ${GW2_TESTS_DIR}/log_filter_tests.cpp src/active_log.cpp
     src/crash_report.cpp src/log_filter.cpp src/session_log.cpp)
 target_include_directories(gw2_log_filter_tests PRIVATE src)
 target_include_directories(gw2_log_filter_tests SYSTEM PRIVATE "${GW2_SDK_DIR}/include")
@@ -544,14 +555,14 @@ set(_runtime_tests gw2_physical_heap_stress gw2_restart_state_tests gw2_title_th
     gw2_shutdown_order_tests gw2_active_log_tests gw2_log_filter_tests)
 # The fake librenderdoc.so goes into renderdoc/, out of reach of the runtime's $ORIGIN RUNPATH.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    add_library(gw2_fake_renderdoc SHARED EXCLUDE_FROM_ALL tests/fake_renderdoc.cpp)
+    add_library(gw2_fake_renderdoc SHARED EXCLUDE_FROM_ALL ${GW2_TESTS_DIR}/fake_renderdoc.cpp)
     set_target_properties(gw2_fake_renderdoc PROPERTIES OUTPUT_NAME renderdoc
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/renderdoc")
-    add_executable(gw2_renderdoc_detect_tests EXCLUDE_FROM_ALL tests/renderdoc_detect_tests.cpp)
+    add_executable(gw2_renderdoc_detect_tests EXCLUDE_FROM_ALL ${GW2_TESTS_DIR}/renderdoc_detect_tests.cpp)
     target_link_libraries(gw2_renderdoc_detect_tests PRIVATE rex::runtime rex::renderdoc ${CMAKE_DL_LIBS})
     target_compile_options(gw2_renderdoc_detect_tests PRIVATE -Wall -Wextra)
     add_dependencies(gw2_renderdoc_detect_tests gw2_fake_renderdoc)
-    add_executable(gw2_presenter_pacing_tests EXCLUDE_FROM_ALL tests/presenter_pacing_tests.cpp)
+    add_executable(gw2_presenter_pacing_tests EXCLUDE_FROM_ALL ${GW2_TESTS_DIR}/presenter_pacing_tests.cpp)
     target_link_libraries(gw2_presenter_pacing_tests PRIVATE rex::runtime rex::renderdoc)
     target_compile_options(gw2_presenter_pacing_tests PRIVATE -Wall -Wextra)
     list(APPEND _runtime_tests gw2_renderdoc_detect_tests gw2_presenter_pacing_tests)
@@ -567,3 +578,4 @@ foreach(_runtime_test ${_runtime_tests})
         set_target_properties(${_runtime_test} PROPERTIES BUILD_RPATH "$ORIGIN")
     endif()
 endforeach()
+endif()

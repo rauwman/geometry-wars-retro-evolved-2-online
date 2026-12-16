@@ -6,9 +6,8 @@
 #include <vector>
 
 // The .gw2r replay file (format 1): the inputs of one round, enough to play it again on the same game build.
-// See .dev/gw2-replay-entwurf.md, section 2. The reader treats the file as hostile input: every size is bounded before
-// anything is allocated, and the whole file is protected by a CRC (against damage, not against a forger: the server does
-// not verify the content).
+// The reader treats the file as hostile input: every size is bounded before anything is allocated, and the whole file
+// is protected by a CRC (against damage, not against forgery).
 //
 // Layout, little endian. Header (not compressed):
 //   "GW2R", format u16, flags u16, game_build u32, mode u8, pad_count u8, reserved u16 (0), seed u32, steps u32,

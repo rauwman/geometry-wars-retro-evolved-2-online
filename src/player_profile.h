@@ -9,7 +9,7 @@
 #include "online_client.h"
 
 // The player card (A on a leaderboard row): what the server says about a player, and what the card does with the
-// controller. Nothing here touches the runtime, so tests\player_profile_tests.cpp covers all of it.
+// controller. Nothing here touches the runtime, so the maintainers' tests cover all of it.
 namespace gw2::online {
 
 constexpr int kProfileModes = 6;  // views 0 Deadline, 1 Evolved, 2 Sequence, 3 Waves, 4 Pacifism, 5 King

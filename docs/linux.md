@@ -150,9 +150,7 @@ see [rexglue-runtime-patch.md](rexglue-runtime-patch.md)), builds the small comp
 (`tools/build-game-compiler.sh`, once; see [minimal-native-build.md](minimal-native-build.md#the-game-code)), then
 configures and builds the matching preset. A plain
 `cmake --preset linux-amd64-release` and `cmake --build --preset linux-amd64-release` checks the same thing and stops
-before compiling the program, with the command to run, when the SDK does not match. The unit tests build with
-`cmake --build --preset linux-amd64-release --target gw2_tests` into `out/build/<preset>/tests`; they need no game
-files and no graphics.
+before compiling the program, with the command to run, when the SDK does not match.
 
 ## Building the AppImage
 

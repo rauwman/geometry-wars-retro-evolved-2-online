@@ -179,7 +179,6 @@ Both packaging scripts are local only: they build and write files under `dist/`,
 
 How the launcher, settings and installer work is described in [docs/launcher.md](launcher.md). The other technical notes:
 
-- [Package analysis](package-analysis.md)
 - [Minimal native build](minimal-native-build.md)
 - [First boot](first-boot.md)
 - [Offline profile and save](offline-profile.md)

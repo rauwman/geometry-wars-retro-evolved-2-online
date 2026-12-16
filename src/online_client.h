@@ -14,7 +14,7 @@
 #include <vector>
 
 // The friends leaderboard: a small HTTPS API (see the server's README). Nothing here touches the runtime, so the
-// whole file is covered by tests\online_tests.cpp with a fake transport.
+// whole file is testable with a fake transport.
 namespace gw2::online {
 
 constexpr size_t kMaxNameLength = 15;  // the game's gamertag buffer is 16 bytes including the terminator

@@ -95,13 +95,3 @@ folder. Deleting the old program folder deletes `user_data` with it.
 `user_data` must never be in a release. `tools\package-release.ps1` and `tools\package-linux.sh` reject `user_data`,
 `user_data.migrating`, `cache`, `logs`, `584108FF`, `settings.toml`, game files and save or log file types in the
 staged files, and a fresh download has no `user_data` folder.
-
-## Tests
-
-`tests\user_data_tests.cpp` (run by `tools\test.ps1`) covers choosing the root, the move by rename and by copy, the
-collision and empty-folder rules, failures at each step, the fallback and the `--user_data_root` precedence, using
-temporary folders only. `launcher_settings_tests.cpp` checks that the settings file and the launcher window placement
-are written below whichever root is chosen, and `live_tests.cpp` does the same for the scores file. The last step of
-`tools\test.ps1` runs `package-release.ps1 -VerifyOnly` on scratch folders and checks that a fresh extraction passes
-and that `user_data`, its profile, scores, achievements and settings, `cache`, `user_data.migrating`, logs and game
-files are refused.

@@ -16,7 +16,7 @@
 #include "live_stats.h"
 #include "online_client.h"
 
-// The friends' boards as the game shows them. Nothing here touches the runtime, so tests\online_board_tests.cpp covers
+// The friends' boards as the game shows them. Nothing here touches the runtime, so the maintainers' tests cover
 // all of it with a fake transport.
 namespace gw2::online {
 
