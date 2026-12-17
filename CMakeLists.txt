@@ -437,12 +437,12 @@ add_custom_command(TARGET geometry_wars_retro_evolved_2 POST_BUILD
 
 # The tests are the maintainers' own and not part of this repository (GW2_TESTS_DIR); a build without them has no test
 # targets.
-# Without GW2_TESTS_DIR: maint/tests in the notes folder, GW2_NOTES or ../private/gw2-dev next to this repository.
+# Without GW2_TESTS_DIR: maint/tests in the notes folder, GW2_NOTES or ../gw2-dev next to this repository.
 if(NOT GW2_TESTS_DIR)
     if(DEFINED ENV{GW2_NOTES})
         set(GW2_TESTS_DIR "$ENV{GW2_NOTES}/maint/tests")
     else()
-        set(GW2_TESTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../private/gw2-dev/maint/tests")
+        set(GW2_TESTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../gw2-dev/maint/tests")
     endif()
 endif()
 if(EXISTS "${GW2_TESTS_DIR}/live_tests.cpp")
