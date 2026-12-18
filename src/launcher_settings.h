@@ -49,7 +49,8 @@ inline constexpr bool kHdrDefault = false;
 inline constexpr char kHdrPaperWhiteKey[] = "hdr_paper_white_nits";
 inline constexpr char kHdrPaperWhiteAuto[] = "0";
 inline constexpr char kHdrPeakKey[] = "hdr_peak_nits";
-inline constexpr char kHdrPeakAuto[] = "0";
+// A fixed value for every display: what Windows reports as the display's peak can be far below what it can show.
+inline constexpr char kHdrPeakDefault[] = "1000";
 inline constexpr char kHdrHighlightStrengthKey[] = "hdr_highlight_strength";
 inline constexpr char kHdrHighlightStrengthDefault[] = "1.0";
 inline constexpr char kHdrHighlightSaturationKey[] = "hdr_highlight_saturation";
@@ -128,6 +129,9 @@ class CvarAccess {
 // Sets the Xenos native_2x_msaa from the Multisampling choice. The render target caches read it once, when the
 // runtime is set up.
 void ApplyMultisampling(CvarAccess& cvars);
+
+// 0 was the former default, the display's reported peak. It now means the default peak.
+void ApplyHdrPeakDefault(CvarAccess& cvars);
 
 // Makes the D3D12 render target path the host one when Internal render resolution is below 100% and no path is
 // configured. Only the D3D12 build registers the path. Returns whether it changed the path.

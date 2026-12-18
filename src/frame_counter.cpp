@@ -29,7 +29,10 @@ class FrameCounterOverlay final : public rex::ui::ImGuiDialog {
     if (!FrameCounterVisible(REXCVAR_GET(gw2_show_frame_counter), stats)) {
       return;
     }
-    const std::string text = FrameCounterText(stats);
+    // The swapchain format is fixed when the presenter first reads hdr_output, so the first value stays: a later change
+    // of the setting waits for a restart and must not show HDR while the picture is still SDR.
+    static const bool hdr = rex::cvar::GetFlagByName("hdr_output") == "true";
+    const std::string text = FrameCounterText(stats, hdr);
     ImFont* font = ImGui::GetFont();
     const float size = ImGui::GetFontSize();
     const ImVec2 text_size = font->CalcTextSizeA(size, FLT_MAX, 0, text.c_str());

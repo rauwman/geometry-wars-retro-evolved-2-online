@@ -107,6 +107,7 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
       REXLOG_INFO("{}", message.text);
     }
     gw2::LoadPlayerSettings(gw2::LauncherSettingsPath(user_data_root()));
+    gw2::ApplyHdrPeakDefault(cvars_);
     gw2::ApplyDetailedLogging();
     gw2::InstallSessionLogCleanup();
     gw2::RemoveDiscardedSessionLogs();
@@ -159,6 +160,21 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
     const gw2::WindowPlacement saved = gw2::ReadPlacement(*settings_);
     rex::cvar::SetFlagByName(gw2::kFullscreenKey, saved.fullscreen ? "true" : "false");
     gw2::InstallPreShowPlacement(gw2::PlanPreShow(saved, gw2::WorkAreas()), saved);
+    KeepLauncherInSdr();
+  }
+
+  // The HDR choice is for the game only. The presenter reads hdr_output once and builds the swap chain for it, and
+  // the launcher shares that window, so with HDR on the launcher itself would be shown in HDR. The launcher starts
+  // with HDR off; the setting stays chosen in the launcher (read before this), and PLAY then sees a changed
+  // restart-only cvar and restarts the game once with the saved HDR (the new process skips the launcher).
+  void KeepLauncherInSdr() {
+    if (rex::cvar::GetFlagByName(gw2::kHdrKey) != "true") {
+      return;
+    }
+    rex::cvar::SetFlagByName(gw2::kHdrKey, "false");
+    rex::cvar::ClearPendingRestartFlags();
+    hdr_held_back_ = true;
+    REXLOG_INFO("HDR output is held back while the launcher is open; the game restarts with it on Play");
   }
 
   void OnCreateDialogs(rex::ui::ImGuiDrawer* drawer) override {
@@ -201,6 +217,12 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
     const bool game_ready = GameReady(defaults.game_data_root, defaults.user_data_root);
     const bool show = gw2::LauncherWanted(game_ready, gw2::ShowLauncherSetting(*settings_), gw2::ShiftHeld(),
                                           gw2::TakeSkipLauncher());
+    if (hdr_held_back_ && (!show || !imgui_drawer())) {
+      // The launcher turned out not to open (for example Shift was released): the game must not run without HDR.
+      if (RestartInNewWindow()) {
+        return std::nullopt;
+      }
+    }
     if (!show || !imgui_drawer()) {
       return defaults;
     }
@@ -539,4 +561,5 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
   std::unique_ptr<gw2::GameSettings> settings_;
   bool show_launcher_after_runtime_ = false;
   bool launcher_open_ = false;
+  bool hdr_held_back_ = false;
 };

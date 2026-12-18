@@ -158,9 +158,10 @@ std::vector<SettingChoice> HdrPaperWhiteChoices() {
 }
 
 std::vector<SettingChoice> HdrPeakChoices() {
-  std::vector<SettingChoice> choices{{kHdrPeakAuto, "Display's peak (Recommended)"}};
+  std::vector<SettingChoice> choices;
   for (const int nits : {400, 600, 800, 1000, 1500, 2000, 4000}) {
-    choices.push_back({std::to_string(nits), std::to_string(nits) + " nits"});
+    const std::string value = std::to_string(nits);
+    choices.push_back({value, value + (value == kHdrPeakDefault ? " nits (Recommended)" : " nits")});
   }
   return choices;
 }

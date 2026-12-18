@@ -262,6 +262,12 @@ void GameSettings::Set(std::string_view key, std::string value) {
   pending_[std::string(key)] = std::move(value);
 }
 
+void ApplyHdrPeakDefault(CvarAccess& cvars) {
+  if (cvars.IsRegistered(kHdrPeakKey) && std::strtod(cvars.Value(kHdrPeakKey).c_str(), nullptr) <= 0.0) {
+    cvars.Assign(kHdrPeakKey, kHdrPeakDefault);
+  }
+}
+
 void ApplyPlayerNames(CvarAccess& cvars) {
   for (const PlayerNameSetting& player : kPlayerNames) {
     if (!cvars.IsRegistered(player.sdk_key)) {

@@ -168,7 +168,7 @@ std::vector<Page> BuildPages(const GameSettings& settings) {
   hdr.rows.push_back(ChoiceRow("HDR paper white", "Brightness of the game's normal white and of the overlays.",
                                kHdrPaperWhiteKey, kHdrPaperWhiteAuto, HdrPaperWhiteChoices()));
   hdr.rows.push_back(
-      ChoiceRow("HDR peak brightness", "The brightest the highlights go.", kHdrPeakKey, kHdrPeakAuto, HdrPeakChoices()));
+      ChoiceRow("HDR peak brightness", "The brightest the highlights go.", kHdrPeakKey, kHdrPeakDefault, HdrPeakChoices()));
   hdr.rows.push_back(ChoiceRow("HDR highlight strength", "How far above white the brightest highlights push.",
                                kHdrHighlightStrengthKey, kHdrHighlightStrengthDefault, HdrStrengthChoices()));
   hdr.rows.push_back(ChoiceRow("HDR highlight saturation", "Color strength of the brightest highlights.",

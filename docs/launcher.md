@@ -106,7 +106,7 @@ When rendering falls below 60, the update uses the same `GameDeltaClock` policy 
 | Smooth glow (Windows, and Linux with the native renderer) | Off (Original), On (default On) | `float_resolve_copies` |
 | HDR | Off, On (default Off) | `hdr_output` |
 | HDR paper white | Windows SDR brightness (Windows) or Automatic (Linux, 200 nits) (default), 100-400 nits | `hdr_paper_white_nits` (`0` is automatic) |
-| HDR peak brightness (Windows) | Display's peak (default), 400-4000 nits | `hdr_peak_nits` (`0` is automatic) |
+| HDR peak brightness (Windows) | 400-4000 nits, default 1000 | `hdr_peak_nits` (`0` means the default) |
 
 Graphics card lists the hardware GPUs that can create a Direct3D 12 device, by their DXGI names; software adapters are left out, and two GPUs with the same name get their index added. The first detected GPU is the default, also for settings files without the key and for the retired `auto`. The chosen GPU passes its `EnumAdapters1` index as `d3d12_adapter`; a saved GPU that is no longer present falls back to the first one, and the resolved index is written back to the setting. The device is created before the launcher shows, so a change restarts the game once when you press PLAY, like a window change. The log shows `Graphics card: <name> (adapter N)`. With Vulkan, the same card is found among the Vulkan devices by its LUID and passed as `vulkan_device`. Linux has no such row: Vulkan keeps its automatic discrete-GPU preference (0026).
 

@@ -844,8 +844,8 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
               "the game without HDR, set by the SDR content brightness slider in Windows' HDR settings.",
               kHdrPaperWhiteKey, kHdrPaperWhiteAuto, ToTrgOptions(HdrPaperWhiteChoices()));
     ui.Choice("HDR peak brightness",
-              "The brightest the highlights go in HDR. Display's peak uses what the display reports to Windows.",
-              kHdrPeakKey, kHdrPeakAuto, ToTrgOptions(HdrPeakChoices()));
+              "The brightest the highlights go in HDR. Higher values can be chosen for displays that reach them.",
+              kHdrPeakKey, kHdrPeakDefault, ToTrgOptions(HdrPeakChoices()));
 #else
     ui.Choice("HDR",
               "Outputs HDR, where the neon light the game adds up goes brighter than white. Needs an HDR display in "
