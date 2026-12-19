@@ -17,18 +17,18 @@
   "approach": "Static recompilation of the Xbox 360 XBLA version to native PC code using ReXGlue",
   "maintainers": [
     {
-      "name": "saulob",
-      "link": "https://github.com/saulob"
+      "name": "rauwman",
+      "link": "https://github.com/rauwman"
     }
   ],
   "links": [
     {
       "label": "Latest release",
-      "url": "https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled/releases/latest"
+      "url": "https://github.com/rauwman/geometry-wars-retro-evolved-2-online/releases/latest"
     },
     {
-      "label": "Reddit announcement",
-      "url": "https://www.reddit.com/r/recomps/comments/1x3kv7a/geometry_wars_retro_evolved_2_recompiled_for_pc/"
+      "label": "Original PC port by saulob",
+      "url": "https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled"
     }
   ],
   "tags": [
