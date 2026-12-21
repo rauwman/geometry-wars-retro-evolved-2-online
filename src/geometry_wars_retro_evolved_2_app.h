@@ -35,6 +35,7 @@
 #include "live_fix.h"
 #include "profile_name.h"
 #include "account_data.h"
+#include "account_sync.h"
 #include "save_restore.h"
 #include "replay_round.h"
 #include "profile_sync.h"
@@ -279,7 +280,9 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
                        .window_handle = [this] { return window() ? window()->GetNativeWindowHandle() : nullptr; },
                        .window_fullscreen = [this] { return window() && window()->IsFullscreen(); },
                        .set_window_fullscreen = [this](bool on) { if (window()) window()->SetFullscreen(on); },
-                       .restore_save = [this](const std::map<uint32_t, int64_t>& scores) { return RestoreSave(scores); },
+                       .account_saves = {.open = [this] { return OpenAccountSave(); },
+                                         .add = [this](const gw2::AccountDownload& save) { return AddToSave(save); },
+                                         .restore = [this](const gw2::AccountDownload& save) { return RestoreSave(save); }},
                        .window = window()});
   }
 
@@ -385,8 +388,21 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
     if (const std::string account = ActiveAccount(); !account.empty() && runtime() && runtime()->kernel_state()) {
       replay_dir = gw2::AccountReplayDir(LiveDir(runtime()->kernel_state()), account);
     }
-    gw2::live::ConfigureOnline({settings_->Get(gw2::kOnlineUrlKey, gw2::kDefaultOnlineUrl), settings_->Get(gw2::kOnlineTokenKey),
-                                settings_->Get(gw2::kOnlineNameKey), replay_dir});
+    gw2::live::OnlineParams online{settings_->Get(gw2::kOnlineUrlKey, gw2::kDefaultOnlineUrl),
+                                   settings_->Get(gw2::kOnlineTokenKey), settings_->Get(gw2::kOnlineNameKey), replay_dir};
+    if (!replay_dir.empty()) {
+      CatchUpWithServer(online);
+      const auto live_dir = LiveDir(runtime()->kernel_state());
+      const std::string account = ActiveAccount();
+      online.progress = [profile = ProfileFile(live_dir, account), manager = &achievements()] {
+        return ReadProgress(profile, *manager);
+      };
+      online.progress_merged = [cache = ProgressFile(live_dir, account)](const gw2::AccountProgress& merged) {
+        gw2::WriteProgressFile(cache, merged);
+      };
+      achievements().RegisterUnlockCallback([](const rex::system::AchievementEvent&) { gw2::live::ProgressChanged(); });
+    }
+    gw2::live::ConfigureOnline(online);
     ShowOnlineNameInGame();
     InstallOptionsMenu();
     ReXApp::LaunchModule();
@@ -413,6 +429,7 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
     prepared_account_ = account;
     const auto live_dir = LiveDir(kernel);
     const auto claim = gw2::ClaimInstallationData(live_dir, live_dir.parent_path() / "profile", account);
+    first_account_ = claim.first_account;
     if (claim.took_over_now) {
       REXLOG_INFO("Online: \"{}\" is the first account here and took over the existing scores and progress ({} progress file(s))",
                   account, claim.progress_files);
@@ -427,6 +444,122 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
     const std::string account = ActiveAccount();
     gw2::replay::ConfigureSave(account.empty() ? std::filesystem::path()
                                                : gw2::AccountReplayDir(LiveDir(kernel), account));
+    UseAccountAchievements(kernel);
+  }
+
+  // Achievements belong to the account like the scores. The runtime loaded the installation's own file, which stays the
+  // one for playing without an account.
+  void UseAccountAchievements(rex::system::KernelState* kernel) {
+    char name[16];
+    std::snprintf(name, sizeof(name), "%08X.toml", kernel->title_id());
+    const auto shared = std::filesystem::absolute(user_data_root()) / "achievements" / name;
+    const std::string account = ActiveAccount();
+    std::filesystem::path file = shared;
+    if (!account.empty()) {
+      file = LiveDir(kernel) / "accounts" / account / "achievements.toml";
+      if (gw2::PrepareAccountAchievements(file, shared, first_account_).empty()) {
+        REXLOG_WARN("Online: the achievements of \"{}\" could not be stored in {}", account, gw2::Utf8(file));
+      }
+    }
+    if (file == achievements_file_ || (achievements_file_.empty() && account.empty())) return;
+    achievements_file_ = file;
+    achievements().SetUnlockSavePath(file);
+    achievements().LoadUnlockState();
+  }
+
+  static std::filesystem::path ProfileFile(const std::filesystem::path& live_dir, const std::string& account) {
+    return live_dir.parent_path() / "profile" / account / "63E83FFF";
+  }
+  static std::filesystem::path ProgressFile(const std::filesystem::path& live_dir, const std::string& account) {
+    return live_dir / "accounts" / account / "progress.json";
+  }
+
+  // The account's progress on this PC. Also called on the upload thread while the game runs.
+  static gw2::AccountProgress ReadProgress(const std::filesystem::path& profile_file,
+                                           const rex::system::AchievementManager& manager) {
+    gw2::AccountProgress progress;
+    if (const auto profile = gw2::ReadGameProfile(profile_file)) progress = gw2::ProgressOf(*profile);
+    for (const auto& info : manager.ListAchievements()) {
+      if (!manager.IsUnlocked(info.id)) continue;
+      progress.achievements[info.id] = std::max<uint64_t>(gw2::UnixFromFileTime(manager.GetUnlockTime(info.id)), 1);
+    }
+    return progress;
+  }
+
+  std::optional<gw2::AccountSaves::Local> OpenAccountSave() {
+    auto* kernel = runtime() ? runtime()->kernel_state() : nullptr;
+    if (!kernel) return std::nullopt;
+    UseAccountSaves(kernel);
+    const std::string account = ActiveAccount();
+    if (account.empty()) return std::nullopt;
+    const auto live_dir = LiveDir(kernel);
+    return gw2::AccountSaves::Local{ReadProgress(ProfileFile(live_dir, account), achievements()),
+                                    !gw2::ReadProgressFile(ProgressFile(live_dir, account)).has_value()};
+  }
+
+  void AddAchievements(const gw2::AccountProgress& save) {
+    gw2::AccountProgress mine = ReadProgress({}, achievements());
+    if (!gw2::MergeProgress(mine, {.achievements = save.achievements})) return;
+    if (!gw2::WriteAchievements(achievements_file_, mine.achievements)) {
+      REXLOG_WARN("Online: the achievements could not be written to {}", gw2::Utf8(achievements_file_));
+      return;
+    }
+    achievements().SetUnlockSavePath(achievements_file_);
+    achievements().LoadUnlockState();
+  }
+
+  // Adds what the server knows and this PC does not. Before the game starts, because it reads its profile then.
+  bool AddToSave(const gw2::AccountDownload& save) {
+    auto* kernel = runtime() ? runtime()->kernel_state() : nullptr;
+    const auto* profile = kernel ? kernel->user_profile() : nullptr;
+    const std::string account = ActiveAccount();
+    if (!profile || account.empty()) return false;
+    const auto live_dir = LiveDir(kernel);
+    gw2::GameProfile from_scores = gw2::DefaultGameProfile();
+    gw2::UnlockFromScores(from_scores, save.scores);
+    gw2::AccountProgress all = gw2::ProgressOf(from_scores);
+    gw2::MergeProgress(all, save.progress);
+    if (!gw2::AddProgressToFile(ProfileFile(live_dir, account), all)) {
+      REXLOG_WARN("Online: the server's progress of \"{}\" could not be added to the save", account);
+      return false;
+    }
+    AddAchievements(save.progress);
+    if (!save.scores.empty()) {
+      const auto file = gw2::AccountStatsFile(live_dir, account);
+      gw2::LocalStats stats(file);
+      stats.Load();
+      for (const auto& [view, score] : save.scores) stats.Record(profile->xuid(), view, score);
+      gw2::live::ReloadStats(file);
+    }
+    if (save.complete) gw2::WriteProgressFile(ProgressFile(live_dir, account), save.progress);
+    return true;
+  }
+
+  // Right before the game starts: adds the server's last answer, which may hold what another device sent. An account
+  // that never got one on this PC (signed in before the game files were there, or the launcher was skipped) asks now,
+  // with a short wait; without a connection the game starts with what is here.
+  void CatchUpWithServer(const gw2::live::OnlineParams& online) {
+    const auto local = OpenAccountSave();
+    if (!local) return;
+    if (!local->first_time) {
+      const auto known = gw2::ReadProgressFile(ProgressFile(LiveDir(runtime()->kernel_state()), ActiveAccount()));
+      if (known) AddToSave({.progress = *known});
+      return;
+    }
+    const std::string url = gw2::online::NormalizeBaseUrl(online.url);
+    if (url.empty()) return;
+    struct ShortWait final : gw2::online::HttpTransport {
+      std::unique_ptr<gw2::online::HttpTransport> inner = gw2::online::MakeSystemTransport();
+      gw2::online::HttpResponse Send(const gw2::online::HttpRequest& request) override {
+        gw2::online::HttpRequest quick = request;
+        quick.timeout_ms = 3000;
+        return inner->Send(quick);
+      }
+    } transport;
+    const auto save = gw2::DownloadAccount(transport, url, online.token, local->progress, true);
+    if (save.complete || save.boards) AddToSave(save);
+    REXLOG_INFO("Online: first start of this account here, the server's save was {}",
+                save.complete ? "added" : save.boards ? "rebuilt from the scores" : "not reached (" + save.message + ")");
   }
 
   std::filesystem::path StatsFileForAccount(rex::system::KernelState* kernel) const {
@@ -437,7 +570,7 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
 
   // "Restore from server" on the launcher's Online page. The game has not started yet, so it reads the restored
   // profile; the stats are already loaded and are read again.
-  bool RestoreSave(const std::map<uint32_t, int64_t>& scores) {
+  bool RestoreSave(const gw2::AccountDownload& save) {
     auto* kernel = runtime() ? runtime()->kernel_state() : nullptr;
     const auto* profile = kernel ? kernel->user_profile() : nullptr;
     const std::string account = ActiveAccount();
@@ -447,16 +580,21 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
     // An account that signed in just now takes over the installation's data first, so that is not lost either.
     gw2::ClaimInstallationData(live_dir, profile_root, account);
     const auto stats = gw2::AccountStatsFile(live_dir, account);
-    if (!gw2::RestoreSave({stats, profile_root / account / "63E83FFF", stats.parent_path()}, profile->xuid(), scores)) {
+    if (!gw2::RestoreSave({stats, ProfileFile(live_dir, account), stats.parent_path()}, profile->xuid(), save.scores,
+                          save.progress)) {
       REXLOG_WARN("Online: the save of \"{}\" could not be restored from the server", account);
       return false;
     }
+    AddAchievements(save.progress);
+    if (save.complete) gw2::WriteProgressFile(ProgressFile(live_dir, account), save.progress);
     gw2::live::ReloadStats(stats);
-    REXLOG_INFO("Online: restored {} score(s) of \"{}\" from the server", scores.size(), account);
+    REXLOG_INFO("Online: restored {} score(s) of \"{}\" from the server", save.scores.size(), account);
     return true;
   }
 
   std::string prepared_account_;
+  bool first_account_ = false;  // prepared_account_ took over what the installation had
+  std::filesystem::path achievements_file_;  // empty: the runtime's own
 
   // The game shows the profile's name under the menus. The profile is the runtime's fixed "User"; with an online
   // account its name becomes the online name.

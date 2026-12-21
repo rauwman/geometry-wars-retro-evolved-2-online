@@ -194,6 +194,43 @@ void ReloadStats(const std::filesystem::path& file) {
   }
 }
 
+void ProgressChanged() {
+  Services* services = Active();
+  if (online::OnlineClient* client = services ? services->client.load(std::memory_order_acquire) : nullptr) {
+    client->ExtraChanged();
+  }
+}
+
+// Sends the account's progress when it differs from what was sent last, so a pass without news costs no request.
+static online::ExtraUpload ProgressUpload(const OnlineParams& params, online::OnlineClient::Log log) {
+  if (!params.progress) return {};
+  return [read = params.progress, merged = params.progress_merged, log = std::move(log),
+          sent = std::optional<AccountProgress>()](online::HttpTransport& transport, const online::ClientConfig& config,
+                                                   std::string* why) mutable {
+    const AccountProgress mine = read();
+    if (sent && *sent == mine) return online::UploadResult::kOk;
+    const online::ProgressResult result = online::SyncProgress(transport, config.url, config.token, mine);
+    if (why) *why = result.message;
+    switch (result.error) {
+      case online::AccountError::kNone:
+        log("Progress and " + std::to_string(mine.achievements.size()) + " achievement(s) are on the server");
+        if (merged) merged(result.progress);
+        break;
+      case online::AccountError::kUnreachable:
+      case online::AccountError::kRateLimited:
+      case online::AccountError::kServer:
+        return online::UploadResult::kRetry;
+      case online::AccountError::kBadToken:
+        return online::UploadResult::kRejected;
+      default:
+        log("The server did not take the progress (" + result.message + ")");
+        break;
+    }
+    sent = mine;
+    return online::UploadResult::kOk;
+  };
+}
+
 void ConfigureOnline(const OnlineParams& params) {
   Services* services = Active();
   if (!services) return;
@@ -219,7 +256,7 @@ void ConfigureOnline(const OnlineParams& params) {
   }
   auto* client = new online::OnlineClient(
       {url, params.token}, online::MakeSystemTransport(), [services, xuid] { return services->clean.BestAll(xuid); }, log,
-      {}, [cache] { cache->Refresh(); }, std::move(replay_hooks));
+      {}, [cache] { cache->Refresh(); }, std::move(replay_hooks), ProgressUpload(params, log));
   services->cache.store(cache, std::memory_order_release);
   services->source.store(remote, std::memory_order_release);
   services->client.store(client, std::memory_order_release);
@@ -380,6 +417,18 @@ REX_HOOK_RAW(sub_820E8A20) {
     ctx.r4.u64 = 0;
   }
   __imp__sub_820E8A20(ctx, base);
+  if (!gw2::replay::WritesBlocked()) gw2::live::ProgressChanged();
+}
+
+// XUserWriteAchievements(count, achievements, overlapped). A playback must not unlock anything: the run may be somebody
+// else's.
+REX_EXTERN(__imp__sub_820954A0);
+REX_HOOK_RAW(sub_820954A0) {
+  if (gw2::replay::WritesBlocked()) {
+    REXLOG_INFO("Replay: {} achievement(s) not unlocked by a playback", ctx.r3.u32);
+    ctx.r3.u64 = 0;
+  }
+  __imp__sub_820954A0(ctx, base);
 }
 
 // XUserCreateStatsEnumeratorByRank / ByXuid: ReXGlue only stubs the underlying call.

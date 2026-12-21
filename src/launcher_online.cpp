@@ -422,19 +422,45 @@ void OnlinePage::StartRestoreSave() {
   outcome->url = ServerUrl();
   const std::string token = settings_.Get(kOnlineTokenKey);
   message_.clear();
-  const bool started = task_.Start("Restore from server", [outcome, token](trg::Task&) {
+  const auto local = saves_.open();
+  if (!local) return;
+  const bool started = task_.Start("Restore from server", [outcome, token, mine = local->progress](trg::Task&) {
     const auto transport = online::MakeSystemTransport();
-    const online::FetchResult result = online::FetchBoards(*transport, outcome->url, token, {});
-    outcome->fetched = result.kind == online::FetchKind::kUpdated && result.snapshot != nullptr;
-    outcome->message = result.message;
-    if (outcome->fetched) {
-      for (const auto& [view, board] : result.snapshot->views) {
-        if (board.mine && board.mine->score > 0) outcome->scores[view] = board.mine->score;
-      }
-    }
+    outcome->download = DownloadAccount(*transport, outcome->url, token, mine, true);
     return std::string();
   });
   if (started) outcome_ = std::move(outcome);
+}
+
+// Opens the save of the account that is signed in now and adds what the server knows about it. Once per account: while
+// the game runs, the upload keeps the server up to date.
+void OnlinePage::SyncSaves() {
+  std::string error;
+  if (sync_task_.Finish(&error) != trg::Task::State::kIdle) {
+    const std::shared_ptr<Sync> sync = std::move(syncing_);
+    if (sync && sync->token == settings_.Get(kOnlineTokenKey)) {
+      if (sync->download.complete || sync->download.boards) {
+        saves_.add(sync->download);
+        if (saves_changed_) saves_changed_();
+      }
+    }
+  }
+  if (!saves_.open || !saves_.add || sync_task_.running()) return;
+  const std::string token = settings_.Get(kOnlineTokenKey);
+  if (saves_token_ == token) return;
+  saves_token_ = token;
+  const auto local = saves_.open();
+  if (saves_changed_) saves_changed_();
+  const std::string url = ServerUrl();
+  if (!local || url.empty()) return;
+  auto sync = std::make_shared<Sync>();
+  sync->token = token;
+  const bool started = sync_task_.Start("Loading your save...", [sync, url, local = *local](trg::Task&) {
+    const auto transport = online::MakeSystemTransport();
+    sync->download = DownloadAccount(*transport, url, sync->token, local.progress, local.first_time);
+    return std::string();
+  });
+  if (started) syncing_ = std::move(sync);
 }
 
 void OnlinePage::StartBoards() {
@@ -482,6 +508,7 @@ void OnlinePage::SignOut() {
 }
 
 void OnlinePage::Poll() {
+  SyncSaves();
   std::string error;
   if (board_task_.Finish(&error) != trg::Task::State::kIdle) {
     const std::shared_ptr<Loaded> loaded = std::move(loading_);
@@ -520,11 +547,12 @@ void OnlinePage::Poll() {
 
   switch (outcome->kind) {
     case Kind::kRestoreSave:
-      if (!outcome->fetched) {
-        Say(outcome->message.empty() ? "Could not reach the server." : outcome->message, false);
-      } else if (outcome->scores.empty()) {
+      if (!outcome->download.boards) {
+        Say(outcome->download.message.empty() ? "Could not reach the server." : outcome->download.message, false);
+      } else if (outcome->download.scores.empty() && outcome->download.progress == AccountProgress{}) {
         Say("The server has no scores for this account.", false);
-      } else if (restore_save_ && restore_save_(outcome->scores)) {
+      } else if (saves_.restore && saves_.restore(outcome->download)) {
+        if (saves_changed_) saves_changed_();
         Say("Restored. The old files are saved as backup.", true);
       } else {
         Say("Could not save the settings.", false);
@@ -543,7 +571,7 @@ void OnlinePage::Poll() {
       // The address is not saved: it comes with the game unless the player settings name another one.
       if (settings_.SaveNow({{kOnlineNameKey, outcome->account.name}, {kOnlineTokenKey, outcome->account.token}})) {
         CopyInto(name_, sizeof name_, outcome->account.name);
-        Say("Welcome, " + outcome->account.name + "! Your scores now go to the leaderboard.", true);
+        Say("Welcome, " + outcome->account.name + "! Copy your account key on the Account tab and keep it safe: it is the only way to get this name back.", true);
         REXLOG_INFO("Online: created the name \"{}\"", outcome->account.name);
       } else {
         Say("The name was created but could not be saved here. Check that the data folder is writable.", false);
@@ -1024,10 +1052,10 @@ void OnlinePage::DrawAccount(trg::Ui& ui, const std::string& account_name, bool 
                                                           : "Could not use the clipboard.",
         true);
   }
-  if (restore_save_) {
+  if (saves_.restore) {
     ImGui::BeginDisabled(busy);
-    if (ui.ConfirmRow("Restore from server", "Brings back your scores and unlocked modes.", "Restore from server",
-                      "Replace the saved scores on this PC with the ones\nfrom the server? A backup is kept.",
+    if (ui.ConfirmRow("Restore from server", "Brings back your scores, unlocked modes and achievements.", "Restore from server",
+                      "Replace the saved scores on this PC with the ones\nfrom the server? Modes and achievements are\nonly added. A backup is kept.",
                       "Restore")) {
       StartRestoreSave();
     }
@@ -1043,7 +1071,7 @@ void OnlinePage::DrawAccount(trg::Ui& ui, const std::string& account_name, bool 
   }
   ImGui::BeginDisabled(busy);
   if (ui.ConfirmRow("Delete account",
-                    "Removes your name, scores and friendships from the server for good. Scores on this PC stay.",
+                    "Removes your name, scores, achievements and friendships from the server for good. Scores on this PC stay.",
                     "Delete account", "Delete your online account for good?")) {
     StartDelete();
   }

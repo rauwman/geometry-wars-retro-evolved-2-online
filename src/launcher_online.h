@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 
+#include "account_sync.h"
 #include "online_board.h"
 #include "online_client.h"
 #include "player_profile.h"
@@ -24,12 +25,15 @@ class OnlinePage {
  public:
   explicit OnlinePage(GameSettings& settings) : settings_(settings) {}
 
-  using RestoreSave = std::function<bool(const std::map<uint32_t, int64_t>&)>;
-  // Without it the page does not offer "Restore from server".
-  void SetRestoreSave(RestoreSave restore) { restore_save_ = std::move(restore); }
+  // Without them the page does not offer "Restore from server". `changed` runs after another account's save was opened
+  // or something was added to it.
+  void SetAccountSaves(AccountSaves saves, std::function<void()> changed) {
+    saves_ = std::move(saves);
+    saves_changed_ = std::move(changed);
+  }
 
   void Draw(trg::Ui& ui);
-  // Once per frame, whichever page is open, so a finished call is applied.
+  // Once per frame, whichever page is open, so a finished call is applied and a new account's save is opened.
   void Poll();
 
  private:
@@ -46,7 +50,7 @@ class OnlinePage {
     kSetEmail,
     kSetPassword,
     kRemoveEmail,
-    kRestoreSave,  // fetch the own scores and write them into the save
+    kRestoreSave,  // fetch the server's copy and write it into the save
   };
 
   struct Outcome {
@@ -61,8 +65,7 @@ class OnlinePage {
     online::FriendAction action = online::FriendAction::kAccept;
     std::string xuid;  // the player an answer was about
     bool friends_now = false;
-    bool fetched = false;               // kRestoreSave: the server answered with its boards
-    std::map<uint32_t, int64_t> scores;  // kRestoreSave: the own best per view
+    AccountDownload download;  // kRestoreSave
   };
 
   // What the card and the leaderboard tab show. Loaded on its own task, so a reload never greys out the buttons.
@@ -90,6 +93,7 @@ class OnlinePage {
   void ForgetLogin();
   void FinishSignIn(const Outcome& outcome);
   void StartRestoreSave();
+  void SyncSaves();
   void SignOut();
   // `email`: shown in the e-mail section of the Account tab, which may be scrolled away from the top.
   void Say(std::string text, bool good, bool email = false);
@@ -106,7 +110,15 @@ class OnlinePage {
   void DrawMessage();
 
   GameSettings& settings_;
-  RestoreSave restore_save_;
+  AccountSaves saves_;
+  std::function<void()> saves_changed_;
+  std::optional<std::string> saves_token_;  // the account whose save is open, empty when signed out
+  struct Sync {
+    std::string token;
+    AccountDownload download;
+  };
+  trg::Task sync_task_;
+  std::shared_ptr<Sync> syncing_;
   bool loaded_ = false;
   char name_[64] = {};
   char key_[256] = {};

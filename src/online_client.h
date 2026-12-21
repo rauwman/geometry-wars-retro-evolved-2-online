@@ -244,6 +244,10 @@ struct ReplayHooks {
   std::function<void(uint32_t view, int64_t score)> sent;    // the server took this one
 };
 
+// One more thing to send with every pass, after the scores and replays (the account's progress, see live_fix.cpp).
+// Returns kOk when there was nothing to send or nothing more can be done about it, kRetry to be asked again later.
+using ExtraUpload = std::function<UploadResult(HttpTransport&, const ClientConfig&, std::string* why)>;
+
 struct ClientTiming {
   int first_retry_ms = 15000;
   int max_retry_ms = 15 * 60 * 1000;
@@ -261,12 +265,15 @@ class OnlineClient {
 
   // `on_uploaded` runs on the worker thread after every upload the server accepted.
   OnlineClient(ClientConfig config, std::unique_ptr<HttpTransport> transport, Snapshot snapshot, Log log,
-               ClientTiming timing = {}, std::function<void()> on_uploaded = {}, ReplayHooks replays = {});
+               ClientTiming timing = {}, std::function<void()> on_uploaded = {}, ReplayHooks replays = {},
+               ExtraUpload extra = {});
   ~OnlineClient();
   OnlineClient(const OnlineClient&) = delete;
   OnlineClient& operator=(const OnlineClient&) = delete;
 
   void ScoresChanged();
+  // Something the extra upload covers may have changed: another pass, without giving up a running pause.
+  void ExtraChanged();
 
   // For tests and diagnostics.
   bool Rejected() const;
@@ -283,6 +290,7 @@ class OnlineClient {
   ClientTiming timing_;
   std::function<void()> on_uploaded_;
   ReplayHooks replays_;
+  ExtraUpload extra_;
 
   mutable std::mutex mutex_;
   std::condition_variable wake_;

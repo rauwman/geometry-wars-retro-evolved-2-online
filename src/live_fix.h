@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 
+#include "account_progress.h"
 #include "live_stats.h"
 #include "player_profile.h"
 
@@ -34,8 +35,15 @@ struct OnlineParams {
   std::string token;
   std::string name;
   std::filesystem::path replay_dir;  // where this account's saved replays are; empty: none are uploaded
+  // The account's unlocked modes, progress and achievements as they are on this PC, and the server's answer to them.
+  // Both run on the upload thread. Without them they stay on this PC.
+  std::function<AccountProgress()> progress;
+  std::function<void(const AccountProgress&)> progress_merged;
 };
 void ConfigureOnline(const OnlineParams& params);
+
+// An achievement was unlocked: send it soon. Never blocks. (Profile writes are noticed here already.)
+void ProgressChanged();
 
 // The player card (profile_screen.cpp). Available when signed in; the three calls block, so they belong on a worker
 // thread. `game_id` is the id the game has for the player. The two friend calls return why it did not work, or nothing.

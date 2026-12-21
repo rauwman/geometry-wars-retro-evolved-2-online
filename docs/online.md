@@ -34,8 +34,13 @@ On a leaderboard in the game:
 
 ### One save per account
 
-Each online account keeps its own scores and progress on this PC. The first account that signs in takes over what the
-installation already had; further accounts start empty.
+Each online account keeps its own scores, unlocked modes and achievements on this PC. The first account that signs in
+takes over what the installation already had; further accounts start empty.
+
+Unlocked modes, progress towards them and achievements (with the day you unlocked them) are also kept on the server, for
+this account only: other players do not see them. They are uploaded in the background and never slow the game down. When
+you sign in on another PC or after a reinstall, the game adds what is missing there. Modes and achievements are only ever
+added, never taken away. Launcher settings are not uploaded.
 
 Keep `online_account.key` private: it is the key to your account. Older versions kept the key in `settings.toml`; the first start of this version moves it into its own file. Reset to defaults leaves the account alone.
 
@@ -52,7 +57,7 @@ Friends need everyone's consent. Anybody can ask you, but nobody becomes your fr
 
 ### Delete my account
 
-**Delete account** removes your name, your scores, your replays and your friendships from the server for good. Scores stored on this PC
+**Delete account** removes your name, your scores, your replays, your unlocked modes and achievements and your friendships from the server for good. Scores stored on this PC
 stay. If you only want to stop uploading, use **Sign out**.
 
 ### Getting your name back after a reinstall
@@ -60,8 +65,9 @@ stay. If you only want to stop uploading, use **Sign out**.
 Your name belongs to a private account key that lives in `online_account.key`, next to the game's settings. Before you delete or reinstall the game,
 open the Online page and press **Copy account key**; keep the key somewhere private (a password manager). In the new
 installation, paste the key under **Restore** and press **Restore account**. You keep
-your name. **Restore from server** on the Account tab then brings your scores back to this PC and opens the modes they
-show you had unlocked; the old files are backed up first.
+your name, and your scores, unlocked modes and achievements come back when you sign in. **Restore from server** on the
+Account tab replaces the scores on this PC with the ones from the server and adds missing modes and achievements; the old
+files are backed up first.
 
 Lost the key? Ask the person who runs the server for a new one; the old key then stops working.
 

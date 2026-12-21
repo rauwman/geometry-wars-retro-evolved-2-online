@@ -1,5 +1,6 @@
 #include "save_restore.h"
 
+#include <algorithm>
 #include <fstream>
 #include <string>
 #include <system_error>
@@ -57,6 +58,24 @@ bool Replace(const std::filesystem::path& temporary, const std::filesystem::path
   return false;
 }
 
+bool WriteGameProfile(const std::filesystem::path& file, const GameProfile& profile) {
+  std::error_code ec;
+  std::filesystem::create_directories(file.parent_path(), ec);
+  if (ec) return false;
+  std::filesystem::path temporary = file;
+  temporary += ".tmp";
+  {
+    std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(profile.data()), static_cast<std::streamsize>(profile.size()));
+    out.close();
+    if (!out) {
+      std::filesystem::remove(temporary, ec);
+      return false;
+    }
+  }
+  return Replace(temporary, file);
+}
+
 }  // namespace
 
 GameProfile DefaultGameProfile() {
@@ -98,24 +117,63 @@ void UnlockFromScores(GameProfile& profile, const std::map<uint32_t, int64_t>& s
   SetWord(profile, kMillionWord, Word(profile, kMillionWord) | above_million);
 }
 
-bool RestoreSave(const RestoreTargets& targets, uint64_t xuid, const std::map<uint32_t, int64_t>& scores) {
+AccountProgress ProgressOf(const GameProfile& profile) {
+  constexpr uint32_t kAllModes = (1u << kViews) - 1;
+  AccountProgress out;
+  out.modes = Word(profile, kMaskWord) & kAllModes;
+  out.million = Word(profile, kMillionWord) & kAllModes;
+  for (uint32_t i = 0; i < kViews; ++i) out.progress[i] = std::min(Word(profile, kProgressWord + i), kFullProgress);
+  return out;
+}
+
+bool AddProgress(GameProfile& profile, const AccountProgress& progress) {
+  const GameProfile before = profile;
+  SetWord(profile, kMaskWord, Word(profile, kMaskWord) | progress.modes);
+  SetWord(profile, kMillionWord, Word(profile, kMillionWord) | progress.million);
+  for (uint32_t i = 0; i < kViews; ++i) {
+    SetWord(profile, kProgressWord + i, std::max(Word(profile, kProgressWord + i), progress.progress[i]));
+  }
+  return profile != before;
+}
+
+std::optional<GameProfile> ReadGameProfile(const std::filesystem::path& file) {
+  GameProfile profile{};
+  std::ifstream in(file, std::ios::binary);
+  in.read(reinterpret_cast<char*>(profile.data()), static_cast<std::streamsize>(profile.size()));
+  if (!in || in.peek() != std::ifstream::traits_type::eof()) return {};
+  return profile;
+}
+
+bool AddProgressToFile(const std::filesystem::path& file, const AccountProgress& progress) {
+  std::error_code ec;
+  const bool exists = std::filesystem::exists(file, ec);
+  if (ec) return false;
+  std::optional<GameProfile> profile = exists ? ReadGameProfile(file) : DefaultGameProfile();
+  if (!profile) return false;
+  return !AddProgress(*profile, progress) || WriteGameProfile(file, *profile);
+}
+
+bool RestoreSave(const RestoreTargets& targets, uint64_t xuid, const std::map<uint32_t, int64_t>& scores,
+                 const AccountProgress& progress) {
   namespace fs = std::filesystem;
   std::error_code ec;
 
   // Read the profile first: one that cannot be understood stops the restore before anything changes.
   GameProfile profile = DefaultGameProfile();
   if (fs::exists(targets.profile_file, ec)) {
-    if (fs::file_size(targets.profile_file, ec) != profile.size() || ec) return false;
-    std::ifstream in(targets.profile_file, std::ios::binary);
-    in.read(reinterpret_cast<char*>(profile.data()), static_cast<std::streamsize>(profile.size()));
-    if (!in) return false;
+    const auto read = ReadGameProfile(targets.profile_file);
+    if (!read) return false;
+    profile = *read;
   } else if (ec) {
     return false;
   }
   UnlockFromScores(profile, scores);
+  AddProgress(profile, progress);
 
   if (!BackUp(targets.stats_file, targets.backup_dir, "stats.toml")) return false;
   if (!BackUp(targets.profile_file, targets.backup_dir, "profile")) return false;
+
+  if (scores.empty()) return WriteGameProfile(targets.profile_file, profile);
 
   fs::path stats_new = targets.stats_file;
   stats_new += ".restore";
@@ -128,25 +186,12 @@ bool RestoreSave(const RestoreTargets& targets, uint64_t xuid, const std::map<ui
   }
   if (!fs::exists(stats_new, ec)) return false;  // no usable score at all
 
-  fs::create_directories(targets.profile_file.parent_path(), ec);
-  if (ec) return false;
-  fs::path profile_new = targets.profile_file;
-  profile_new += ".tmp";
-  {
-    std::ofstream out(profile_new, std::ios::binary | std::ios::trunc);
-    out.write(reinterpret_cast<const char*>(profile.data()), static_cast<std::streamsize>(profile.size()));
-    out.close();
-    if (!out) {
-      fs::remove(profile_new, ec);
-      fs::remove(stats_new, ec);
-      return false;
-    }
-  }
-  if (!Replace(stats_new, targets.stats_file)) {
-    fs::remove(profile_new, ec);
+  // The profile only gains, so it can go first: when the scores fail after it, nothing is lost.
+  if (!WriteGameProfile(targets.profile_file, profile)) {
+    fs::remove(stats_new, ec);
     return false;
   }
-  return Replace(profile_new, targets.profile_file);
+  return Replace(stats_new, targets.stats_file);
 }
 
 }  // namespace gw2

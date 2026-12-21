@@ -3,8 +3,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
-#include <map>
 
+#include "account_sync.h"
 #include "game_code.h"
 #include "user_data.h"
 
@@ -73,9 +73,9 @@ struct LauncherCallbacks {
   std::function<void*()> window_handle;      // the native window the launcher is drawn in
   std::function<bool()> window_fullscreen;
   std::function<void(bool)> set_window_fullscreen;  // the launcher's own F11 state, not the game's Display mode
-  // Writes the server's scores (view -> best) into the signed-in account's save; false when a file could not be
-  // written. Empty before the runtime exists, and the launcher then does not offer it.
-  std::function<bool(const std::map<uint32_t, int64_t>&)> restore_save;
+  // The signed-in account's save. Empty before the runtime exists; the launcher then does not offer
+  // "Restore from server", and the server's copy is added when the game starts.
+  AccountSaves account_saves;
   rex::ui::Window* window = nullptr;         // for the keys Steam sends along with a controller
 };
 

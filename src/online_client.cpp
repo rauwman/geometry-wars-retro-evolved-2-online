@@ -742,14 +742,15 @@ ReportResult ReportReplay(HttpTransport& transport, const std::string& base_url,
 }
 
 OnlineClient::OnlineClient(ClientConfig config, std::unique_ptr<HttpTransport> transport, Snapshot snapshot, Log log,
-                           ClientTiming timing, std::function<void()> on_uploaded, ReplayHooks replays)
+                           ClientTiming timing, std::function<void()> on_uploaded, ReplayHooks replays, ExtraUpload extra)
     : config_(std::move(config)),
       transport_(std::move(transport)),
       snapshot_(std::move(snapshot)),
       log_(std::move(log)),
       timing_(timing),
       on_uploaded_(std::move(on_uploaded)),
-      replays_(std::move(replays)) {
+      replays_(std::move(replays)),
+      extra_(std::move(extra)) {
   worker_ = std::thread([this] { Run(); });
 }
 
@@ -768,6 +769,15 @@ void OnlineClient::ScoresChanged() {
     if (rejected_) return;
     dirty_ = true;
     nudged_ = true;
+  }
+  wake_.notify_all();
+}
+
+void OnlineClient::ExtraChanged() {
+  {
+    std::lock_guard lock(mutex_);
+    if (rejected_) return;
+    dirty_ = true;
   }
   wake_.notify_all();
 }
@@ -822,6 +832,7 @@ void OnlineClient::Run() {
       }
       if (replays_sent && on_uploaded_) on_uploaded_();
     }
+    if (result == UploadResult::kOk && extra_) result = extra_(*transport_, config_, &why);
 
     lock.lock();
     replay_uploads_ += replays_sent;
@@ -837,7 +848,7 @@ void OnlineClient::Run() {
     }
     dirty_ = true;
     const int delay = RetryDelayMs(failures, timing_.first_retry_ms, timing_.max_retry_ms);
-    if (failures == 0 && log_) log_("Could not upload scores (" + why + "), will retry");
+    if (failures == 0 && log_) log_("Could not upload (" + why + "), will retry");
     ++failures;
     // A new score ends the pause early: it should not wait for the old backoff.
     wake_.wait_for(lock, std::chrono::milliseconds(delay), [this] { return stop_ || nudged_; });

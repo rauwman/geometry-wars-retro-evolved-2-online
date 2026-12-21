@@ -76,7 +76,7 @@ Choosing Achievements in the game, or pressing F7 at any time, opens the Achieve
 |---|---|
 | `584108FF/profile/User/63E83FFF` | the game's 48-byte profile |
 | `584108FF/live/stats.toml` | best score per view |
-| `achievements/584108FF.toml` | unlocked achievements |
+| `achievements/584108FF.toml` | unlocked achievements without an online account; with one they are in `584108FF/live/accounts/<name>/achievements.toml` |
 
 `<user_data_root>` is the `user_data` folder next to the program (see [user-data.md](user-data.md)). `tools\build.ps1 -Run` uses `build\user_data` as the user data root, and `-Clean` keeps it. Delete that folder for a fresh player.
 

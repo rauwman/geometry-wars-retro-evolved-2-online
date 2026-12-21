@@ -19,7 +19,7 @@ This is an unofficial fan-made PC version of the Xbox 360 game Geometry Wars: Re
 - **Online name.** The launcher has an **Online** page: pick a name (checked while you type) and create it. No invite and no server address: the global leaderboard comes with the game. The page shows your player card, the leaderboards and your friends.
 - **Global leaderboard and friends.** A new record is uploaded in the background together with its replay when a game ends. The game's own **Overall** screen is the global board, **My score** shows you among the players around you, and **Friends** shows you and the friends you added, ranked per mode. Friends are asked by name and need the other player's consent.
 - **Replays and player cards.** On a leaderboard, press **Y** on a row to watch that run, or **A** to open the player's card with their records.
-- **Account key.** Copy your private key on the Online page; after a reinstall, paste it under **Restore** to get your name back, and **Restore from server** brings back your scores and unlocked modes.
+- **Account key.** Copy your private key on the Online page; after a reinstall, paste it under **Restore** to get your name back, and your scores, unlocked modes and achievements come back with it.
 - **Nothing blocks the game.** Without a server or a connection the game shows your own scores, as before.
 - **Frame rate follows your screen.** On **Auto** a 90 or 144 Hz screen gets that frame rate on Windows and Linux, while the game itself still runs at 60 steps per second.
 - **Controllers.** The launcher works fully with a gamepad, and the first pad to press a button is player one.

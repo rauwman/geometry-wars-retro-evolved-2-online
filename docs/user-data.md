@@ -13,8 +13,8 @@ GeometryWarsRetroEvolved2\
         584108FF\
             profile\            the game's profile and options, one folder per name
             live\               local scores and offline leaderboards (stats.toml)
-                accounts\       per online account: its scores (stats.toml) and replays
-        achievements\           unlocked achievements
+                accounts\       per online account: its scores (stats.toml), achievements and replays
+        achievements\           unlocked achievements without an online account
         cache\                  ReXGlue's shader cache
         launcher\               launcher settings and window placement (settings.toml)
 ```
