@@ -1,4 +1,4 @@
-﻿cmake_minimum_required(VERSION 3.25)
+cmake_minimum_required(VERSION 3.25)
 project(geometry_wars_retro_evolved_2 VERSION 0.6.1 LANGUAGES C CXX)
 set(GW2_VERSION_SUFFIX "")
 # This fork's own version. It is the version of a release (tag v<this>, ZIP GeometryWarsRetroEvolved2-v<this>-windows-x64.zip)
