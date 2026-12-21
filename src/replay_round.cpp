@@ -36,6 +36,7 @@
 // Only one round of a run is handled. The file format is the one tools/replay-compare.py reads.
 #include "replay_round.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <chrono>
@@ -265,6 +266,11 @@ class RoundDiag {
     rand_calls_ = 0;
     rand_state_ = seed_;
     own_rand_ = true;
+    buffer_calls_ = 0;
+    buffer_full_live_ = 0;
+    buffer_full_rec_.clear();
+    checksums_rec_.clear();
+    diverged_step_ = -1;
     if (perturb_) REXLOG_INFO("Round replay: rand() answers {} for this round (GW2_REPLAY_PERTURB_RAND)", perturb_value_);
     next_ = 0;
     if (mode_ == Mode::kPlay && pad_state_) {
@@ -295,6 +301,14 @@ class RoundDiag {
       out_ = nullptr;
     }
     REXLOG_INFO("Round replay: round ended after {} simulation steps", next_);
+    if (mode_ == Mode::kPlay && play_has_checks_) {
+      REXLOG_INFO("Round replay: draw buffer full {} times by the file ({} checks)", buffer_full_play_.size(), buffer_calls_);
+    } else if (mode_ == Mode::kPlay) {
+      REXLOG_INFO("Round replay: draw buffer full {} times live ({} checks); the file does not say", buffer_full_live_,
+                  buffer_calls_);
+    } else {
+      REXLOG_INFO("Round replay: draw buffer full {} times ({} checks)", buffer_full_rec_.size(), buffer_calls_);
+    }
     if (viewer_) {
       viewer_round_ended_ = true;  // the viewer takes it from here (mode stays "play" until EndViewer)
       return;
@@ -392,10 +406,67 @@ class RoundDiag {
     return live;
   }
 
+  // The effect spawners (sub_82030C58, sub_820310C8, sub_820314C8) ask sub_82062FC8 whether the draw buffer is full and
+  // then add no particles and draw no random numbers. The render thread empties that buffer, so the answer depends on
+  // its timing: the recording notes every "full" by the number of the check, the playback answers from that note.
+  // Adding to a full buffer is safe (sub_82063100 drops the entry), so a "not full" from the file can never overflow it.
+  // Returns 0 or 1 when the file answers, -1 when the game's own check is to run (and BufferChecked to follow).
+  int BufferFullFromFile() {
+    std::lock_guard lock(mutex_);
+    if (!active_ || mode_ != Mode::kPlay || !play_has_checks_) return -1;
+    const bool full = std::binary_search(buffer_full_play_.begin(), buffer_full_play_.end(), buffer_calls_);
+    ++buffer_calls_;
+    return full ? 1 : 0;
+  }
+  void BufferChecked(bool full) {
+    std::lock_guard lock(mutex_);
+    if (!active_) return;
+    if (full) buffer_full_rec_.push_back(buffer_calls_);  // a playback keeps them too (GW2_REPLAY_RESAVE)
+    if (full && mode_ == Mode::kPlay) ++buffer_full_live_;
+    ++buffer_calls_;
+  }
+
+  // What the check of the last played round found (read by the viewer once the round is over).
+  struct CheckReport {
+    bool from_file = false;      // the file had the buffer answers and checksums (game_build 2 on)
+    int64_t diverged_step = -1;  // the first step whose checksum differed, -1 for none
+    uint32_t buffer_full_live = 0;  // without answers in the file: how often the buffer was full in the playback
+  };
+  CheckReport LastCheck() {
+    std::lock_guard lock(mutex_);
+    return CheckReport{play_has_checks_, diverged_step_, buffer_full_live_};
+  }
+  // Test only (GW2_REPLAY_RESAVE): the buffer answers and checksums the last round produced.
+  uint64_t LastLists(std::vector<uint32_t>* buffer_full, std::vector<uint32_t>* checksums) {
+    std::lock_guard lock(mutex_);
+    *buffer_full = buffer_full_rec_;
+    *checksums = checksums_rec_;
+    return next_;  // the steps the round ran
+  }
+
+  // The checksum of the game state: the Mersenne Twister the whole simulation draws from (FNV-1a over its 2500 bytes).
+  // A playback that goes another way draws other numbers within a few steps.
+  static uint32_t StateChecksum(const uint8_t* base) {
+    uint32_t hash = 2166136261u;
+    for (uint32_t i = 0; i < kRandomStateSize; ++i) hash = (hash ^ base[kRandomState + i]) * 16777619u;
+    return hash;
+  }
+
   // The simulation is about to run one step.
   void Tick(uint8_t* base) {
     std::lock_guard lock(mutex_);
     if (!active_) return;
+    if (next_ % gw2::replay_file::kChecksumSteps == 0) {
+      const uint32_t sum = StateChecksum(base);
+      checksums_rec_.push_back(sum);
+      const uint64_t at = next_ / gw2::replay_file::kChecksumSteps;
+      if (mode_ == Mode::kPlay && play_has_checks_ && diverged_step_ < 0 && at < checksums_play_.size() &&
+          checksums_play_[at] != sum) {
+        diverged_step_ = static_cast<int64_t>(next_);
+        REXLOG_WARN("Round replay: the game state differs from the recording at step {} (checksum {:08X}, file {:08X})",
+                    next_, sum, checksums_play_[at]);
+      }
+    }
     const Row row = mode_ == Mode::kPlay ? PlayRow(next_) : pending_;
     if (next_ < 8) {
       REXLOG_INFO("Round replay: simulation step {} of the round (total ticks {}, players {})", next_,
@@ -479,6 +550,13 @@ class RoundDiag {
     if (r.real_ms > 2ull * mem_rows_.size() * 1000 / 60) r.flags |= gw2::replay_file::kFlagSlow;
     r.pads.push_back(mem_rows_);
     r.voice_steps.assign(voice_rec_.begin(), voice_rec_.end());
+    r.buffer_full = buffer_full_rec_;
+    r.checksums = checksums_rec_;
+    if (r.checksums.size() != gw2::replay_file::Replay::ChecksumCount(r.steps())) {
+      REXLOG_WARN("Replay: {} checksums for {} steps, the round is not kept", r.checksums.size(), r.steps());
+      finished_.reset();
+      return;
+    }
     finished_ = std::move(r);
     TrySave();
   }
@@ -662,6 +740,9 @@ class RoundDiag {
       rows_.push_back(row);
     }
     voice_steps_.insert(r.voice_steps.begin(), r.voice_steps.end());
+    play_has_checks_ = r.game_build >= gw2::replay_file::kFirstBuildWithChecks;
+    buffer_full_play_ = r.buffer_full;
+    checksums_play_ = r.checksums;
   }
 
   bool LoadFile(const char* path) {
@@ -682,6 +763,9 @@ class RoundDiag {
   bool Load(const char* path) {
     const std::string name(path);
     if (name.size() > 5 && name.compare(name.size() - 5, 5, ".gw2r") == 0) return LoadFile(path);
+    play_has_checks_ = false;  // the diagnostic CSV has no buffer answers: the playback checks the buffer live
+    buffer_full_play_.clear();
+    checksums_play_.clear();
     std::ifstream in(path);
     if (!in) {
       REXLOG_ERROR("Round replay: cannot read {}", path);
@@ -731,8 +815,17 @@ class RoundDiag {
     if (next_ % 30 == 0) std::fflush(out_);
   }
 
+  static constexpr uint32_t kRandomStateSize = 2500;  // 624 words and the index (sub_82030010)
+
   Mode mode_ = Mode::kOff;
   std::mutex mutex_;
+  // The draw buffer checks and checksums (see BufferFullFromFile, StateChecksum).
+  bool play_has_checks_ = false;
+  std::vector<uint32_t> buffer_full_play_, checksums_play_;
+  std::vector<uint32_t> buffer_full_rec_, checksums_rec_;
+  uint32_t buffer_calls_ = 0;
+  uint32_t buffer_full_live_ = 0;
+  int64_t diverged_step_ = -1;
   std::FILE* out_ = nullptr;
   std::string path_;
   std::vector<Window> windows_;
@@ -1067,7 +1160,7 @@ class Viewer {
       if (why) *why = "the replay has more than one pad";
       return gw2::replay::ViewStart::kBadFile;
     }
-    if (replay.game_build != gw2::replay::kEngineRevision) {
+    if (replay.game_build < gw2::replay::kOldestPlayableRevision || replay.game_build > gw2::replay::kEngineRevision) {
       if (why) *why = "the replay was recorded by another game build";
       return gw2::replay::ViewStart::kWrongBuild;
     }
@@ -1164,14 +1257,26 @@ class Viewer {
           have_result_ = true;
           REXLOG_INFO("Viewer: playback over (reached score {}, header score {})", result_.reached_score,
                       result_.header_score);
+          Resave();  // before the check's result, which ends the process
           if (VerifyResultPath()) {
-            const bool match = !result_.aborted && result_.reached_score == int64_t(result_.header_score);
-            FinishVerify(result_.aborted ? "aborted" : match ? "match" : "mismatch",
+            const auto check = Diag().LastCheck();
+            const bool match = !result_.aborted && result_.reached_score == int64_t(result_.header_score) &&
+                               check.diverged_step < 0;
+            // An old file (game_build 1) does not say when the draw buffer was full: once it filled up in the playback,
+            // a different score proves nothing either way.
+            const char* status = result_.aborted                                     ? "aborted"
+                                 : match                                             ? "match"
+                                 : (!check.from_file && check.buffer_full_live > 0) ? "unverifiable"
+                                                                                     : "mismatch";
+            const std::string checks =
+                check.from_file ? ", \"diverged_step\": " + std::to_string(check.diverged_step)
+                                : ", \"buffer_full_live\": " + std::to_string(check.buffer_full_live);
+            FinishVerify(status,
                          ", \"mode\": " + std::to_string(replay_.mode) + ", \"steps\": " + std::to_string(replay_.steps()) +
                              ", \"real_ms\": " + std::to_string(replay_.real_ms) +
                              ", \"header_score\": " + std::to_string(result_.header_score) +
                              ", \"reached_score\": " + std::to_string(result_.reached_score) +
-                             ", \"game_build\": " + std::to_string(replay_.game_build) +
+                             ", \"game_build\": " + std::to_string(replay_.game_build) + checks +
                              ", \"client_version\": " + JsonText(replay_.client_version));
           }
         }
@@ -1189,6 +1294,30 @@ class Viewer {
   }
 
  private:
+  // Test only (GW2_REPLAY_RESAVE=<file>): the playback just over is written as a replay of this engine revision, with
+  // the buffer answers it saw live, its checksums and the score it reached. That file has to play the same every time.
+  void Resave() {
+    const char* path = std::getenv("GW2_REPLAY_RESAVE");
+    if (!path || !*path || result_.aborted || result_.reached_score < 0) return;
+    gw2::replay_file::Replay r = replay_;
+    r.game_build = gw2::replay::kEngineRevision;
+    r.score = static_cast<uint32_t>(result_.reached_score);
+    const uint64_t played = Diag().LastLists(&r.buffer_full, &r.checksums);
+    if (played == 0 || played > gw2::replay_file::kMaxSteps) return;
+    // The steps the round ran: fewer than the file, or more, answered with a neutral pad (see PlayRow).
+    r.pads[0].resize(played);
+    std::vector<uint8_t> bytes;
+    std::string why;
+    if (!gw2::replay_file::Encode(r, &bytes, &why)) {
+      REXLOG_ERROR("Viewtest: resave failed: {}", why);
+      return;
+    }
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    REXLOG_INFO("Viewtest: resaved as {} ({} buffer answers, {} checksums, score {})", path, r.buffer_full.size(),
+                r.checksums.size(), r.score);
+  }
+
   enum class Phase { kIdle, kQueued, kRound, kLeaving, kSettling };
   static constexpr uint32_t kFlowState = 0x821993F0;
   static constexpr uint32_t kActivePad = 0x821993DC;
@@ -1288,6 +1417,18 @@ REX_HOOK_RAW(sub_820336D8) {
 REX_HOOK_RAW(sub_820E8848) {
   __imp__sub_820E8848(ctx, base);
   Diag().End();
+}
+
+// The effect spawners' "draw buffer full" check: recorded, and answered from the file in a playback. See
+// BufferFullFromFile.
+REX_EXTERN(__imp__sub_82062FC8);
+REX_HOOK_RAW(sub_82062FC8) {
+  if (const int answer = Diag().BufferFullFromFile(); answer >= 0) {
+    ctx.r3.u64 = static_cast<uint64_t>(answer);
+    return;
+  }
+  __imp__sub_82062FC8(ctx, base);
+  Diag().BufferChecked((ctx.r3.u32 & 0xFF) != 0);
 }
 
 // rand() of the C runtime: answered from the round's own generator while a round is handled.

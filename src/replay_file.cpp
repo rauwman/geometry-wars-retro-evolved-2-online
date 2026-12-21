@@ -94,10 +94,32 @@ PadRow UnpackRow(const uint8_t in[kRowBytes]) {
   return r;
 }
 
-// The most bytes a raw payload of this size class can hold (rows, then the two event lists).
-uint64_t MaxRawBytes(uint32_t pads, uint32_t steps) {
+// The most bytes a raw payload of this size class can hold (rows, then the event lists).
+uint64_t MaxRawBytes(uint32_t pads, uint32_t steps, uint32_t game_build) {
   const uint64_t rows = static_cast<uint64_t>(pads) * steps * kRowBytes;
-  return rows + 4 + 4ull * steps + 4 + 9ull * pads * steps;
+  uint64_t max = rows + 4 + 4ull * steps + 4 + 9ull * pads * steps;
+  if (game_build >= kFirstBuildWithChecks) {
+    max += 4 + 4ull * kMaxBufferFullPerStep * steps + 4 + 4ull * Replay::ChecksumCount(steps);
+  }
+  return max;
+}
+
+// The lists of game_build 2 on: what Encode writes and Decode accepts.
+bool ChecksListsValid(const Replay& replay, uint32_t steps, std::string* error) {
+  if (replay.game_build < kFirstBuildWithChecks) {
+    if (!replay.buffer_full.empty() || !replay.checksums.empty()) {
+      return Fail(error, "buffer or checksum list in a replay of an older build");
+    }
+    return true;
+  }
+  if (replay.buffer_full.size() > static_cast<uint64_t>(kMaxBufferFullPerStep) * steps) {
+    return Fail(error, "buffer list too long");
+  }
+  for (size_t i = 1; i < replay.buffer_full.size(); ++i) {
+    if (replay.buffer_full[i] <= replay.buffer_full[i - 1]) return Fail(error, "buffer list not increasing");
+  }
+  if (replay.checksums.size() != Replay::ChecksumCount(steps)) return Fail(error, "checksum count does not match the steps");
+  return true;
 }
 
 }  // namespace
@@ -117,6 +139,7 @@ bool Encode(const Replay& replay, std::vector<uint8_t>* out, std::string* error)
       return Fail(error, "voice steps not increasing or out of range");
     }
   }
+  if (!ChecksListsValid(replay, steps, error)) return false;
 
   Writer raw;
   uint32_t unplugged = 0;
@@ -141,6 +164,12 @@ bool Encode(const Replay& replay, std::vector<uint8_t>* out, std::string* error)
         raw.U32(replay.pads[p][s].result);
       }
     }
+  }
+  if (replay.game_build >= kFirstBuildWithChecks) {
+    raw.U32(static_cast<uint32_t>(replay.buffer_full.size()));
+    for (uint32_t call : replay.buffer_full) raw.U32(call);
+    raw.U32(static_cast<uint32_t>(replay.checksums.size()));
+    for (uint32_t sum : replay.checksums) raw.U32(sum);
   }
 
   mz_ulong packed_size = mz_compressBound(static_cast<mz_ulong>(raw.bytes.size()));
@@ -223,7 +252,7 @@ bool Decode(std::span<const uint8_t> file, Replay* out, std::string* error) {
   uint32_t payload_size = 0, raw_size = 0, crc = 0;
   if (!in.U32(&payload_size) || !in.U32(&raw_size) || !in.U32(&crc)) return Fail(error, "file too short");
   if (payload_size != in.left()) return Fail(error, "payload size does not match the file");
-  if (raw_size > MaxRawBytes(pad_count, steps)) return Fail(error, "raw size out of range");
+  if (raw_size > MaxRawBytes(pad_count, steps, r.game_build)) return Fail(error, "raw size out of range");
   const uint8_t* payload = in.Take(payload_size);
 
   uint32_t check = static_cast<uint32_t>(mz_crc32(MZ_CRC32_INIT, file.data(), crc_at));
@@ -274,6 +303,25 @@ bool Decode(std::span<const uint8_t> file, Replay* out, std::string* error) {
     if (!(r.pads[pad][step] == PadRow{})) return Fail(error, "an unplugged row carries pad state");
     r.pads[pad][step].result = result;
     last_key = key;
+  }
+  if (r.game_build >= kFirstBuildWithChecks) {
+    uint32_t full_count = 0;
+    if (!tail.U32(&full_count) || full_count > static_cast<uint64_t>(kMaxBufferFullPerStep) * steps) {
+      return Fail(error, "buffer list out of range");
+    }
+    r.buffer_full.resize(full_count);
+    for (uint32_t& call : r.buffer_full) {
+      if (!tail.U32(&call)) return Fail(error, "buffer list cut off");
+    }
+    uint32_t sum_count = 0;
+    if (!tail.U32(&sum_count) || sum_count != Replay::ChecksumCount(steps)) {
+      return Fail(error, "checksum count does not match the steps");
+    }
+    r.checksums.resize(sum_count);
+    for (uint32_t& sum : r.checksums) {
+      if (!tail.U32(&sum)) return Fail(error, "checksum list cut off");
+    }
+    if (!ChecksListsValid(r, steps, error)) return false;
   }
   if (tail.left() != 0) return Fail(error, "unexpected bytes at the end");
   *out = std::move(r);

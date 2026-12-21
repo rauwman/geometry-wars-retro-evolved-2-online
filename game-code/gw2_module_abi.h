@@ -10,7 +10,7 @@
 namespace gw2 {
 
 // Raised with every change to this file, gw2_hooks.inc or gw2_imports.inc.
-constexpr uint32_t kGameModuleAbi = 2;
+constexpr uint32_t kGameModuleAbi = 3;
 
 struct GameModuleHost {
   uint32_t abi;

@@ -11,7 +11,11 @@ namespace gw2::replay {
 
 // The replay-engine revision written into every replay file. Bump it whenever a change could alter how a round plays
 // (the fixed-step code, the reseed rules, the hooks that make a round deterministic): a replay only plays on an equal one.
-constexpr uint32_t kEngineRevision = 1;
+// 2: the file also holds the effects' "draw buffer full" answers and checksums of the game state.
+constexpr uint32_t kEngineRevision = 2;
+// Revision 1 plays like 2 with the buffer answered live (as it was recorded), so it still plays, but a round in which the
+// buffer filled up cannot be checked.
+constexpr uint32_t kOldestPlayableRevision = 1;
 
 // Rounds are recorded and a new record's replay is saved to `dir` (the signed-in account's replay folder). Without a
 // signed-in account this is not called and nothing is recorded.
