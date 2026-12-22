@@ -25,4 +25,8 @@ Each download has a matching `.sha256` file. Compare the SHA-256 of the file you
 
 ### Virus scan
 
-(filled in after the scan)
+Microsoft Defender found nothing on my PC, and VirusTotal scanned the files on 2026-12-22. Each report is linked, the numbers are the engines that flagged the file.
+
+- [GeometryWarsRetroEvolved2-v1.6.3-windows-x64.zip](https://www.virustotal.com/gui/file/3c8fa10cc12e0d6dd85382f10def570d623bd5cca381665da965ee0f90bdfc58): 0 of 65 engines
+- [GeometryWarsRetroEvolved2Recompiled-v1.6.3-x86_64.AppImage](https://www.virustotal.com/gui/file/f9e071f9ceffa64e84f4ba50c38bf89c364e54819d81d1c770f4e53946a7fc1a): 0 of 59 engines
+- [GeometryWarsRetroEvolved2Recompiled-v1.6.3-x86_64.tar.gz](https://www.virustotal.com/gui/file/ba1788b5db9257426989961d9ad416e2dc006706df27218d73a8af7d2ab090f0): 0 of 62 engines
