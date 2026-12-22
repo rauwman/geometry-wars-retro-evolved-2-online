@@ -233,6 +233,7 @@ set(GW2_SOURCES
     src/game_code.cpp
     src/game_module.cpp
     src/frame_counter.cpp
+    src/score_notice.cpp
     src/frame_limiter.cpp
     src/frame_wait.cpp
     src/replay_seed.cpp
@@ -484,6 +485,7 @@ gw2_add_test(launcher_tests src/game_files.cpp src/stfs.cpp src/launcher_achieve
 gw2_add_test(window_host_tests)
 target_compile_definitions(window_host_tests PRIVATE GW2_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/src")
 gw2_add_test(frame_counter_tests)
+gw2_add_test(score_notice_tests)
 gw2_add_test(frame_limiter_tests src/frame_wait.cpp)
 gw2_add_test(visual_interpolation_tests src/visual_interpolation.cpp)
 gw2_add_test(launcher_placement_tests)

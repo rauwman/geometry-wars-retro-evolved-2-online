@@ -180,7 +180,9 @@ UploadResult PostScores(HttpTransport& transport, const std::string& base_url, c
 enum class ReplayUploadResult {
   kOk,
   kRetry,     // no connection, a busy or failing server: try again later
-  kSkip,      // the server will not take this file now (another score on the board, not a valid replay): leave it, go on
+  kSkip,      // the server has no use for this file now (it holds another score): leave it, go on
+  kOutdated,  // refused because the game is too old: leave the file, go on
+  kRefused,   // refused for another reason: leave the file, go on
   kRejected,  // the server refuses this token; trying again cannot help
 };
 
@@ -236,12 +238,20 @@ struct PendingReplay {
   uint32_t view = 0;
   int64_t score = 0;  // the score in the file's header
   std::string file;   // the bytes of the .gw2r file
+  bool older_game = false;  // recorded by an older version than this one, so an update does not help it
+};
+
+// Why the server did not accept a score's replay, for the notice in the game.
+enum class ReplayRefusal {
+  kOutdated,  // the game must be updated
+  kOther,
 };
 
 // How the client finds its replays. Both run on the worker thread.
 struct ReplayHooks {
   std::function<std::vector<PendingReplay>()> pending;       // the saved replays the server has not taken yet
   std::function<void(uint32_t view, int64_t score)> sent;    // the server took this one
+  std::function<void(const PendingReplay&, ReplayRefusal)> refused = {};  // the server refused this one, at every try
 };
 
 // One more thing to send with every pass, after the scores and replays (the account's progress, see live_fix.cpp).

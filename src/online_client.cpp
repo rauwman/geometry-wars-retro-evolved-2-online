@@ -687,7 +687,10 @@ ReplayUploadResult PutReplay(HttpTransport& transport, const std::string& base_u
   }
   if (response.status == 0 || response.status == 429 || response.status >= 500) return ReplayUploadResult::kRetry;
   if (response.status == 401) return ReplayUploadResult::kRejected;
-  return ReplayUploadResult::kSkip;  // 409 (another score on the board), 422 (not a usable replay), 404, ...
+  if (response.status == 404 || response.status == 409) return ReplayUploadResult::kSkip;
+  // 403 also stands for a suspended account; only the server's sentence tells an old version apart.
+  if (response.status == 403 && Detail(response).find("update") != std::string::npos) return ReplayUploadResult::kOutdated;
+  return ReplayUploadResult::kRefused;  // 422 (not a usable replay), ...
 }
 
 namespace {
@@ -823,8 +826,13 @@ void OnlineClient::Run() {
           ++replays_sent;
           if (replays_.sent) replays_.sent(replay.view, replay.score);
           if (log_) log_("Replay of mode " + std::to_string(replay.view) + " uploaded");
-        } else if (sent == ReplayUploadResult::kSkip) {
+        } else if (sent == ReplayUploadResult::kSkip || sent == ReplayUploadResult::kOutdated ||
+                   sent == ReplayUploadResult::kRefused) {
           if (log_) log_("Replay of mode " + std::to_string(replay.view) + " not taken by the server (" + why + ")");
+          if (sent != ReplayUploadResult::kSkip && replays_.refused) {
+            replays_.refused(replay, sent == ReplayUploadResult::kOutdated ? ReplayRefusal::kOutdated
+                                                                           : ReplayRefusal::kOther);
+          }
         } else {
           result = sent == ReplayUploadResult::kRejected ? UploadResult::kRejected : UploadResult::kRetry;
           break;

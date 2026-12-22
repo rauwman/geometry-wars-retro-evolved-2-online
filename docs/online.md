@@ -25,6 +25,8 @@ Your player card with your overall rank, and three tabs: **Leaderboard** (your r
 
 When you are signed in and beat your best of a mode on this PC, the run is recorded and uploaded. A score counts on the
 global leaderboard only together with its replay. Nothing is recorded with the frame rate set to 30 or Unlimited.
+If the server does not accept a score, the game says so for a few seconds at the bottom left, once per score. *Please
+update the game* means that your version is too old for the leaderboard.
 
 On a leaderboard in the game:
 

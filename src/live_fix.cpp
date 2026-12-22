@@ -15,6 +15,7 @@
 #include "replay_round.h"
 #include "replay_upload.h"
 #include "options_menu_rules.h"
+#include "score_notice.h"
 
 REXCVAR_DEFINE_BOOL(gw2_local_live, true, "Geometry Wars",
                     "Serve the game's Xbox Live scores and leaderboards from a local file; nothing goes online")
@@ -251,8 +252,13 @@ void ConfigureOnline(const OnlineParams& params) {
   online::ReplayHooks replay_hooks;
   if (!params.replay_dir.empty()) {
     const std::filesystem::path dir = params.replay_dir;
-    replay_hooks.pending = [dir] { return gw2::replay_upload::ListPending(dir); };
+    replay_hooks.pending = [dir] { return gw2::replay_upload::ListPending(dir, gw2::replay::kEngineRevision); };
     replay_hooks.sent = [dir](uint32_t view, int64_t score) { gw2::replay_upload::MarkSent(dir, view, score); };
+    replay_hooks.refused = [dir](const online::PendingReplay& replay, online::ReplayRefusal reason) {
+      // Told once per score. A replay left over from before an update is not worth a notice: updating cannot help it.
+      if (replay.older_game && reason == online::ReplayRefusal::kOutdated) return;
+      if (gw2::replay_upload::MarkRefused(dir, replay.view, replay.score)) gw2::ShowScoreNotice(reason);
+    };
   }
   auto* client = new online::OnlineClient(
       {url, params.token}, online::MakeSystemTransport(), [services, xuid] { return services->clean.BestAll(xuid); }, log,

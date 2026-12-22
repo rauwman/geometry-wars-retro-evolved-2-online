@@ -44,6 +44,7 @@
 #include "options_menu.h"
 #include "options_menu_rules.h"
 #include "rumble.h"
+#include "score_notice.h"
 #include "session_log.h"
 #include "system_info.h"
 #include "user_data.h"
@@ -181,6 +182,7 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
   void OnCreateDialogs(rex::ui::ImGuiDrawer* drawer) override {
     if (drawer) {
       gw2::CreateFrameCounter(drawer);
+      gw2::CreateScoreNotice(drawer);
       gw2::CreateCursorSync(drawer);
     }
   }
