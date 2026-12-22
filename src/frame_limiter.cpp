@@ -301,10 +301,11 @@ void RestoreVisualClock(uint8_t* base, const VisualClockSnapshot& snapshot) {
 }  // namespace gw2
 
 // The game's present callback. Its argument carries the present interval in bits 8-11: zero swaps at once instead of
-// at the next guest vblank, so higher rates do not need a faster vblank.
+// at the next guest vblank, so higher rates do not need a faster vblank. The replay check needs it too: at 60 Hz the
+// guest vblank would hold it at real time.
 REX_EXTERN(__imp__sub_820A1FA0);
 REX_HOOK_RAW(sub_820A1FA0) {
-  if (gw2::PresentModeFor(gw2::RunningFrameRate()) == gw2::PresentMode::kImmediate) {
+  if (gw2::ReplayFast() || gw2::PresentModeFor(gw2::RunningFrameRate()) == gw2::PresentMode::kImmediate) {
     ctx.r3.u32 &= ~gw2::kPresentIntervalMask;
   }
   __imp__sub_820A1FA0(ctx, base);
