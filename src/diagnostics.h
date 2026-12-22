@@ -72,7 +72,6 @@ struct LauncherGraphicsIdentity {
   std::string graphics_card;
   std::string render_resolution;
   std::string internal_render_resolution;
-  std::string msaa;
   std::string anti_aliasing;
   std::string texture_filtering;
   std::string bloom;
@@ -92,7 +91,6 @@ struct GraphicsIdentity {
   int guest_height = 0;
   int host_quarters = 0;
   int resolve_scale = 0;
-  std::string msaa;
 };
 
 struct InputIdentity {

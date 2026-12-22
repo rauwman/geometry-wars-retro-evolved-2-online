@@ -43,9 +43,6 @@ std::string GraphicsText(const GraphicsIdentity& graphics) {
   if (graphics.resolve_scale > 0) {
     text += " | resolve=" + std::to_string(graphics.resolve_scale) + "x";
   }
-  if (!graphics.msaa.empty()) {
-    text += " | msaa=" + graphics.msaa;
-  }
   return text;
 }
 
@@ -75,7 +72,6 @@ std::vector<std::string> FormatStartupDiagnostics(const StartupDiagnostics& diag
   lines.push_back("Launcher Graphics: Graphics Card=" + diagnostics.launcher_graphics.graphics_card +
                   " | Render Resolution=" + diagnostics.launcher_graphics.render_resolution +
                   " | Internal Render Resolution=" + diagnostics.launcher_graphics.internal_render_resolution +
-                  " | MSAA=" + diagnostics.launcher_graphics.msaa +
                   " | Anti-aliasing=" + diagnostics.launcher_graphics.anti_aliasing +
                   " | Texture Filtering=" + diagnostics.launcher_graphics.texture_filtering +
                   " | Bloom=" + diagnostics.launcher_graphics.bloom);

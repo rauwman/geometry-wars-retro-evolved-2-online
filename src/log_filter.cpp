@@ -36,7 +36,6 @@ constexpr std::string_view kEssentialInfo[] = {
     "Internal render resolution:",
     "Aspect ratio:",
     "Guest back buffer:",
-    "Multisampling:",
     "DXGI adapter:",
     "Vulkan device:",
     "Vulkan instance API version",

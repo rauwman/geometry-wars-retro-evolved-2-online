@@ -18,7 +18,6 @@
 #include "internal_render_scale.h"
 #include "keybinds.h"
 #include "launcher_platform.h"
-#include "multisampling.h"
 #include "player_names.h"
 #include "trg/settings.h"
 
@@ -39,7 +38,6 @@ std::vector<ManagedSetting> BuildManagedSettings() {
       {kRenderScaleKey, ValueKind::kInt},
       {kInternalRenderScaleKey, ValueKind::kInt},
       {kAntiAliasingKey, ValueKind::kString},
-      {kMultisamplingKey, ValueKind::kBool},
       {kTextureFilteringKey, ValueKind::kInt},
       {kBloomKey, ValueKind::kString},
       {kSmoothGlowKey, ValueKind::kBool},
@@ -189,16 +187,6 @@ Values ReadSettingsValues(const std::filesystem::path& toml_file) {
   return values;
 }
 
-void ApplyMultisampling(CvarAccess& cvars) {
-  if (!cvars.IsRegistered(kMultisamplingKey) || !cvars.IsRegistered(kNative2xMsaaKey)) {
-    return;
-  }
-  const std::string native = Native2xMsaaFor(IsTrue(cvars.Value(kMultisamplingKey))) ? "true" : "false";
-  if (cvars.Value(kNative2xMsaaKey) != native) {
-    cvars.Assign(kNative2xMsaaKey, native);
-  }
-}
-
 bool ApplyInternalRenderPath(CvarAccess& cvars) {
   if (!cvars.IsRegistered(kInternalRenderScaleKey) || !cvars.IsRegistered(kD3D12RenderTargetPathKey)) {
     return false;
@@ -330,7 +318,6 @@ bool GameSettings::Apply() {
       restart = true;
     }
   }
-  ApplyMultisampling(cvars_);
   ApplyInternalRenderPath(cvars_);
   ApplyPlayerNames(cvars_);
   return restart || cvars_.RestartPending();

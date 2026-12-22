@@ -147,8 +147,6 @@ std::vector<Page> BuildPages(const GameSettings& settings) {
                                     kInternalRenderScaleKey, "100", InternalRenderScaleChoices()));
   graphics.rows.push_back(ChoiceRow("Anti-aliasing", "Post-process anti-aliasing of the final picture.",
                                     kAntiAliasingKey, "none", AntiAliasingChoices()));
-  graphics.rows.push_back(BoolRow("Multisampling", "Use 2x MSAA unless you see graphics problems with it.",
-                                  kMultisamplingKey, false, "2x MSAA", "4x MSAA (Compatibility)"));
   graphics.rows.push_back(ChoiceRow("Texture filtering", "Forces anisotropic filtering for eligible textures.",
                                     kTextureFilteringKey, "-1", TextureFilteringChoices()));
   graphics.rows.push_back(

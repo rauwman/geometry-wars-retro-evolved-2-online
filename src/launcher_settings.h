@@ -29,6 +29,9 @@ inline constexpr char kRetiredInviteKey[] = "gw2_online_invite";
 // The cheats are gone; their saved values are removed from an old player file.
 inline constexpr const char* kRetiredCheatKeys[] = {"gw2_cheat_invincible", "gw2_cheat_infinite_shield",
                                                     "gw2_cheat_infinite_bombs", "gw2_cheat_movement_speed"};
+// The Multisampling choice changed nothing: the game never draws into a multisampled render target. Its line goes, and
+// so does the native_2x_msaa line that launchers before 0.3.0 saved for it.
+inline constexpr const char* kRetiredMultisamplingKeys[] = {"gw2_msaa_compatibility", "native_2x_msaa"};
 inline constexpr char kGraphicsAdapterKey[] = "gw2_graphics_adapter";
 inline constexpr char kD3D12AdapterKey[] = "d3d12_adapter";
 // Windows: vulkan (native renderer) or d3d12 (src/graphics_api.h).
@@ -37,8 +40,6 @@ inline constexpr char kRenderScaleKey[] = "resolution_scale";
 inline constexpr char kInternalRenderScaleKey[] = "gw2_internal_render_scale";
 inline constexpr char kD3D12RenderTargetPathKey[] = "render_target_path_d3d12";
 inline constexpr char kAntiAliasingKey[] = "swap_post_effect";
-inline constexpr char kMultisamplingKey[] = "gw2_msaa_compatibility";
-inline constexpr char kNative2xMsaaKey[] = "native_2x_msaa";
 inline constexpr char kTextureFilteringKey[] = "anisotropic_override";
 inline constexpr char kBloomKey[] = "gw2_bloom";
 // Windows D3D12 only; the Linux build never registers these cvars.
@@ -125,10 +126,6 @@ class CvarAccess {
   // Whether a value assigned since startup only takes effect after a restart.
   virtual bool RestartPending() const = 0;
 };
-
-// Sets the Xenos native_2x_msaa from the Multisampling choice. The render target caches read it once, when the
-// runtime is set up.
-void ApplyMultisampling(CvarAccess& cvars);
 
 // 0 was the former default, the display's reported peak. It now means the default peak.
 void ApplyHdrPeakDefault(CvarAccess& cvars);

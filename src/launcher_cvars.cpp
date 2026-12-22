@@ -40,11 +40,6 @@ REXCVAR_DEFINE_BOOL(gw2_show_render_resolution, gw2::kShowResolutionDefault, "Ge
                     "Show the render resolution in the window title");
 REXCVAR_DEFINE_BOOL(gw2_show_frame_counter, gw2::kShowFrameCounterDefault, "Geometry Wars",
                     "Show the frame counter in the corner (F2 toggles it)");
-// The launcher usually opens after the render target caches have read native_2x_msaa, so a change takes a new process.
-REXCVAR_DEFINE_BOOL(gw2_msaa_compatibility, false, "Geometry Wars",
-                    "Draw the game's 2x MSAA render targets with 4x MSAA, for GPUs or drivers whose native 2x MSAA "
-                    "misrenders (sets native_2x_msaa)")
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 REXCVAR_DEFINE_STRING(gw2_online_url, "", "Online",
                       "Address of the leaderboard server, https://host; empty uses the one that comes with the game");
 REXCVAR_DEFINE_STRING(gw2_online_name, "", "Online", "Your online name, shown on the leaderboard (set by the launcher)");
@@ -187,6 +182,11 @@ void LoadPlayerSettings(const std::filesystem::path& player_file) {
       break;
   }
   for (const char* key : kRetiredCheatKeys) {
+    if (RemoveRetiredSetting(player_file, key) == RetiredSettingResult::kFailed) {
+      REXLOG_WARN("Could not remove the retired {} setting from {}", key, settings_name);
+    }
+  }
+  for (const char* key : kRetiredMultisamplingKeys) {
     if (RemoveRetiredSetting(player_file, key) == RetiredSettingResult::kFailed) {
       REXLOG_WARN("Could not remove the retired {} setting from {}", key, settings_name);
     }
@@ -354,7 +354,6 @@ void LogStartupDiagnostics(const MonitorInfo& display, int monitor, const std::f
   diagnostics.launcher_graphics.graphics_card = selected_card;
   diagnostics.launcher_graphics.render_resolution = RenderResolutionLabel(scale, aspect);
   diagnostics.launcher_graphics.internal_render_resolution = std::to_string(percent) + "%";
-  diagnostics.launcher_graphics.msaa = REXCVAR_GET(gw2_msaa_compatibility) ? "4x (Compatibility)" : "2x";
   diagnostics.launcher_graphics.anti_aliasing =
       ChoiceLabel(AntiAliasingChoices(), CvarOr(kAntiAliasingKey, "none"), "Off");
   diagnostics.launcher_graphics.texture_filtering = TextureFilteringName(CvarOr(kTextureFilteringKey, "-1"));
@@ -403,7 +402,6 @@ void LogStartupDiagnostics(const MonitorInfo& display, int monitor, const std::f
   diagnostics.graphics.guest_height = kCanvasHeight;
   diagnostics.graphics.host_quarters = split.host_quarters;
   diagnostics.graphics.resolve_scale = split.resolve_scale;
-  diagnostics.graphics.msaa = REXCVAR_GET(gw2_msaa_compatibility) ? "4x compatibility" : "2x native";
 
   diagnostics.input.keyboard_mode = CvarOr("mnk_mode", "false") == "true" ? "On" : "Off";
   diagnostics.input.controller = window.controller;

@@ -100,7 +100,6 @@ When rendering falls below 60, the update uses the same `GameDeltaClock` policy 
 | Render resolution | Original, 2x, 3x, 4x | `resolution_scale` (1–4) |
 | Internal render resolution | 100% Native, 75% Performance, 50% Low-end (default 100%) | `gw2_internal_render_scale` (`100`, `75`, `50`) |
 | Anti-aliasing | Off, FXAA, FXAA Extreme | `swap_post_effect` (`none`, `fxaa`, `fxaa_extreme`) |
-| Multisampling | 2x MSAA, 4x MSAA (Compatibility) (default 2x MSAA) | `gw2_msaa_compatibility` (`false`, `true`) |
 | Texture filtering | Game, Off, 2x, 4x, 8x, 16x | `anisotropic_override` (`-1`, `0`, `2`–`5`) |
 | Bloom | Original, Reduced, Off (default Original) | `gw2_bloom` (`original`, `reduced`, `off`) |
 | Smooth glow (Windows, and Linux with the native renderer) | Off (Original), On (default On) | `float_resolve_copies` |
@@ -117,7 +116,7 @@ Internal render resolution draws the game at a share of the Render resolution an
 - On Windows, below 100% the game also sets `render_target_path_d3d12 = rtv` (host render targets) when that cvar is empty, and logs `Internal render resolution: using D3D12 host render targets`. ReXGlue otherwise uses the rasterizer-ordered path on Intel GPUs, which draws into the EDRAM buffer and cannot use smaller render targets. A `render_target_path_d3d12` set by hand is never changed; with `rov` the game draws at the full Render resolution and ReXGlue logs a warning. At 100% the path selection is left alone.
 - Linux (Vulkan) already uses host render targets unless `render_target_path_vulkan = fsi` is set by hand.
 
-Multisampling only decides how the render targets the game itself draws with 2x MSAA are drawn on the host: native 2x MSAA, or 4x MSAA using two of its samples, for GPUs or drivers whose 2x MSAA misrenders. It cannot turn the game's multisampling off, and the compatibility choice costs more GPU time. The game sets the Xenos `native_2x_msaa` from it at every start, before the GPU starts, also replacing a `native_2x_msaa = false` that older launchers saved for "Off". The GPU reads it only at start, so changing it restarts the game once when you press PLAY.
+There is no multisampling choice: the game never draws into a multisampled render target, so one would change nothing. The game removes the `gw2_msaa_compatibility` and `native_2x_msaa` lines that earlier launchers saved.
 
 Bloom scales the intensity of the game's own bloom: Reduced halves its gains and Off sets them to zero. The bright geometry, colors and HUD are not changed, and the menus lose their glow too. Original is the default and leaves the game's rendering unchanged. A missing or unknown value is treated as Original. Like Frame rate, it applies on PLAY without a restart. Off does not change performance.
 
@@ -190,7 +189,7 @@ TRG Launcher is the `third_party/trg-launcher` submodule pinned to `b384a28` (ve
 2. Open About and check the rows, the Detailed logging toggle, Open logs folder and the two links (this repository and the original port), and the GITHUB link in the header.
 3. Change a Display setting and press Save. Restart the executable and confirm the value persisted.
 4. Check the Display page: window size list, monitor, aspect ratio, VSync (Windows) and Frame rate (Auto by default, only the monitor's rates above 60). Choose another Aspect Ratio and check that Window size changes to a size of that shape and that Render resolution shows its sizes; press PLAY and check that the game restarts once and that the log shows the format and `Guest back buffer`.
-5. Check the Graphics page: render resolution labels, anti-aliasing, multisampling (2x MSAA by default), texture filtering and Bloom (Original by default). On the Display page, check that Frame rate in title is On and Frame counter is Hidden by default.
+5. Check the Graphics page: render resolution labels, anti-aliasing, texture filtering and Bloom (Original by default). On the Display page, check that Frame rate in title is On and Frame counter is Hidden by default.
 5a. Bloom: compare Original, Reduced and Off in a level with many enemies and projectiles (choose each on the Graphics page and press PLAY). Reduced shows less glow than Original and Off shows none. In every mode the geometry, colors and HUD stay intact.
 6. Check the Controls page: keyboard toggle, remapping rows and Keyboard defaults; remap one key, Save, restart and confirm it persisted.
 7. Check Achievements: 12 entries, 200G, icons and earned state.

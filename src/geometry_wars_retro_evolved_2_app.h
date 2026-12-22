@@ -208,8 +208,6 @@ class GeometryWarsRetroEvolved2App : public rex::ReXApp {
                           [this] { return !launcher_open_; }, [this] { return CursorUiActive(); });
     gw2::ApplyWindowIcon();
     settings_->CaptureLateRegistered();
-    gw2::ApplyMultisampling(cvars_);
-    REXLOG_INFO("Multisampling: {}", REXCVAR_GET(gw2_msaa_compatibility) ? "4x MSAA (Compatibility)" : "2x MSAA");
     // Before the runtime builds the render target cache, which reads the path once; the launcher may open after it.
     if (gw2::ApplyInternalRenderPath(cvars_)) {
       REXLOG_INFO("Internal render resolution: using D3D12 host render targets");

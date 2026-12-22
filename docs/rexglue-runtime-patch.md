@@ -354,9 +354,8 @@ The Windows SDK is built without the Vulkan backend, so 0026 is Linux only.
 
 `native_2x_msaa = false` doesn't turn multisampling off: render targets the game creates with 2x MSAA get host 4x MSAA.
 Both backends now log once, when the render target cache starts, which host sample count such render targets get and
-why. The launcher's Multisampling choice (`gw2_msaa_compatibility`, see [launcher.md](launcher.md)) sets
-`native_2x_msaa` before the GPU starts: 2x MSAA, or 4x MSAA (Compatibility). The game creates its back buffer without
-MSAA; whether it creates any 2x MSAA render target is not known.
+why. No such target was ever found in this game when the native renderer was measured, so the launcher has no choice for
+it and `native_2x_msaa` keeps its default.
 
 ## Why 0029
 
