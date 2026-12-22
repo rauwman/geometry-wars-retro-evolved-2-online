@@ -8,8 +8,13 @@
 
 #include "bloom_rules.h"
 #include "guest_memory.h"
+#include "hdr_glow_blending.h"
+#include "launcher_cvars.h"
 
 REXCVAR_DEFINE_STRING(gw2_bloom, "original", "Geometry Wars", "Bloom glow: original, reduced or off");
+REXCVAR_DEFINE_STRING(gw2_hdr_glow_blending, "smooth", "Geometry Wars",
+                      "How enemies stand out from bright explosions in HDR: smooth, vivid, shadowed or original; "
+                      "smooth and vivid need the native renderer");
 REXCVAR_DECLARE(bool, hdr_output);
 
 namespace {
@@ -19,9 +24,8 @@ constexpr std::array<uint32_t, 3> kBloomGainAddresses = {0x821B3A30, 0x821B3A64,
 
 // Value field of the glow darkening: the glow in front takes the picture behind it away, by the sum of its colors times
 // this value (0.75, the composite shader's c3.z). In HDR the sum goes past 1.0 and leaves hard-edged holes in an
-// explosion; 0.5 keeps the soft shadow the game has without HDR.
+// explosion, so gw2_hdr_glow_blending chooses the value there (hdr_glow_blending.h).
 constexpr uint32_t kGlowDarkeningAddress = 0x821B3CC4;
-constexpr float kHdrGlowDarkening = 0.5f / 0.75f;
 
 float LoadFloat(const uint8_t* base, uint32_t addr) {
   return std::bit_cast<float>(gw2::LoadBE32(base, addr));
@@ -37,8 +41,9 @@ void StoreFloat(uint8_t* base, uint32_t addr, float value) {
 REX_EXTERN(__imp__sub_820653C8);
 REX_HOOK_RAW(sub_820653C8) {
   const float scale = gw2::bloom::Scale(gw2::bloom::ParseMode(REXCVAR_GET(gw2_bloom)));
-  const float darkening = REXCVAR_GET(hdr_output) ? kHdrGlowDarkening : 1.0f;
-  if (scale == 1.0f && darkening == 1.0f) {
+  // The first value stays, as in the presenter: a later change of HDR waits for a restart.
+  static const bool hdr = REXCVAR_GET(hdr_output);
+  if (scale == 1.0f && !hdr) {
     __imp__sub_820653C8(ctx, base);
     return;
   }
@@ -49,7 +54,11 @@ REX_HOOK_RAW(sub_820653C8) {
     StoreFloat(base, kBloomGainAddresses[i], original[i] * scale);
   }
   const float original_darkening = LoadFloat(base, kGlowDarkeningAddress);
-  StoreFloat(base, kGlowDarkeningAddress, original_darkening * darkening);
+  if (hdr) {
+    static const bool native_renderer = gw2::HdrGlowBlendingAvailable();
+    StoreFloat(base, kGlowDarkeningAddress,
+               gw2::HdrGlowDarkening(gw2::ParseHdrGlowBlending(REXCVAR_GET(gw2_hdr_glow_blending)), native_renderer));
+  }
   __imp__sub_820653C8(ctx, base);
   StoreFloat(base, kGlowDarkeningAddress, original_darkening);
   for (std::size_t i = 0; i < kBloomGainAddresses.size(); ++i) {

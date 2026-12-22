@@ -44,6 +44,7 @@ std::vector<ManagedSetting> BuildManagedSettings() {
       {kHdrKey, ValueKind::kBool},
       {kHdrPaperWhiteKey, ValueKind::kInt},
       {kHdrPeakKey, ValueKind::kInt},
+      {kHdrGlowBlendingKey, ValueKind::kString},
       {kHdrHighlightStrengthKey, ValueKind::kString},
       {kHdrHighlightSaturationKey, ValueKind::kString},
       {kHdrDebugViewKey, ValueKind::kBool},

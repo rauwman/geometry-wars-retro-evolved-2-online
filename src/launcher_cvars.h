@@ -55,6 +55,11 @@ inline bool SmoothGlowAvailable() {
   return ChosenGraphicsApi() == GraphicsApi::kD3D12 || rex::cvar::GetFlagByName("gw2_renderer") == "native";
 }
 
+// Smooth and Vivid of HDR glow blending exist in the native renderer only.
+inline bool HdrGlowBlendingAvailable() {
+  return ChosenGraphicsApi() == GraphicsApi::kVulkan && rex::cvar::GetFlagByName("gw2_renderer") == "native";
+}
+
 // Loads the player's settings over the shipped config. Values for cvars registered later are kept for them.
 void LoadPlayerSettings(const std::filesystem::path& player_file);
 

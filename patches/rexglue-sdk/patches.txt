@@ -75,3 +75,4 @@
 0074-windows-query-protect-cheap.windows.patch               windows   rexruntime
 0075-native-renderer-only.patch                         windows,linux   rexgpu-xenos
 0076-linux-shm-name-removed-early.linux.patch           linux           rexruntime
+0077-vulkan-hdr-glow-blending.patch                     windows,linux   rexgpu-xenos

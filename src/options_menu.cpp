@@ -159,22 +159,30 @@ std::vector<Page> BuildPages(const GameSettings& settings) {
   graphics.note = "Graphics card is launcher-only: change it before pressing Play.";
   pages.push_back(std::move(graphics));
 
-#if defined(_WIN32)
   Page hdr{"HDR", {}};
+  Row blending = ChoiceRow("HDR glow blending", "How enemies stand out from bright explosions in HDR.",
+                           kHdrGlowBlendingKey, kHdrGlowBlendingDefault,
+                           HdrGlowBlendingChoices(HdrGlowBlendingAvailable(),
+                                                  settings.Get(kHdrGlowBlendingKey, kHdrGlowBlendingDefault)));
+#if defined(_WIN32)
   hdr.rows.push_back(ChoiceRow("HDR", "Neon light the game adds up goes brighter than white. Needs Windows HDR on.",
                                kHdrKey, kHdrDefault ? "true" : "false", HdrChoices()));
   hdr.rows.push_back(ChoiceRow("HDR paper white", "Brightness of the game's normal white and of the overlays.",
                                kHdrPaperWhiteKey, kHdrPaperWhiteAuto, HdrPaperWhiteChoices()));
   hdr.rows.push_back(
       ChoiceRow("HDR peak brightness", "The brightest the highlights go.", kHdrPeakKey, kHdrPeakDefault, HdrPeakChoices()));
+  hdr.rows.push_back(std::move(blending));
   hdr.rows.push_back(ChoiceRow("HDR highlight strength", "How far above white the brightest highlights push.",
                                kHdrHighlightStrengthKey, kHdrHighlightStrengthDefault, HdrStrengthChoices()));
   hdr.rows.push_back(ChoiceRow("HDR highlight saturation", "Color strength of the brightest highlights.",
                                kHdrHighlightSaturationKey, kHdrHighlightSaturationDefault, HdrStrengthChoices()));
   hdr.rows.push_back(BoolRow("HDR debug view", "Highlights the pixels driven above white.", kHdrDebugViewKey,
                              kHdrDebugViewDefault, "Off", "On"));
-  pages.push_back(std::move(hdr));
+#else
+  hdr.rows.push_back(std::move(blending));
+  hdr.note = "HDR and HDR paper white are launcher-only: change them before pressing Play.";
 #endif
+  pages.push_back(std::move(hdr));
 
   Page controls{std::string(PageName(PageId::kControls)), {}};
   controls.rows.push_back(BoolRow("Vibration", "Controller rumble.", kVibrationKey, kVibrationDefault, "Off", "On"));

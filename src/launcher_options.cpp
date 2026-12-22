@@ -10,6 +10,7 @@
 
 #include "bloom_rules.h"
 #include "frame_limiter.h"
+#include "hdr_glow_blending.h"
 #include "internal_render_scale.h"
 #include "launcher_settings.h"
 
@@ -164,6 +165,19 @@ std::vector<SettingChoice> HdrPeakChoices() {
     choices.push_back({value, value + (value == kHdrPeakDefault ? " nits (Recommended)" : " nits")});
   }
   return choices;
+}
+
+std::vector<SettingChoice> HdrGlowBlendingChoices(bool native_renderer, const std::string& stored) {
+  const auto value = [](HdrGlowBlending mode) { return std::string(HdrGlowBlendingName(mode)); };
+  if (native_renderer) {
+    return {{value(HdrGlowBlending::kSmooth), "Smooth"},
+            {value(HdrGlowBlending::kVivid), "Vivid"},
+            {value(HdrGlowBlending::kShadowed), "Shadowed"},
+            {value(HdrGlowBlending::kOriginal), "Original"}};
+  }
+  const HdrGlowBlending mode = ParseHdrGlowBlending(stored);
+  return {{value(mode == HdrGlowBlending::kOriginal ? HdrGlowBlending::kShadowed : mode), "Shadowed"},
+          {value(HdrGlowBlending::kOriginal), "Original"}};
 }
 
 std::vector<SettingChoice> FrameRateChoices(const std::vector<int>& screen_rates, int current_rate, int stored) {

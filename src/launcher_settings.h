@@ -52,6 +52,8 @@ inline constexpr char kHdrPaperWhiteAuto[] = "0";
 inline constexpr char kHdrPeakKey[] = "hdr_peak_nits";
 // A fixed value for every display: what Windows reports as the display's peak can be far below what it can show.
 inline constexpr char kHdrPeakDefault[] = "1000";
+inline constexpr char kHdrGlowBlendingKey[] = "gw2_hdr_glow_blending";
+inline constexpr char kHdrGlowBlendingDefault[] = "smooth";
 inline constexpr char kHdrHighlightStrengthKey[] = "hdr_highlight_strength";
 inline constexpr char kHdrHighlightStrengthDefault[] = "1.0";
 inline constexpr char kHdrHighlightSaturationKey[] = "hdr_highlight_saturation";

@@ -53,6 +53,9 @@ std::vector<SettingChoice> HdrChoices();
 std::vector<SettingChoice> GraphicsApiChoices();
 std::vector<SettingChoice> HdrPaperWhiteChoices();
 std::vector<SettingChoice> HdrPeakChoices();
+// Direct3D 12 has Shadowed and Original only. There Shadowed stands for a stored Smooth or Vivid too and keeps it, so
+// going back to Vulkan brings that choice back.
+std::vector<SettingChoice> HdrGlowBlendingChoices(bool native_renderer, const std::string& stored);
 // "Auto", "60 - Original" and the screen's rates above 60. A stored value outside these stays selectable.
 std::vector<SettingChoice> FrameRateChoices(const std::vector<int>& screen_rates, int current_rate, int stored);
 
