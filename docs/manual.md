@@ -16,11 +16,6 @@
 
 <img width="1920" height="1080" alt="The game's main menu" src="images/main-menu.webp" />
 
-> **This project is based on** [saulob's PC port](https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled). It adds an
-> optional **online leaderboard**: a hosted global board plus a friends board, shown in the game's own
-> leaderboard screens. Everything else is the original port, with all credit to its author. See
-> [docs/online.md](online.md). Without an online name the game stays fully offline, as before.
-
 
 What is new in each version is in the [release notes](https://github.com/rauwman/vector-evolved/releases).
 
@@ -189,6 +184,7 @@ How the launcher, settings and installer work is described in [docs/launcher.md]
 
 ## Credits
 
+- [saulob](https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled): the original PC port. This project started from it (v0.6.1) and still contains parts of its code.
 - Geometry Wars: Retro Evolved 2 by Bizarre Creations, published by Microsoft Game Studios for Xbox Live Arcade (2008). This is an unofficial fan-made PC port. It is not affiliated with or endorsed by them or by any rights holder, and it contains none of their files.
 - [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) for the recompiler and runtime (BSD 3-Clause)
 - [TRG Launcher](https://github.com/TekRantGaming/trg-launcher), the launcher interface, pinned at v1.1.0. The referenced revision contains no explicit license file.

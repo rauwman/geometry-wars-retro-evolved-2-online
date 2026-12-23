@@ -12,7 +12,7 @@
 
 <img width="1920" height="1080" alt="The game's main menu" src="docs/images/main-menu.webp" />
 
-Vector Evolved is an unofficial fan-made PC version of the Xbox 360 game Geometry Wars: Retro Evolved 2, with a global leaderboard, replays, player cards and a native Linux / Steam Deck build. It is based on [saulob's PC port](https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled), which statically recompiled the game to a native program with the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk). The original port is their work, with all credit to them; this project is now developed on its own. It is not affiliated with or endorsed by the game's makers or publishers. **No game files are included.** The download contains no game files and no game code: on the first start, the launcher builds the game code on your PC from your own copy.
+Vector Evolved is an unofficial fan-made PC version of the Xbox 360 game Geometry Wars: Retro Evolved 2, with a global leaderboard, replays, player cards and a native Linux / Steam Deck build. It is not affiliated with or endorsed by the game's makers or publishers. **No game files are included.** The download contains no game files and no game code: on the first start, the launcher builds the game code on your PC from your own copy.
 
 ## What this version adds
 
@@ -36,7 +36,7 @@ The leaderboard server is hosted for you at `gw2.rauwman.org`; the launcher has 
 
 ## Download
 
-**VectorEvolved-v1.6.5-windows-x64.zip** from the [latest release](https://github.com/rauwman/vector-evolved/releases/latest). This project has its own version numbers; this release is based on v0.6.1 of saulob's port. The launcher checks this repository's releases for updates.
+**VectorEvolved-v1.6.5-windows-x64.zip** from the [latest release](https://github.com/rauwman/vector-evolved/releases/latest). The launcher checks this repository's releases for updates.
 
 You need Windows 10 or 11 (64-bit), a graphics card with Vulkan or DirectX 12 and **your own Geometry Wars: Retro Evolved 2 Xbox Live Arcade package**. Extract the ZIP, run `geometry_wars_retro_evolved_2.exe` and install the game from your package on the launcher's **Play** page. The exact game version, launcher pages, saves and troubleshooting are in the [full manual](docs/manual.md).
 
@@ -48,7 +48,13 @@ You need Windows 10 or 11 (64-bit), a graphics card with Vulkan or DirectX 12 an
 
 - [Full manual](docs/manual.md): requirements, installing, launcher, building it yourself
 - [Global leaderboard and friends](docs/online.md) and [making a release](docs/releasing.md)
-- [Original PC port by saulob](https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled)
+
+## Credits
+
+- [saulob](https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled): the original PC port. This project started from it (v0.6.1) and still contains parts of its code.
+- [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk): recompiler and runtime.
+- [TRG Launcher](https://github.com/TekRantGaming/trg-launcher): the launcher interface.
+- Geometry Wars: Retro Evolved 2 was made by Bizarre Creations. This project is not affiliated with or endorsed by the game's makers or publishers.
 
 ## License
 
