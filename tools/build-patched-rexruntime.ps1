@@ -146,6 +146,12 @@ function Install-PatchedRuntime([string[]]$Configs) {
 
         Import-VsEnvironment
         $flags = $RexBuildFlags.Replace('<source>', $srcCmake)
+        # ReXGlue writes the configure time into the runtime. A fixed one (UTC, whatever the PC's time zone) gives the
+        # same file for the same inputs.
+        $oldEpoch = $env:SOURCE_DATE_EPOCH
+        $oldZone = $env:TZ
+        $env:SOURCE_DATE_EPOCH = $Baseline.SOURCE_DATE_EPOCH
+        $env:TZ = 'UTC0'
         Push-Location $src
         try {
             $pgoProfile = (Get-RuntimePgo).Profile.Replace('\', '/')
@@ -154,7 +160,11 @@ function Install-PatchedRuntime([string[]]$Configs) {
             foreach ($c in $Configs) {
                 Invoke-Native "ReXGlue build ($c)" { cmake --build out/build/win-amd64 --config $c --target $patched @parallel }
             }
-        } finally { Pop-Location }
+        } finally {
+            Pop-Location
+            $env:SOURCE_DATE_EPOCH = $oldEpoch
+            $env:TZ = $oldZone
+        }
 
         $built = @{}
         foreach ($c in $Configs) {

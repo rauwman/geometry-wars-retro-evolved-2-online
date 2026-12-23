@@ -627,9 +627,11 @@ PulseAudio, libdecor and PipeWire headers). `tools/setup-linux-build-env.sh` ins
 [linux.md](linux.md).
 
 The Release libraries are compiled with `-ffile-prefix-map`, and the scripts refuse a Release file that embeds the
-build folder or equals the stock one. The binaries are not bit-for-bit reproducible; what is verified is the inputs
-and the hash of each installed file. `.\tools\build-patched-rexruntime.ps1 -Restore` puts every stock Windows file
-back; the next build prepares the branch's files again.
+build folder or equals the stock one. ReXGlue writes its configure time into the runtime, so the scripts fix it with
+`SOURCE_DATE_EPOCH` from `baseline.env` (read as UTC): the same inputs, compiler and system libraries give the same
+Release files bit for bit. What the build verifies is the inputs and the hash of each installed file.
+`.\tools\build-patched-rexruntime.ps1 -Restore` puts every stock Windows file back; the next build prepares the
+branch's files again.
 
 ## Allocator stress test
 

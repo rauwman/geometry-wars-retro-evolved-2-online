@@ -107,7 +107,7 @@ function Get-RuntimeInputs {
                "platform=$RexPlatform")
     foreach ($patch in Get-SelectedPatches) { $lines += "patch=$($patch.Name) $(Get-FileSha256 $patch.Path) $($patch.Targets -join ',')" }
     $lines += @("targets=$((Get-PatchedTargets) -join ' ')", "compiler=$(Get-CompilerIdentity)", "flags=$RexBuildFlags",
-               "pgo=$((Get-RuntimePgo).Mode)")
+               "pgo=$((Get-RuntimePgo).Mode)", "source_date_epoch=$($baseline.SOURCE_DATE_EPOCH)")
     return $lines
 }
 

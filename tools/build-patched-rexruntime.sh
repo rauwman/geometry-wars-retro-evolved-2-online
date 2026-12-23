@@ -99,6 +99,7 @@ inputs() {
   echo "targets=${PATCHED_TARGETS[*]}"
   echo "compiler=$("$CXX" --version | sed -n 1p)"
   echo "flags=$FLAGS_TEMPLATE"
+  echo "source_date_epoch=$SOURCE_DATE_EPOCH"
 }
 
 # Every RUNPATH entry must be relative to the library itself.
@@ -320,6 +321,9 @@ if [ "${#PATCHED_TARGETS[@]}" -gt 0 ]; then
   FLAGS="${FLAGS_TEMPLATE/<source>/$SRC}"
   (
     cd "$SRC"
+    # ReXGlue writes the configure time into the runtime. A fixed one (UTC, whatever the PC's time zone) gives the same
+    # file for the same inputs.
+    export SOURCE_DATE_EPOCH TZ=UTC0
     # The libraries are taken from the build tree, which lies outside the binary folder, so CMake would give them an
     # absolute build RUNPATH; the install RUNPATH ($ORIGIN) is what the release files carry.
     cmake --preset linux-amd64 "-DCMAKE_C_COMPILER=$CC" "-DCMAKE_CXX_COMPILER=$CXX" \

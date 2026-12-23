@@ -151,8 +151,13 @@ if ! "$SDK/bin/rexglue" --version >/dev/null 2>&1; then
   echo "== rexglue code generator (the stock one needs a newer glibc than the baseline)"
   GEN_SRC="$WORK/rexglue-sdk-src"
   GEN_BUILD="$GEN_SRC/out/build/linux-amd64"
-  cmake -S "$GEN_SRC" -B "$GEN_BUILD" "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-rpath,'\$ORIGIN/../lib'" >/dev/null
-  cmake --build "$GEN_BUILD" --config Release --target rexglue --parallel
+  (
+    # The same fixed build time as the runtime's (tools/build-patched-rexruntime.sh).
+    . "$ROOT/patches/rexglue-sdk/baseline.env"
+    export SOURCE_DATE_EPOCH TZ=UTC0
+    cmake -S "$GEN_SRC" -B "$GEN_BUILD" "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-rpath,'\$ORIGIN/../lib'" >/dev/null
+    cmake --build "$GEN_BUILD" --config Release --target rexglue --parallel
+  )
   cp "$GEN_SRC/out/linux-amd64/Release/rexglue" "$SDK/bin/rexglue"
   [ "$("$SDK/bin/rexglue" --version | tr -d '[:space:]')" = "$SDK_VERSION" ] || fail "the built rexglue is not ReXGlue $SDK_VERSION"
 fi
