@@ -26,3 +26,11 @@ The launcher offers the update itself (**UPDATE NOW**); that is the safest way. 
 - The two files that start with **GeometryWarsRetroEvolved2** are the same downloads under the old name. Older versions need them to update themselves.
 
 Each download has a matching `.sha256` file. Compare the SHA-256 of the file you downloaded with it.
+
+### Virus scan
+
+Microsoft Defender found nothing, and VirusTotal scanned the files on 2026-12-23. Each report is linked, the numbers are the engines that flagged the file.
+
+- [VectorEvolved-v1.6.5-windows-x64.zip](https://www.virustotal.com/gui/file/40ed5c51c96beaf64b3b393cd4dea14605ebf06af0fc23d672f8c2c18dce6f96): 0 of 68 engines
+- [VectorEvolved-v1.6.5-x86_64.AppImage](https://www.virustotal.com/gui/file/9ad1e355842d704a4477da5893d8c1381bc721308fcda36c728b98c182243a3f): 0 of 62 engines
+- [VectorEvolved-v1.6.5-x86_64.tar.gz](https://www.virustotal.com/gui/file/c5949b07cb753df527ccfd8de98a67738a39bfa681ea60f9b4935c8b82cf8db7): 0 of 63 engines
