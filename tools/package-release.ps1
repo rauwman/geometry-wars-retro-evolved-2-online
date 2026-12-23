@@ -6,10 +6,10 @@
 .DESCRIPTION
   Builds into build-release\ (the normal build\ folder is not touched), stages the files
   the program needs, refuses to continue if the staging folder holds game or user files,
-  then writes dist\GeometryWarsRetroEvolved2-v<version>-windows-x64.zip and its .sha256 file.
+  then writes dist\VectorEvolved-v<version>-windows-x64.zip and its .sha256 file.
   The version is set(GW2_MOD_VERSION) in CMakeLists.txt; the project VERSION is the upstream version it is based on.
   The update helper, trg-updater.exe, is built with MSYS2 CLANG64 by build-updater.ps1; its debug information,
-  trg-updater.debug, goes to dist\GeometryWarsRetroEvolved2-v<version>-windows-x64-symbols\, which is not packaged.
+  trg-updater.debug, goes to dist\VectorEvolved-v<version>-windows-x64-symbols\, which is not packaged.
   The ZIP holds the files at its root; it is extracted again and checked.
 
 .EXAMPLE
@@ -18,7 +18,7 @@
   .\tools\package-release.ps1 -Clean       # clean Release build first
   .\tools\package-release.ps1 -SkipBuild   # package the existing build-release\ output
   .\tools\package-release.ps1 -SkipBuild -OutDir build-release\package   # write somewhere other than dist\
-  .\tools\package-release.ps1 -VerifyOnly dist\GeometryWarsRetroEvolved2-v1.2.1-windows-x64.zip   # check a staged folder or a ZIP
+  .\tools\package-release.ps1 -VerifyOnly dist\VectorEvolved-v1.2.1-windows-x64.zip   # check a staged folder or a ZIP
 
   The leaderboard server is built into the program, so the package carries no server address, and the script refuses
   to package a build whose geometry_wars_retro_evolved_2.toml holds one. Which server is built in is set here: -OnlineUrl,
@@ -165,15 +165,17 @@ $cmake = Get-Content (Join-Path $Root 'CMakeLists.txt') -Raw
 if ($cmake -notmatch '(?m)^\s*project\(\s*geometry_wars_retro_evolved_2\s+VERSION\s+(\d+\.\d+\.\d+)') { throw 'Project VERSION not found in CMakeLists.txt' }
 $Version = $Matches[1]
 if ($cmake -match '(?m)^\s*set\(GW2_VERSION_SUFFIX\s+"([^"]*)"\)') { $Version += $Matches[1] }
-# The fork's own version, set(GW2_MOD_VERSION "1.0.0"): GeometryWarsRetroEvolved2-v1.0.0-windows-x64.zip. The project VERSION is the upstream version.
+# The fork's own version, set(GW2_MOD_VERSION "1.0.0"): VectorEvolved-v1.0.0-windows-x64.zip. The project VERSION is the upstream version.
 if ($cmake -notmatch '(?m)^\s*set\(\s*GW2_MOD_VERSION\s+"(\d+\.\d+\.\d+)"\s*\)') { throw 'set(GW2_MOD_VERSION "x.y.z") not found in CMakeLists.txt' }
 $ModVersion = $Matches[1]
-$Name = "GeometryWarsRetroEvolved2-v$ModVersion-windows-x64"
+$Name = "VectorEvolved-v$ModVersion-windows-x64"
 $Dist = if (-not $OutDir) { Join-Path $Root 'dist' } elseif ([IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path $Root $OutDir }
 $Stage = Join-Path $Dist $Name
 $Symbols = Join-Path $Dist "$Name-symbols"
 $Zip = Join-Path $Dist "$Name.zip"
 $ShaFile = Join-Path $Dist "$Name.sha256"
+# The same ZIP under the name used up to v1.6.4: the updater of those versions looks for exactly this name.
+$OldNameZip = Join-Path $Dist "GeometryWarsRetroEvolved2-v$ModVersion-windows-x64.zip"
 
 Write-Host ''
 Write-Host "Geometry Wars: Retro Evolved 2 $Version - Windows release package (local only)"
@@ -302,6 +304,7 @@ try {
 
 $hash = (Get-FileHash $Zip -Algorithm SHA256).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText($ShaFile, "$hash  $Name.zip`n", $Utf8NoBom)
+Copy-Item -LiteralPath $Zip $OldNameZip -Force
 
 Write-Host ''
 Write-Host '===================================================='
@@ -310,6 +313,7 @@ Write-Host '===================================================='
 Write-Host "  ZIP:     $Zip ($([math]::Round((Get-Item $Zip).Length / 1MB, 1)) MB)"
 Write-Host "  SHA-256: $hash"
 Write-Host "  Hash file: $ShaFile"
+Write-Host "  Same ZIP under the old name: $OldNameZip"
 Write-Host '  Public release: no server address.'
 Write-Host "  Symbols: $Symbols (not in the package)"
 Write-Host '  Contents:'

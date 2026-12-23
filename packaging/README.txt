@@ -1,11 +1,12 @@
-Geometry Wars: Retro Evolved 2 - PC port
+Vector Evolved
 Version @VERSION@
 
-Geometry Wars: Retro Evolved 2 for Xbox Live Arcade, statically recompiled to
-run natively on Windows with the ReXGlue SDK.
+Vector Evolved is an unofficial PC version of Geometry Wars: Retro Evolved 2 for
+Xbox Live Arcade, statically recompiled to run natively on Windows with the
+ReXGlue SDK.
 
 Source code and issue tracker:
-https://github.com/rauwman/geometry-wars-retro-evolved-2-online
+https://github.com/rauwman/vector-evolved
 
 
 NO GAME FILES ARE INCLUDED
@@ -133,7 +134,7 @@ deleting the old folder deletes "user_data" with it.
 
 If the game does not start or crashes, please attach the newest file from the
 "logs" folder to a report at
-https://github.com/rauwman/geometry-wars-retro-evolved-2-online/issues
+https://github.com/rauwman/vector-evolved/issues
 
 
 LICENSE

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the Linux x86_64 Release and packages GeometryWarsRetroEvolved2Recompiled-v<mod version>-x86_64.AppImage
+# Builds the Linux x86_64 Release and packages VectorEvolved-v<mod version>-x86_64.AppImage
 # and a .tar.gz with the AppImage into dist/.
 # Local only: nothing is published, tagged or uploaded. Run on Linux or WSL.
 #
@@ -86,8 +86,8 @@ APP_ID="$(sed -nE 's/^[[:space:]]*constexpr char kApplicationId\[\] = "([^"]+)";
 [[ "$APP_ID" =~ ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+$ ]] ||
   fail "src/launcher_platform_linux.cpp must declare kApplicationId exactly once, as a dotted name on one line (found: '$APP_ID')"
 [ -f "$ROOT/packaging/linux/$APP_ID.desktop" ] || fail "packaging/linux/$APP_ID.desktop is missing: the desktop file is named after kApplicationId"
-NAME="GeometryWarsRetroEvolved2Recompiled-v$MOD_VERSION-x86_64"
-echo "Geometry Wars: Retro Evolved 2 Recompiled $VERSION - Linux AppImage (local only)"
+NAME="VectorEvolved-v$MOD_VERSION-x86_64"
+echo "Vector Evolved $MOD_VERSION - Linux AppImage (local only)"
 
 echo "== Host"
 HOST_GLIBC="$(getconf GNU_LIBC_VERSION | cut -d' ' -f2)"
@@ -341,12 +341,15 @@ trap 'rm -rf "$CHECK"' EXIT
 bash "$ROOT/tools/check-glibc-baseline.sh" --max "$MAX_GLIBC" "$OUT" "$CHECK/squashfs-root" ||
   { rm -f "$OUT"; fail "the AppImage does not meet the glibc $MAX_GLIBC baseline"; }
 (cd "$OUT_DIR" && sha256sum "$NAME.AppImage" > "$NAME.sha256")
+# The same AppImage under the name used up to v1.6.4: the updater of those versions looks for exactly this name.
+OLD_NAME_OUT="$OUT_DIR/GeometryWarsRetroEvolved2Recompiled-v$MOD_VERSION-x86_64.AppImage"
+cp -p "$OUT" "$OLD_NAME_OUT"
 
 echo "== Installer bundle"
 # A browser download drops the executable bit of an AppImage; unpacking a .tar.gz keeps it, so the AppImage
 # starts with a double click. The folder and the AppImage inside the archive have no version in their names: the
 # launcher's self-update replaces the AppImage under its installed name, so a versioned name would go stale, and
-# shortcuts or Steam entries keep working. (The AppImage released on its own keeps the versioned name.)
+# shortcuts or Steam entries keep working; they also keep the project's old name for that. (The AppImage released on its own keeps the versioned name.)
 BUNDLE="$(mktemp -d)"
 trap 'rm -rf "$CHECK" "$BUNDLE"' EXIT
 INNER="GeometryWarsRetroEvolved2Recompiled"
@@ -354,7 +357,8 @@ mkdir -p "$BUNDLE/$INNER"
 cp "$OUT" "$BUNDLE/$INNER/$INNER.AppImage"
 cp "$WORK/recomplauncher.json" "$BUNDLE/$INNER/recomplauncher.json"
 cat > "$BUNDLE/$INNER/README.txt" <<EOF
-Geometry Wars: Retro Evolved 2 Recompiled v$MOD_VERSION, based on upstream $VERSION (Linux x86_64)
+Vector Evolved v$MOD_VERSION, based on upstream $VERSION (Linux x86_64)
+An unofficial PC version of Geometry Wars: Retro Evolved 2 for Xbox Live Arcade.
 
 Unpack this archive (not just the AppImage file) and start $INNER.AppImage with a double click.
 Put the folder wherever you like: the game files, settings and saves are stored next to the AppImage.
@@ -375,6 +379,7 @@ echo " APPIMAGE READY (nothing was published)"
 echo "===================================================="
 echo "  AppImage: $OUT ($(du -h "$OUT" | cut -f1))"
 echo "  SHA-256:  $(cut -d' ' -f1 "$OUT_DIR/$NAME.sha256")"
+echo "  Same AppImage under the old name: $OLD_NAME_OUT"
 echo "  Bundle:   $TARBALL ($(du -h "$TARBALL" | cut -f1))"
 echo "  Contents:"
 echo "$EXPECTED" | sed 's/^/    /'

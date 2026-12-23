@@ -15,8 +15,8 @@
 namespace gw2 {
 namespace {
 
-constexpr const char* kReleasesUrl =
-    "https://api.github.com/repos/rauwman/geometry-wars-retro-evolved-2-online/releases/latest";
+// The repository by its number, which stays the same when the repository is renamed.
+constexpr const char* kReleasesUrl = "https://api.github.com/repositories/1422644262/releases/latest";
 
 std::optional<std::string> Environment(const char* name) {
 #if defined(_WIN32)
@@ -79,11 +79,8 @@ trg::update::UpdateConfig MakeUpdateConfig(const std::filesystem::path& install_
 
 #if defined(_WIN32)
   config.package_kind = UpdatePackageKind::kZip;
-  config.asset_name = [](const SemanticVersion& version) {
-    return "GeometryWarsRetroEvolved2-v" + version.CoreString() + "-windows-x64.zip";
-  };
-  config.checksum_asset_name = [](const SemanticVersion& version) {
-    return "GeometryWarsRetroEvolved2-v" + version.CoreString() + "-windows-x64.sha256";
+  config.asset_suffix = [](const SemanticVersion& version) {
+    return "-v" + version.CoreString() + "-windows-x64.zip";
   };
   config.restart_executable = install_dir / "geometry_wars_retro_evolved_2.exe";
   config.required_staged_files = {"geometry_wars_retro_evolved_2.exe"};
@@ -94,11 +91,8 @@ trg::update::UpdateConfig MakeUpdateConfig(const std::filesystem::path& install_
   }
 #else
   config.package_kind = UpdatePackageKind::kAppImage;
-  config.asset_name = [](const SemanticVersion& version) {
-    return "GeometryWarsRetroEvolved2Recompiled-v" + version.CoreString() + "-x86_64.AppImage";
-  };
-  config.checksum_asset_name = [](const SemanticVersion& version) {
-    return "GeometryWarsRetroEvolved2Recompiled-v" + version.CoreString() + "-x86_64.sha256";
+  config.asset_suffix = [](const SemanticVersion& version) {
+    return "-v" + version.CoreString() + "-x86_64.AppImage";
   };
   std::filesystem::path appimage;
   if (trg::update::HasOriginalAppImage(appimage)) {

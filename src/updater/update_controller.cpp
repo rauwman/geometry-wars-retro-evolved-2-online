@@ -199,16 +199,13 @@ void UpdateController::StartCheck(bool manual) {
       outcome->up_to_date = true;
       return std::string();
     }
-    if (!config.asset_name) {
+    const std::string suffix = config.asset_suffix ? config.asset_suffix(release->version) : std::string();
+    if (suffix.empty()) {
       return std::string("The updater has no package name for this build.");
     }
-    const std::string name = config.asset_name(release->version);
-    if (name.empty()) {
-      return std::string("The updater has no package name for this build.");
-    }
-    const ReleaseAsset* asset = FindAsset(*release, name);
+    const ReleaseAsset* asset = FindAssetBySuffix(*release, suffix);
     if (!asset) {
-      return "The latest release does not include " + name + ".";
+      return "The latest release does not include a package ending in " + suffix + ".";
     }
     if (!IsHttpsUrl(asset->download_url)) {
       return std::string("The update package address is not secure.");
@@ -217,16 +214,11 @@ void UpdateController::StartCheck(bool manual) {
       return std::string("The update package has an invalid size.");
     }
     outcome->asset = *asset;
-    if (config.checksum_asset_name) {
-      const std::string checksum_name = config.checksum_asset_name(release->version);
-      if (!checksum_name.empty()) {
-        if (const ReleaseAsset* found = FindAsset(*release, checksum_name); found) {
-          if (!IsHttpsUrl(found->download_url)) {
-            return std::string("The checksum address is not secure.");
-          }
-          outcome->checksum_asset = *found;
-        }
+    if (const ReleaseAsset* found = FindChecksumAsset(*release, *asset); found) {
+      if (!IsHttpsUrl(found->download_url)) {
+        return std::string("The checksum address is not secure.");
       }
+      outcome->checksum_asset = *found;
     }
     outcome->available = true;
     return std::string();

@@ -164,6 +164,26 @@ const ReleaseAsset* FindAsset(const Release& release, std::string_view name) {
   return nullptr;
 }
 
+const ReleaseAsset* FindAssetBySuffix(const Release& release, std::string_view suffix) {
+  if (suffix.empty()) {
+    return nullptr;
+  }
+  for (const ReleaseAsset& asset : release.assets) {
+    if (asset.name.size() > suffix.size() && std::string_view(asset.name).ends_with(suffix)) {
+      return &asset;
+    }
+  }
+  return nullptr;
+}
+
+const ReleaseAsset* FindChecksumAsset(const Release& release, const ReleaseAsset& package) {
+  const size_t dot = package.name.rfind('.');
+  if (dot == std::string::npos) {
+    return nullptr;
+  }
+  return FindAsset(release, package.name.substr(0, dot) + ".sha256");
+}
+
 std::optional<std::string> ParseSha256Digest(std::string_view digest) {
   const std::string trimmed = Trim(digest);
   if (trimmed.size() != 71 || Lower(trimmed.substr(0, 7)) != "sha256:") {

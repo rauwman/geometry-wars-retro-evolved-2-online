@@ -1,18 +1,18 @@
 <div align="center">
 
-# Geometry Wars: Retro Evolved 2 - PC Port
+# Vector Evolved
 
 ### Global leaderboard, replays and smoother play on Windows, Linux and Steam Deck
 
-[![Latest release](https://img.shields.io/github/v/release/rauwman/geometry-wars-retro-evolved-2-online?style=for-the-badge&label=release&color=943cff&labelColor=07101f&cacheSeconds=300)](https://github.com/rauwman/geometry-wars-retro-evolved-2-online/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/rauwman/geometry-wars-retro-evolved-2-online/total?style=for-the-badge&color=943cff&labelColor=07101f&cacheSeconds=300)](https://github.com/rauwman/geometry-wars-retro-evolved-2-online/releases)
+[![Latest release](https://img.shields.io/github/v/release/rauwman/vector-evolved?style=for-the-badge&label=release&color=943cff&labelColor=07101f&cacheSeconds=300)](https://github.com/rauwman/vector-evolved/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/rauwman/vector-evolved/total?style=for-the-badge&color=943cff&labelColor=07101f&cacheSeconds=300)](https://github.com/rauwman/vector-evolved/releases)
 [![Platform](https://img.shields.io/badge/PLATFORM-WINDOWS%20%C2%B7%20LINUX%20%C2%B7%20STEAM%20DECK-943cff?style=for-the-badge&labelColor=07101f)](#download)
 
 </div>
 
 <img width="1920" height="1080" alt="The game's main menu" src="docs/images/main-menu.webp" />
 
-This is an unofficial fan-made PC version of the Xbox 360 game Geometry Wars: Retro Evolved 2, with a global leaderboard, replays, player cards and a native Linux / Steam Deck build. It is based on [saulob's PC port](https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled), which statically recompiled the game to a native program with the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk). The original port is their work, with all credit to them; this project is now developed on its own. It is not affiliated with or endorsed by the game's makers or publishers. **No game files are included.** The download contains no game files and no game code: on the first start, the launcher builds the game code on your PC from your own copy.
+Vector Evolved is an unofficial fan-made PC version of the Xbox 360 game Geometry Wars: Retro Evolved 2, with a global leaderboard, replays, player cards and a native Linux / Steam Deck build. It is based on [saulob's PC port](https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled), which statically recompiled the game to a native program with the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk). The original port is their work, with all credit to them; this project is now developed on its own. It is not affiliated with or endorsed by the game's makers or publishers. **No game files are included.** The download contains no game files and no game code: on the first start, the launcher builds the game code on your PC from your own copy.
 
 ## What this version adds
 
@@ -36,11 +36,11 @@ The leaderboard server is hosted for you at `gw2.rauwman.org`; the launcher has 
 
 ## Download
 
-**GeometryWarsRetroEvolved2-v1.6.1-windows-x64.zip** from the [latest release](https://github.com/rauwman/geometry-wars-retro-evolved-2-online/releases/latest). This project has its own version numbers; this release is based on v0.6.1 of saulob's port. The launcher checks this repository's releases for updates.
+**VectorEvolved-v1.6.5-windows-x64.zip** from the [latest release](https://github.com/rauwman/vector-evolved/releases/latest). This project has its own version numbers; this release is based on v0.6.1 of saulob's port. The launcher checks this repository's releases for updates.
 
 You need Windows 10 or 11 (64-bit), a graphics card with Vulkan or DirectX 12 and **your own Geometry Wars: Retro Evolved 2 Xbox Live Arcade package**. Extract the ZIP, run `geometry_wars_retro_evolved_2.exe` and install the game from your package on the launcher's **Play** page. The exact game version, launcher pages, saves and troubleshooting are in the [full manual](docs/manual.md).
 
-**Linux / Steam Deck (native, tested on one Steam Deck):** download **GeometryWarsRetroEvolved2Recompiled-v1.6.1-x86_64.tar.gz** from the same release and unpack it (the unpacked AppImage starts with a double click; a bare AppImage download first needs "Is executable" under Properties > Permissions). The game files go into a `game` folder next to the AppImage, installed from your package on the launcher's **Play** page. Steps for the Steam Deck, requirements and known limits are in [docs/linux.md](docs/linux.md). The online leaderboard is built into it too (it needs the system `libcurl.so.4`).
+**Linux / Steam Deck (native, tested on one Steam Deck):** download **VectorEvolved-v1.6.5-x86_64.tar.gz** from the same release and unpack it (the unpacked AppImage starts with a double click; a bare AppImage download first needs "Is executable" under Properties > Permissions). The game files go into a `game` folder next to the AppImage, installed from your package on the launcher's **Play** page. Steps for the Steam Deck, requirements and known limits are in [docs/linux.md](docs/linux.md). The online leaderboard is built into it too (it needs the system `libcurl.so.4`).
 
 **Frame rate (Steam Deck and every other PC):** the game simulates at 60 steps per second. Leave **Frame rate** on the launcher's **Display** page on **Auto** and it follows your screen. If busy scenes stutter on a faster screen, choose **60 - Original**.
 

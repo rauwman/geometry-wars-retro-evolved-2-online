@@ -2,12 +2,12 @@
 
 [Back to the overview](../README.md)
 
-# Geometry Wars: Retro Evolved 2 - PC Port (full manual)
+# Vector Evolved (full manual)
 
 ### Geometry Wars: Retro Evolved 2 running natively on Windows, Linux and Steam Deck, through static recompilation, with the TRG launcher, high frame rate support and modern PC options
 
-[![Latest release](https://img.shields.io/github/v/release/rauwman/geometry-wars-retro-evolved-2-online?style=for-the-badge&label=release&color=943cff&labelColor=07101f&cacheSeconds=300)](https://github.com/rauwman/geometry-wars-retro-evolved-2-online/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/rauwman/geometry-wars-retro-evolved-2-online/total?style=for-the-badge&color=943cff&labelColor=07101f&cacheSeconds=300)](https://github.com/rauwman/geometry-wars-retro-evolved-2-online/releases)
+[![Latest release](https://img.shields.io/github/v/release/rauwman/vector-evolved?style=for-the-badge&label=release&color=943cff&labelColor=07101f&cacheSeconds=300)](https://github.com/rauwman/vector-evolved/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/rauwman/vector-evolved/total?style=for-the-badge&color=943cff&labelColor=07101f&cacheSeconds=300)](https://github.com/rauwman/vector-evolved/releases)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20Steam%20Deck-00acc1?style=for-the-badge&labelColor=07101f)
 
 <sub>The original Xbox 360 game code, statically recompiled to native PC code with the <a href="https://github.com/rexglue/rexglue-sdk">ReXGlue SDK</a>. <b>No game files included</b>: bring your own Geometry Wars: Retro Evolved 2 Xbox Live Arcade package.</sub>
@@ -22,7 +22,7 @@
 > [docs/online.md](online.md). Without an online name the game stays fully offline, as before.
 
 
-What is new in each version is in the [release notes](https://github.com/rauwman/geometry-wars-retro-evolved-2-online/releases).
+What is new in each version is in the [release notes](https://github.com/rauwman/vector-evolved/releases).
 
 ## Features
 
@@ -59,7 +59,7 @@ The launcher checks the Title ID and content type when you pick the package, and
 
 ## Installing
 
-1. Download **GeometryWarsRetroEvolved2-v…-windows-x64.zip** from the [latest release](https://github.com/rauwman/geometry-wars-retro-evolved-2-online/releases/latest) and extract it anywhere you can write to.
+1. Download **VectorEvolved-v…-windows-x64.zip** from the [latest release](https://github.com/rauwman/vector-evolved/releases/latest) and extract it anywhere you can write to.
 2. Run **geometry_wars_retro_evolved_2.exe**. The launcher opens.
 3. On the **Play** page click **Install from package...** and pick your package. It is one file with a long hexadecimal name and no extension. On an Xbox 360 drive it is in `Content\0000000000000000\584108FF\000D0000\`.
 4. Wait until **Ready to play** appears. The game files are copied into the `game` folder next to the program. The package file itself is not copied there.
@@ -80,7 +80,7 @@ Your settings, profile, scores, achievements, saves and progression, and the sha
 This is a native Linux build (ReXGlue's Linux runtime with Vulkan), not Proton or Wine. It has been tested on a Steam Deck, where it runs well at the original render resolution (1280x720).
 
 If FUSE cannot mount the AppImage (for example in a restricted environment), it unpacks itself into a private temporary folder and runs from there. You do not need `APPIMAGE_EXTRACT_AND_RUN=1`.
-1. Download **GeometryWarsRetroEvolved2Recompiled-v…-x86_64.AppImage** from the release and mark it executable (right-click > **Properties** > **Permissions** > **Is executable**, or `chmod +x`).
+1. Download **VectorEvolved-v…-x86_64.AppImage** from the release and mark it executable (right-click > **Properties** > **Permissions** > **Is executable**, or `chmod +x`).
 2. Run it, then install your package from the **Play** page as above. The game files go in a `game` folder next to the AppImage. The package picker needs `zenity` or `kdialog`.
 3. On a Steam Deck (tested by the project's maintainer), do this in **Desktop Mode**, then add the AppImage with **Games > Add a Non-Steam Game to My Library** and play it from **Game Mode**.
 
@@ -154,14 +154,14 @@ There is no Xbox Live connection and no Microsoft sign-in. Without an online nam
 
 ## Reporting problems
 
-If the game does not start or crashes, please open an [issue](https://github.com/rauwman/geometry-wars-retro-evolved-2-online/issues). Attach the newest `geometry_wars_retro_evolved_2_*.log` file from the `logs` folder next to the program, and say what you were doing when the problem happened.
+If the game does not start or crashes, please open an [issue](https://github.com/rauwman/vector-evolved/issues). Attach the newest `geometry_wars_retro_evolved_2_*.log` file from the `logs` folder next to the program, and say what you were doing when the problem happened.
 
 ## Building it yourself
 
 The repository and the program contain no code of the game: the launcher makes it on your PC from your own game files (see [docs/minimal-native-build.md](minimal-native-build.md#the-game-code)), so building needs no game files. Clone with submodules, so the TRG launcher is included:
 
 ```powershell
-git clone --recurse-submodules https://github.com/rauwman/geometry-wars-retro-evolved-2-online.git
+git clone --recurse-submodules https://github.com/rauwman/vector-evolved.git
 ```
 
 In an existing clone, run `git submodule update --init --recursive`.

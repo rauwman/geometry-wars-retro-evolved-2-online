@@ -6,7 +6,7 @@
   "original": {
     "revision": "0.0.1.2"
   },
-  "project": "Geometry Wars: Retro Evolved 2 PC Port",
+  "project": "Vector Evolved",
   "status": "released",
   "targets": [
     "Windows",
@@ -24,7 +24,7 @@
   "links": [
     {
       "label": "Latest release",
-      "url": "https://github.com/rauwman/geometry-wars-retro-evolved-2-online/releases/latest"
+      "url": "https://github.com/rauwman/vector-evolved/releases/latest"
     },
     {
       "label": "Original PC port by saulob",

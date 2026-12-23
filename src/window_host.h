@@ -17,7 +17,7 @@ class WindowedAppContext;
 
 namespace gw2 {
 
-inline constexpr char kWindowTitle[] = "Geometry Wars: Retro Evolved 2";
+inline constexpr char kWindowTitle[] = "Vector Evolved";
 
 // The game's measured frame rate, from the swaps the game makes.
 struct GuestFrameStats {

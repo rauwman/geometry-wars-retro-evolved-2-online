@@ -89,7 +89,7 @@ SDL_Surface* LoadApplicationIcon() {
   return SDL_LoadPNG(Utf8(icon_file).c_str());
 }
 
-constexpr char kSoftwareWindowTitle[] = "Geometry Wars: Retro Evolved 2 Recompiled";
+constexpr char kSoftwareWindowTitle[] = "Vector Evolved";
 
 struct Color {
   int r, g, b;
@@ -257,7 +257,7 @@ void DrawLauncher(SDL_Surface* surface, const SoftwareText& text, SDL_Surface* i
     SDL_BlitSurfaceScaled(icon, nullptr, surface, &target, SDL_SCALEMODE_LINEAR);
     title_x += kIconSize + kMargin;
   }
-  text.Draw(surface, "GEOMETRY WARS: RETRO EVOLVED 2", title_x, 24, kLargeScale, kText);
+  text.Draw(surface, "VECTOR EVOLVED", title_x, 24, kLargeScale, kText);
   text.Draw(surface, "RECOMPILED", title_x, 32 + text.Height(kLargeScale), kLargeScale, kAccentHover);
 
   const int max_value_width = surface->w - 2 * kMargin - kLabelWidth;

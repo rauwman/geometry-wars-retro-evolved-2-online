@@ -31,6 +31,10 @@ struct Release {
 std::optional<Release> ParseRelease(std::string_view json, std::string* error = nullptr);
 bool IsInstallableRelease(const Release& release);
 const ReleaseAsset* FindAsset(const Release& release, std::string_view name);
+// The first asset whose name ends with `suffix`, after at least one other character.
+const ReleaseAsset* FindAssetBySuffix(const Release& release, std::string_view suffix);
+// The checksum file of `package`: the package's name with its extension replaced by ".sha256".
+const ReleaseAsset* FindChecksumAsset(const Release& release, const ReleaseAsset& package);
 std::optional<std::string> ParseSha256Digest(std::string_view digest);
 std::optional<std::string> ParseSha256File(std::string_view content);
 

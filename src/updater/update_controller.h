@@ -34,8 +34,8 @@ struct UpdateConfig {
   std::string releases_url;
   std::string user_agent;
   UpdatePackageKind package_kind = UpdatePackageKind::kZip;
-  std::function<std::string(const SemanticVersion&)> asset_name;
-  std::function<std::string(const SemanticVersion&)> checksum_asset_name;
+  // How the package's file name ends. The part before it may change when the project is renamed.
+  std::function<std::string(const SemanticVersion&)> asset_suffix;
   std::filesystem::path install_dir;
   std::filesystem::path appimage_path;
   std::filesystem::path restart_executable;

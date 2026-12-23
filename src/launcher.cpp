@@ -90,9 +90,8 @@ const ImVec4 kAccent = ImVec4(0.580f, 0.235f, 1.0f, 1.0f);
 constexpr double kPlayFeedbackSeconds = 0.4;
 constexpr ImGuiConfigFlags kNavFlags = ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
 constexpr char kOriginalPortUrl[] = "https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled";
-constexpr char kRepositoryUrl[] = "https://github.com/rauwman/geometry-wars-retro-evolved-2-online";
-constexpr char kRepositoryLinkText[] = "GITHUB";
-constexpr char kRepositoryText[] = "github.com/rauwman/geometry-wars-retro-evolved-2-online";
+constexpr char kRepositoryUrl[] = "https://github.com/rauwman/vector-evolved";
+constexpr char kRepositoryLinkText[] = "github.com/rauwman/vector-evolved";
 constexpr char kShowLauncherHelp[] = "Off starts the game directly. Hold Shift while starting to bring it back.";
 constexpr char kWindowSizeHelp[] =
     "The game window's size in Windowed mode. A new window: the game restarts once when you press Play.";
@@ -101,7 +100,7 @@ constexpr char kMonitorHelp[] = "The display the game opens on. A new window: th
 constexpr char kVSyncHelp[] = "On prevents tearing. Off allows it, for the lowest latency and G-Sync/FreeSync.";
 #endif
 constexpr char kShowFpsHelp[] =
-    "Shows the game's frame rate in the window title: Geometry Wars: Retro Evolved 2 | FPS: 60.00";
+    "Shows the game's frame rate in the window title: Vector Evolved | FPS: 60.00";
 constexpr char kShowResolutionHelp[] = "Shows the game's render resolution in the window title";
 constexpr char kFrameRateHelp[] =
     "Auto follows your screen's refresh rate. Gameplay always runs at 60 Hz; faster screens get in-between frames.";
@@ -616,9 +615,9 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     c.save_on_play = false;
     c.theme = LauncherTheme();
     c.fonts = g_fonts;
-    c.branding.title = "GEOMETRY WARS: RETRO EVOLVED 2";
+    c.branding.title = "VECTOR EVOLVED";
     c.branding.subtitle_segments = {
-        {"PC PORT   \xC2\xB7   ", ""},
+        {"FAN-MADE PC PORT   \xC2\xB7   ", ""},
         {"v" GW2_PORT_VERSION "   \xC2\xB7   ", ""},
         {kRepositoryLinkText, kRepositoryUrl},
     };
@@ -1019,8 +1018,8 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
 
   void PageAbout(trg::Ui& ui) {
     ui.Paragraph(
-        "Geometry Wars: Retro Evolved 2 for Xbox Live Arcade, statically recompiled to run natively on PC with the "
-        "ReXGlue SDK. No game code or assets are included; the game runs from the user's own game files.");
+        "Vector Evolved is an unofficial PC version of Geometry Wars: Retro Evolved 2 for Xbox Live Arcade, statically "
+        "recompiled to run natively on PC with the ReXGlue SDK. No game code or assets are included; the game runs from the user's own game files.");
     ui.Spacer(4);
     std::error_code ec;
     if (std::filesystem::is_directory(paths_.game_dir, ec)) {
