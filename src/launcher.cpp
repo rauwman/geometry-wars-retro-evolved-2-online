@@ -855,13 +855,13 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
               kHdrPaperWhiteAuto, ToTrgOptions(HdrPaperWhiteChoices()));
 #endif
     // For the Graphics API chosen on this page, which the game may only use after its restart.
-    const bool native_renderer = ui.settings().Get(kGraphicsApiKey, "vulkan") != "d3d12" &&
-                                 rex::cvar::GetFlagByName("gw2_renderer") == "native";
+    const bool own_shader = ui.settings().Get(kGraphicsApiKey, "vulkan") == "d3d12" ||
+                            rex::cvar::GetFlagByName("gw2_renderer") == "native";
     ui.Choice("HDR glow blending",
               "How enemies and particles stand out from bright explosions in HDR. Smooth (recommended) blends them in softly, Vivid "
               "keeps explosions brighter, Shadowed puts a dark shadow around them, Original is the game's own look.",
               kHdrGlowBlendingKey, kHdrGlowBlendingDefault,
-              ToTrgOptions(HdrGlowBlendingChoices(native_renderer,
+              ToTrgOptions(HdrGlowBlendingChoices(own_shader,
                                                   ui.settings().Get(kHdrGlowBlendingKey, kHdrGlowBlendingDefault))));
     ui.EndRows();
   }

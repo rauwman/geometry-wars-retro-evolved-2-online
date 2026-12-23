@@ -167,9 +167,9 @@ std::vector<SettingChoice> HdrPeakChoices() {
   return choices;
 }
 
-std::vector<SettingChoice> HdrGlowBlendingChoices(bool native_renderer, const std::string& stored) {
+std::vector<SettingChoice> HdrGlowBlendingChoices(bool own_shader, const std::string& stored) {
   const auto value = [](HdrGlowBlending mode) { return std::string(HdrGlowBlendingName(mode)); };
-  if (native_renderer) {
+  if (own_shader) {
     return {{value(HdrGlowBlending::kSmooth), "Smooth"},
             {value(HdrGlowBlending::kVivid), "Vivid"},
             {value(HdrGlowBlending::kShadowed), "Shadowed"},

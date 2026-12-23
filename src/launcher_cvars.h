@@ -55,9 +55,9 @@ inline bool SmoothGlowAvailable() {
   return ChosenGraphicsApi() == GraphicsApi::kD3D12 || rex::cvar::GetFlagByName("gw2_renderer") == "native";
 }
 
-// Smooth and Vivid of HDR glow blending exist in the native renderer only.
+// Smooth and Vivid of HDR glow blending need an HDR shader of their own, which exists in the same renderers.
 inline bool HdrGlowBlendingAvailable() {
-  return ChosenGraphicsApi() == GraphicsApi::kVulkan && rex::cvar::GetFlagByName("gw2_renderer") == "native";
+  return SmoothGlowAvailable();
 }
 
 // Loads the player's settings over the shipped config. Values for cvars registered later are kept for them.

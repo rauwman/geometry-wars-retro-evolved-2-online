@@ -32,17 +32,22 @@ constexpr HdrGlowBlending ParseHdrGlowBlending(std::string_view value) {
   return HdrGlowBlending::kSmooth;
 }
 
-// The value for the composite shader's c3.z, the glow darkening (0.75 in the game). Below 0 the native renderer's HDR
-// shader blends with its own formula: Smooth above -1, Vivid from -1 down (patch 0077, hdr_composite.frag). Every other
-// renderer only knows the game's formula, so Smooth and Vivid are Shadowed there.
-constexpr float HdrGlowDarkening(HdrGlowBlending mode, bool native_renderer) {
+// The value for the composite shader's c3.z, the glow darkening (0.75 in the game). Below 0 the HDR shaders blend with
+// their own formulas: in the native Vulkan renderer (patch 0077) Smooth above -1 and Vivid from -1 down, in Direct3D 12
+// (patch 0079) Smooth above -0.51 and Vivid from there down. Where the Direct3D 12 shader does not fit, the game's
+// formula darkens by the absolute value, so both are about Shadowed. The emulated Vulkan renderer only knows the game's
+// formula, so both are Shadowed there.
+constexpr float HdrGlowDarkening(HdrGlowBlending mode, bool own_shader, bool d3d12 = false) {
   if (mode == HdrGlowBlending::kOriginal) {
     return 0.75f;
   }
-  if (!native_renderer || mode == HdrGlowBlending::kShadowed) {
+  if (!own_shader || mode == HdrGlowBlending::kShadowed) {
     return 0.5f;
   }
-  return mode == HdrGlowBlending::kVivid ? -2.0f : -0.5f;
+  if (mode == HdrGlowBlending::kVivid) {
+    return d3d12 ? -0.53f : -2.0f;
+  }
+  return -0.5f;
 }
 
 }  // namespace gw2

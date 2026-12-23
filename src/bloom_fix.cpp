@@ -14,7 +14,7 @@
 REXCVAR_DEFINE_STRING(gw2_bloom, "original", "Geometry Wars", "Bloom glow: original, reduced or off");
 REXCVAR_DEFINE_STRING(gw2_hdr_glow_blending, "smooth", "Geometry Wars",
                       "How enemies stand out from bright explosions in HDR: smooth, vivid, shadowed or original; "
-                      "smooth and vivid need the native renderer");
+                      "smooth and vivid need Direct3D 12 or the native renderer");
 REXCVAR_DECLARE(bool, hdr_output);
 
 namespace {
@@ -55,9 +55,10 @@ REX_HOOK_RAW(sub_820653C8) {
   }
   const float original_darkening = LoadFloat(base, kGlowDarkeningAddress);
   if (hdr) {
-    static const bool native_renderer = gw2::HdrGlowBlendingAvailable();
+    static const bool own_shader = gw2::HdrGlowBlendingAvailable();
+    static const bool d3d12 = gw2::ChosenGraphicsApi() == gw2::GraphicsApi::kD3D12;
     StoreFloat(base, kGlowDarkeningAddress,
-               gw2::HdrGlowDarkening(gw2::ParseHdrGlowBlending(REXCVAR_GET(gw2_hdr_glow_blending)), native_renderer));
+               gw2::HdrGlowDarkening(gw2::ParseHdrGlowBlending(REXCVAR_GET(gw2_hdr_glow_blending)), own_shader, d3d12));
   }
   __imp__sub_820653C8(ctx, base);
   StoreFloat(base, kGlowDarkeningAddress, original_darkening);

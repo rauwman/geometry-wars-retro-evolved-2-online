@@ -77,3 +77,4 @@
 0076-linux-shm-name-removed-early.linux.patch           linux           rexruntime
 0077-vulkan-hdr-glow-blending.patch                     windows,linux   rexgpu-xenos
 0078-audio-without-device.patch                         windows,linux   rexruntime
+0079-d3d12-hdr-glow-blending.windows.patch              windows         rexgpu-xenos
