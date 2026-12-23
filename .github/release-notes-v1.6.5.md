@@ -9,6 +9,10 @@ It is still the same unofficial PC version of Geometry Wars: Retro Evolved 2, ba
 - **New name** in the launcher, the window title and the download files. The program file and the folders keep their names, so your shortcuts and Steam entries still work.
 - **Updates** no longer depend on the project's name.
 
+### Fixed
+
+- **No sound device:** the game no longer crashes at the start when the computer has none. It runs without sound.
+
 ### Updating
 
 The launcher offers the update itself (**UPDATE NOW**); that is the safest way. Or extract the ZIP over your old folder; your `game` and `user_data` folders are kept.

@@ -1,0 +1,116 @@
+diff --git a/include/rex/audio/sdl/sdl_audio_driver.h b/include/rex/audio/sdl/sdl_audio_driver.h
+--- a/include/rex/audio/sdl/sdl_audio_driver.h
++++ b/include/rex/audio/sdl/sdl_audio_driver.h
+@@ -11,9 +11,11 @@
+ 
+ #pragma once
+ 
++#include <condition_variable>
+ #include <mutex>
+ #include <queue>
+ #include <stack>
++#include <thread>
+ 
+ #include <rex/audio/audio_driver.h>
+ #include <rex/thread.h>
+@@ -28,6 +30,8 @@
+   ~SDLAudioDriver() override;
+ 
+   bool Initialize();
++  // Without a playback device: takes the frames at the speed a device would, so the title keeps running, silent.
++  void StartWithoutDevice();
+   void SubmitFrame(uint32_t frame_ptr) override;
+   void Shutdown();
+ 
+@@ -35,8 +39,14 @@
+   static void SDLCallback(void* userdata, SDL_AudioStream* stream, int additional_amount,
+                           int total_amount);
+ 
++  void SilentMain();
++
+   rex::thread::Semaphore* semaphore_ = nullptr;
+ 
++  std::thread silent_thread_;
++  std::condition_variable silent_stop_;
++  bool silent_running_ = false;  // frames_mutex_
++
+   SDL_AudioStream* sdl_stream_ = nullptr;
+   bool sdl_initialized_ = false;
+   uint8_t sdl_device_channels_ = 0;
+diff --git a/src/audio/sdl/sdl_audio_driver.cpp b/src/audio/sdl/sdl_audio_driver.cpp
+--- a/src/audio/sdl/sdl_audio_driver.cpp
++++ b/src/audio/sdl/sdl_audio_driver.cpp
+@@ -11,6 +11,7 @@
+ 
+ #include <algorithm>
+ #include <array>
++#include <chrono>
+ #include <cstring>
+ 
+ #include <rex/assert.h>
+@@ -109,6 +110,35 @@
+   return true;
+ }
+ 
++void SDLAudioDriver::StartWithoutDevice() {
++  REXAPU_WARN("No audio device: the title runs without sound");
++  silent_running_ = true;
++  silent_thread_ = std::thread([this] { SilentMain(); });
++}
++
++void SDLAudioDriver::SilentMain() {
++  constexpr auto kFrameTime =
++      std::chrono::nanoseconds(1000000000ll * channel_samples_ / frame_frequency_);
++  auto next = std::chrono::steady_clock::now();
++  std::unique_lock<std::mutex> guard(frames_mutex_);
++  while (silent_running_) {
++    next += kFrameTime;
++    const auto now = std::chrono::steady_clock::now();
++    if (next + std::chrono::milliseconds(100) < now) {
++      next = now;  // the process stood still: do not catch up
++    }
++    if (silent_stop_.wait_until(guard, next, [this] { return !silent_running_; })) {
++      break;
++    }
++    if (!frames_queued_.empty()) {
++      frames_unused_.push(frames_queued_.front());
++      frames_queued_.pop();
++      auto ret = semaphore_->Release(1, nullptr);
++      assert_true(ret);
++    }
++  }
++}
++
+ void SDLAudioDriver::SubmitFrame(uint32_t frame_ptr) {
+   const auto input_frame = memory_->TranslateVirtual<float*>(frame_ptr);
+   float* output_frame;
+@@ -139,6 +169,14 @@
+ }
+ 
+ void SDLAudioDriver::Shutdown() {
++  if (silent_thread_.joinable()) {
++    {
++      std::unique_lock<std::mutex> guard(frames_mutex_);
++      silent_running_ = false;
++    }
++    silent_stop_.notify_all();
++    silent_thread_.join();
++  }
+   if (sdl_stream_) {
+     SDL_DestroyAudioStream(sdl_stream_);
+     sdl_stream_ = nullptr;
+diff --git a/src/audio/sdl/sdl_audio_system.cpp b/src/audio/sdl/sdl_audio_system.cpp
+--- a/src/audio/sdl/sdl_audio_system.cpp
++++ b/src/audio/sdl/sdl_audio_system.cpp
+@@ -34,9 +34,9 @@
+   assert_not_null(out_driver);
+   auto driver = new SDLAudioDriver(memory_, semaphore);
+   if (!driver->Initialize()) {
++    // The title does not expect this to fail: it would use a voice it never got.
+     driver->Shutdown();
+-    delete driver;
+-    return X_STATUS_UNSUCCESSFUL;
++    driver->StartWithoutDevice();
+   }
+ 
+   *out_driver = driver;
