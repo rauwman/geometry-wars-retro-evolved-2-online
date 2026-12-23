@@ -27,3 +27,11 @@ The launcher offers the update itself (**UPDATE NOW**); that is the safest way. 
 - **GeometryWarsRetroEvolved2Recompiled-v1.6.4-x86_64.tar.gz** (Linux / Steam Deck): unpack it and start the AppImage with a double click. The bare `.AppImage` is attached too.
 
 Each download has a matching `.sha256` file. Compare the SHA-256 of the file you downloaded with it.
+
+### Virus scan
+
+Microsoft Defender found nothing on my PC, and VirusTotal scanned the files on 2026-12-23. Each report is linked, the numbers are the engines that flagged the file.
+
+- [GeometryWarsRetroEvolved2-v1.6.4-windows-x64.zip](https://www.virustotal.com/gui/file/1b537d940da1662997c17253042a9afa02a6a4bb72995a283cb846b7fdd3ff06): 0 of 65 engines
+- [GeometryWarsRetroEvolved2Recompiled-v1.6.4-x86_64.AppImage](https://www.virustotal.com/gui/file/d04097b9600491419672c4e8148f993ca7d0092df682aa6b4c14da5921fae618): 0 of 65 engines
+- [GeometryWarsRetroEvolved2Recompiled-v1.6.4-x86_64.tar.gz](https://www.virustotal.com/gui/file/14700ff36f09c3c614fe4902e7569061ec8927808d88eba6bb93dcaae869cc2b): 0 of 63 engines
