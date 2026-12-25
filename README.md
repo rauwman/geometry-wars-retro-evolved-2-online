@@ -78,12 +78,14 @@ Coming from version 1.6? Let it update itself, or put the new files over the old
 
 A graphics card with Vulkan is needed; on Windows, Direct3D 12 works too. Rounds are played with a controller; the menus also work with mouse and keyboard.
 
-| Key | |
-|---|---|
-| F1, or both sticks pressed | Menu |
-| F2 | Frame rate |
-| F7 | Achievements |
-| F11 | Full screen |
+<table>
+<tr>
+<td align="center" width="210"><kbd>F1</kbd><br><b>Menu</b><br><sub>or press both sticks</sub></td>
+<td align="center" width="210"><kbd>F2</kbd><br><b>Frame rate</b><br><sub>show or hide</sub></td>
+<td align="center" width="210"><kbd>F7</kbd><br><b>Achievements</b><br><sub>all 12</sub></td>
+<td align="center" width="210"><kbd>F11</kbd><br><b>Full screen</b><br><sub>on or off</sub></td>
+</tr>
+</table>
 
 ## How it is made
 
