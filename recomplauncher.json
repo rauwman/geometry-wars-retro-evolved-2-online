@@ -1,0 +1,691 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Vector Evolved",
+  "repo": "rauwman/vector-evolved",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Geometry Wars: Retro Evolved 2 (Xbox 360)",
+      "help": "The package from your console, a file in 584108FF/000D0000, or a folder with the extracted game.",
+      "formats": [
+        {
+          "type": "file"
+        },
+        {
+          "type": "folder"
+        }
+      ],
+      "check": {
+        "ids": [
+          "584108FF"
+        ]
+      }
+    }
+  ],
+  "start": {
+    "program": [
+      "vector_evolved.exe",
+      "VectorEvolved.AppImage",
+      "GeometryWarsRetroEvolved2Recompiled.AppImage"
+    ],
+    "args": [
+      "--title.game_root={input:game}",
+      "--app.user_root={data}/user_data",
+      "--app.cache_root={data}/cache",
+      "--app.log_root={data}/logs",
+      "--app.config_file={data}/settings.toml"
+    ]
+  },
+  "prepare": {
+    "program": [
+      "vector_evolved.exe",
+      "VectorEvolved.AppImage",
+      "GeometryWarsRetroEvolved2Recompiled.AppImage"
+    ],
+    "args": [
+      "--setup",
+      "--title.game_root={input:game}",
+      "--app.user_root={data}/user_data",
+      "--app.cache_root={data}/cache",
+      "--app.log_root={data}/logs",
+      "--app.config_file={data}/settings.toml"
+    ],
+    "label": "Prepares the game from your copy. This happens once and again after some updates.",
+    "done": [
+      "{data}/user_data/game-code/ready"
+    ]
+  },
+  "config": [
+    {
+      "format": "toml",
+      "file": [
+        {
+          "path": "{data}/settings.toml"
+        }
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "id": "fullscreen",
+      "label": "Fullscreen",
+      "group": "Display",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "ui/fullscreen": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "ui/fullscreen": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "ui/fullscreen": "true"
+      }
+    },
+    {
+      "id": "resolution",
+      "label": "Resolution",
+      "group": "Display",
+      "help": "What the game draws at. Higher is sharper and needs a faster graphics card.",
+      "choices": [
+        {
+          "label": "720p",
+          "set": {
+            "game/resolution": "720",
+            "game/supersampling": "100",
+            "gpu/resolution_scale_x": "1",
+            "gpu/resolution_scale_y": "1",
+            "gpu.xenos/native_scale_quarters": "4"
+          }
+        },
+        {
+          "label": "1080p",
+          "set": {
+            "game/resolution": "1080",
+            "game/supersampling": "100",
+            "gpu/resolution_scale_x": "2",
+            "gpu/resolution_scale_y": "2",
+            "gpu.xenos/native_scale_quarters": "6"
+          }
+        },
+        {
+          "label": "1440p",
+          "set": {
+            "game/resolution": "1440",
+            "game/supersampling": "100",
+            "gpu/resolution_scale_x": "2",
+            "gpu/resolution_scale_y": "2",
+            "gpu.xenos/native_scale_quarters": "8"
+          }
+        },
+        {
+          "label": "4K",
+          "set": {
+            "game/resolution": "2160",
+            "game/supersampling": "100",
+            "gpu/resolution_scale_x": "3",
+            "gpu/resolution_scale_y": "3",
+            "gpu.xenos/native_scale_quarters": "12"
+          }
+        }
+      ],
+      "defaults": {
+        "game/resolution": "720",
+        "game/supersampling": "100",
+        "gpu/resolution_scale_x": "1",
+        "gpu/resolution_scale_y": "1",
+        "gpu.xenos/native_scale_quarters": "4"
+      }
+    },
+    {
+      "id": "aspect_ratio",
+      "label": "Aspect Ratio",
+      "group": "Display",
+      "help": "Rounds play the same in every shape.",
+      "choices": [
+        {
+          "label": "16:9",
+          "set": {
+            "game/aspect_ratio": "\"16:9\""
+          }
+        },
+        {
+          "label": "16:10",
+          "set": {
+            "game/aspect_ratio": "\"16:10\""
+          }
+        },
+        {
+          "label": "21:9",
+          "set": {
+            "game/aspect_ratio": "\"21:9\""
+          }
+        },
+        {
+          "label": "32:9",
+          "set": {
+            "game/aspect_ratio": "\"32:9\""
+          }
+        },
+        {
+          "label": "4:3",
+          "set": {
+            "game/aspect_ratio": "\"4:3\""
+          }
+        },
+        {
+          "label": "5:4",
+          "set": {
+            "game/aspect_ratio": "\"5:4\""
+          }
+        }
+      ],
+      "defaults": {
+        "game/aspect_ratio": "\"16:9\""
+      }
+    },
+    {
+      "id": "frame_rate",
+      "label": "Frame Rate",
+      "group": "Display",
+      "help": "The game itself always runs at the same speed.",
+      "choices": [
+        {
+          "label": "Same as display",
+          "set": {
+            "game/frame_rate": "0"
+          }
+        },
+        {
+          "label": "60 FPS",
+          "set": {
+            "game/frame_rate": "60"
+          }
+        },
+        {
+          "label": "120 FPS",
+          "set": {
+            "game/frame_rate": "120"
+          }
+        },
+        {
+          "label": "144 FPS",
+          "set": {
+            "game/frame_rate": "144"
+          }
+        },
+        {
+          "label": "240 FPS",
+          "set": {
+            "game/frame_rate": "240"
+          }
+        },
+        {
+          "label": "No limit",
+          "set": {
+            "game/frame_rate": "1000"
+          }
+        }
+      ],
+      "defaults": {
+        "game/frame_rate": "0"
+      }
+    },
+    {
+      "id": "vsync",
+      "label": "V-sync",
+      "group": "Display",
+      "help": "With G-Sync or FreeSync, turn this off and set Frame Rate to Same as display. Otherwise leave it on.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "gpu/vsync": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "gpu/vsync": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "gpu/vsync": "true"
+      }
+    },
+    {
+      "id": "show_frame_rate",
+      "label": "Show Frame Rate",
+      "group": "Display",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "game/show_frame_rate": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "game/show_frame_rate": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "game/show_frame_rate": "false"
+      }
+    },
+    {
+      "id": "glow",
+      "label": "Glow",
+      "group": "Display",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "game/glow": "\"original\""
+          }
+        },
+        {
+          "label": "Reduced",
+          "set": {
+            "game/glow": "\"reduced\""
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "game/glow": "\"off\""
+          }
+        }
+      ],
+      "defaults": {
+        "game/glow": "\"original\""
+      }
+    },
+    {
+      "id": "smooth_edges",
+      "label": "Smooth Edges",
+      "group": "Display",
+      "help": "Slightly softer picture.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "gpu.xenos/swap_post_effect": "\"fxaa\""
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "gpu.xenos/swap_post_effect": "\"none\""
+          }
+        }
+      ],
+      "defaults": {
+        "gpu.xenos/swap_post_effect": "\"none\""
+      }
+    },
+    {
+      "id": "graphics",
+      "label": "Graphics API",
+      "group": "Display",
+      "help": "Try the other one if the picture is wrong or the game does not start.",
+      "choices": [
+        {
+          "label": "Automatic",
+          "set": {
+            "gpu/driver": "\"any\""
+          }
+        },
+        {
+          "label": "Vulkan",
+          "set": {
+            "gpu/driver": "\"vulkan\""
+          }
+        },
+        {
+          "label": "Direct3D 12",
+          "set": {
+            "gpu/driver": "\"d3d12\""
+          }
+        }
+      ],
+      "defaults": {
+        "gpu/driver": "\"any\""
+      }
+    },
+    {
+      "id": "hdr",
+      "label": "HDR",
+      "group": "HDR",
+      "help": "Needs an HDR display with HDR turned on in the system settings.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "gpu.xenos/hdr": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "gpu.xenos/hdr": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "gpu.xenos/hdr": "false"
+      }
+    },
+    {
+      "id": "hdr_blending",
+      "label": "Blending",
+      "group": "HDR",
+      "help": "How enemies stand out from bright explosions.",
+      "choices": [
+        {
+          "label": "Smooth",
+          "set": {
+            "game/hdr_blending": "\"smooth\""
+          }
+        },
+        {
+          "label": "Vivid",
+          "set": {
+            "game/hdr_blending": "\"vivid\""
+          }
+        },
+        {
+          "label": "Shadowed",
+          "set": {
+            "game/hdr_blending": "\"shadowed\""
+          }
+        },
+        {
+          "label": "Original",
+          "set": {
+            "game/hdr_blending": "\"original\""
+          }
+        }
+      ],
+      "defaults": {
+        "game/hdr_blending": "\"smooth\""
+      },
+      "when": {
+        "gpu.xenos/hdr": "true"
+      }
+    },
+    {
+      "id": "hdr_white",
+      "label": "White",
+      "group": "HDR",
+      "help": "Brightness of normal white.",
+      "choices": [
+        {
+          "label": "Same as Windows",
+          "set": {
+            "gpu.xenos/hdr_white": "0"
+          }
+        },
+        {
+          "label": "100 nits",
+          "set": {
+            "gpu.xenos/hdr_white": "100"
+          }
+        },
+        {
+          "label": "150 nits",
+          "set": {
+            "gpu.xenos/hdr_white": "150"
+          }
+        },
+        {
+          "label": "200 nits",
+          "set": {
+            "gpu.xenos/hdr_white": "200"
+          }
+        },
+        {
+          "label": "250 nits",
+          "set": {
+            "gpu.xenos/hdr_white": "250"
+          }
+        },
+        {
+          "label": "300 nits",
+          "set": {
+            "gpu.xenos/hdr_white": "300"
+          }
+        },
+        {
+          "label": "350 nits",
+          "set": {
+            "gpu.xenos/hdr_white": "350"
+          }
+        },
+        {
+          "label": "400 nits",
+          "set": {
+            "gpu.xenos/hdr_white": "400"
+          }
+        },
+        {
+          "label": "450 nits",
+          "set": {
+            "gpu.xenos/hdr_white": "450"
+          }
+        },
+        {
+          "label": "500 nits",
+          "set": {
+            "gpu.xenos/hdr_white": "500"
+          }
+        }
+      ],
+      "defaults": {
+        "gpu.xenos/hdr_white": "0"
+      },
+      "when": {
+        "gpu.xenos/hdr": "true"
+      }
+    },
+    {
+      "id": "hdr_peak",
+      "label": "Peak",
+      "group": "HDR",
+      "help": "Brightest light your display can show.",
+      "choices": [
+        {
+          "label": "Same as display",
+          "set": {
+            "gpu.xenos/hdr_peak": "0"
+          }
+        },
+        {
+          "label": "400 nits",
+          "set": {
+            "gpu.xenos/hdr_peak": "400"
+          }
+        },
+        {
+          "label": "600 nits",
+          "set": {
+            "gpu.xenos/hdr_peak": "600"
+          }
+        },
+        {
+          "label": "800 nits",
+          "set": {
+            "gpu.xenos/hdr_peak": "800"
+          }
+        },
+        {
+          "label": "1000 nits",
+          "set": {
+            "gpu.xenos/hdr_peak": "1000"
+          }
+        },
+        {
+          "label": "1200 nits",
+          "set": {
+            "gpu.xenos/hdr_peak": "1200"
+          }
+        },
+        {
+          "label": "1500 nits",
+          "set": {
+            "gpu.xenos/hdr_peak": "1500"
+          }
+        },
+        {
+          "label": "2000 nits",
+          "set": {
+            "gpu.xenos/hdr_peak": "2000"
+          }
+        },
+        {
+          "label": "3000 nits",
+          "set": {
+            "gpu.xenos/hdr_peak": "3000"
+          }
+        },
+        {
+          "label": "4000 nits",
+          "set": {
+            "gpu.xenos/hdr_peak": "4000"
+          }
+        }
+      ],
+      "defaults": {
+        "gpu.xenos/hdr_peak": "1000"
+      },
+      "when": {
+        "gpu.xenos/hdr": "true"
+      }
+    },
+    {
+      "id": "hdr_strength",
+      "label": "Strength",
+      "group": "HDR",
+      "slider": {
+        "key": "gpu.xenos/hdr_strength",
+        "min": 0,
+        "max": 2,
+        "step": 0.05,
+        "format": "%.2f"
+      },
+      "defaults": {
+        "gpu.xenos/hdr_strength": "1.0"
+      },
+      "when": {
+        "gpu.xenos/hdr": "true"
+      }
+    },
+    {
+      "id": "hdr_saturation",
+      "label": "Color in Bright Light",
+      "group": "HDR",
+      "slider": {
+        "key": "gpu.xenos/hdr_saturation",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "format": "%.2f"
+      },
+      "defaults": {
+        "gpu.xenos/hdr_saturation": "1.0"
+      },
+      "when": {
+        "gpu.xenos/hdr": "true"
+      }
+    },
+    {
+      "id": "volume",
+      "label": "Volume",
+      "group": "Sound",
+      "slider": {
+        "key": "apu/gain",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "format": "%.2f"
+      },
+      "defaults": {
+        "apu/gain": "1.0"
+      }
+    },
+    {
+      "id": "mute_unfocused",
+      "label": "Mute in Background",
+      "group": "Sound",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "apu/mute_unfocused": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "apu/mute_unfocused": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "apu/mute_unfocused": "false"
+      }
+    },
+    {
+      "id": "vibration",
+      "label": "Vibration",
+      "group": "Controller",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "hid/vibration": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "hid/vibration": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "hid/vibration": "false"
+      },
+      "help": "The original game never vibrates."
+    }
+  ],
+  "saves": [
+    "{data}/user_data/584108FF",
+    "{data}/user_data/achievements",
+    "{data}/user_data/launcher",
+    "{data}/user_data/accounts",
+    "{data}/user_data/scores.txt"
+  ],
+  "folders": {
+    "logs": [
+      {
+        "path": "{data}/logs"
+      }
+    ]
+  },
+  "system": {
+    "windows": {
+      "version": "10"
+    }
+  }
+}

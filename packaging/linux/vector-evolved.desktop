@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Vector Evolved
+Comment=Unofficial PC version of Geometry Wars: Retro Evolved 2
+Exec=vector_evolved
+Icon=vector-evolved
+Categories=Game;
+StartupWMClass=vector_evolved

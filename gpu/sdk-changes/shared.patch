@@ -1,0 +1,520 @@
+diff --git a/src/base/threading_win.cpp b/src/base/threading_win.cpp
+index 39fb11a..ed0935a 100644
+--- a/src/base/threading_win.cpp
++++ b/src/base/threading_win.cpp
+@@ -168,15 +168,11 @@ void SleepFor(std::chrono::microseconds duration) {
+     MaybeYield();
+     return;
+   }
+-  constexpr std::chrono::microseconds kSpinTail{250};
+-  const auto target = std::chrono::steady_clock::now() + duration;
+-  if (duration > kSpinTail &&
+-      WaitOnSleepTimer(duration - kSpinTail, false) != TimerWait::kElapsed) {
+-    ::Sleep(static_cast<DWORD>(
+-        std::chrono::duration_cast<std::chrono::milliseconds>(duration - kSpinTail).count()));
+-  }
+-  while (std::chrono::steady_clock::now() < target) {
+-    YieldProcessor();
++  // Not spinning up to the end: many of the game's threads sleep for a millisecond all the time, and
++  // the timer is accurate enough for them.
++  if (WaitOnSleepTimer(duration, false) != TimerWait::kElapsed) {
++    ::Sleep(
++        static_cast<DWORD>(std::chrono::ceil<std::chrono::milliseconds>(duration).count()));
+   }
+ }
+ 
+@@ -197,25 +193,17 @@ SleepResult AlertableSleep(std::chrono::microseconds duration) {
+   if (duration <= std::chrono::microseconds::zero()) {
+     return SleepEx(0, TRUE) == WAIT_IO_COMPLETION ? SleepResult::kAlerted : SleepResult::kSuccess;
+   }
+-  constexpr std::chrono::microseconds kSpinTail{250};
+-  const auto target = std::chrono::steady_clock::now() + duration;
+-  if (duration > kSpinTail) {
+-    switch (WaitOnSleepTimer(duration - kSpinTail, true)) {
+-      case TimerWait::kAlerted:
+-        return SleepResult::kAlerted;
+-      case TimerWait::kFailed:
+-        if (SleepEx(
+-                static_cast<DWORD>(std::chrono::ceil<std::chrono::milliseconds>(duration).count()),
+-                TRUE) == WAIT_IO_COMPLETION) {
+-          return SleepResult::kAlerted;
+-        }
+-        return SleepResult::kSuccess;
+-      case TimerWait::kElapsed:
+-        break;
+-    }
+-  }
+-  while (std::chrono::steady_clock::now() < target) {
+-    YieldProcessor();
++  switch (WaitOnSleepTimer(duration, true)) {
++    case TimerWait::kAlerted:
++      return SleepResult::kAlerted;
++    case TimerWait::kFailed:
++      return SleepEx(static_cast<DWORD>(
++                         std::chrono::ceil<std::chrono::milliseconds>(duration).count()),
++                     TRUE) == WAIT_IO_COMPLETION
++                 ? SleepResult::kAlerted
++                 : SleepResult::kSuccess;
++    case TimerWait::kElapsed:
++      break;
+   }
+   return SleepResult::kSuccess;
+ }
+diff --git a/src/gpu/graphics_system.cpp b/src/gpu/graphics_system.cpp
+index 5e9ea22..f9e916a 100644
+--- a/src/gpu/graphics_system.cpp
++++ b/src/gpu/graphics_system.cpp
+@@ -33,11 +33,7 @@ bool GraphicsSystem::HasDriver() const {
+ std::string GraphicsSystem::GetDriverName() const {
+   std::string name = settings_.driver.Get();
+   if (name == "any") {
+-#if REX_PLATFORM_WIN32
+-    return "d3d12";
+-#else
+-    return "vulkan";
+-#endif
++    return "vulkan";  // the native renderer is part of the Vulkan driver
+   }
+   return name;
+ }
+diff --git a/src/gpu/present_thread.cpp b/src/gpu/present_thread.cpp
+index f743ad5..c67854d 100644
+--- a/src/gpu/present_thread.cpp
++++ b/src/gpu/present_thread.cpp
+@@ -12,6 +12,8 @@
+ #include <algorithm>
+ #include <thread>
+ 
++#include <rex/logging/log_category.h>
++
+ #include "gpu/graphics_state.h"
+ 
+ namespace rex::gpu {
+@@ -19,9 +21,33 @@ namespace rex::gpu {
+ namespace {
+ 
+ constexpr u32 kFrameWaitMs = 100;
++constexpr u32 kIdleWaitMs = 8;  // while no title draws, overlays set the pace
+ constexpr auto kSkipDelay = std::chrono::milliseconds(5);
+ constexpr auto kSleepStep = std::chrono::milliseconds(20);
+ 
++// Logs a picture that came much later than the ones before it, with the time it happened.
++class LateFrames {
++ public:
++  void Count() {
++    const auto now = std::chrono::steady_clock::now();
++    const f64 ms = std::chrono::duration<f64, std::milli>(now - last_).count();
++    last_ = now;
++    if (ms > 1000.0) {
++      return;  // a pause, not a stutter
++    }
++    if (usual_ > 0.0 && ms > kLate && ms > 2.5 * usual_ && now - logged_ > std::chrono::seconds(1)) {
++      logged_ = now;
++      REXGPU_INFO("A picture was late: {:.1f} ms after the one before, usually {:.1f} ms", ms, usual_);
++    }
++    usual_ = usual_ > 0.0 ? usual_ + (std::min(ms, 4.0 * usual_) - usual_) * 0.02 : ms;
++  }
++
++ private:
++  static constexpr f64 kLate = 20.0;
++  std::chrono::steady_clock::time_point last_, logged_;
++  f64 usual_ = 0.0;
++};
++
+ void SleepUntil(std::chrono::steady_clock::time_point deadline, const std::stop_token& stop) {
+   while (!stop.stop_requested()) {
+     const auto now = std::chrono::steady_clock::now();
+@@ -37,8 +63,11 @@ void SleepUntil(std::chrono::steady_clock::time_point deadline, const std::stop_
+ 
+ void GraphicsSystem::State::PresentLoop(const std::stop_token& stop) {
+   auto next_present = std::chrono::steady_clock::now();
++  bool idle = true;
++  LateFrames late;
+   while (!stop.stop_requested()) {
+-    const rex::gpu::FrameStatus status = driver->WaitForFrame(kFrameWaitMs);
++    const rex::gpu::FrameStatus status = driver->WaitForFrame(idle ? kIdleWaitMs : kFrameWaitMs);
++    idle = !status.new_frame;
+     if (status.new_frame) {
+       CountFrame();
+     }
+@@ -68,6 +97,9 @@ void GraphicsSystem::State::PresentLoop(const std::stop_token& stop) {
+       }
+     }
+     driver->EndPresent();
++    if (status.new_frame) {
++      late.Count();
++    }
+ 
+     const f64 limit = owner.GetSettings().frame_limit.Get();
+     const auto now = std::chrono::steady_clock::now();
+diff --git a/src/gpu/xenos/CMakeLists.txt b/src/gpu/xenos/CMakeLists.txt
+index 958fff9..a923bf7 100644
+--- a/src/gpu/xenos/CMakeLists.txt
++++ b/src/gpu/xenos/CMakeLists.txt
+@@ -35,6 +35,8 @@ set(REXGPU_XENOS_SPIRV_SOURCES
+ set(REXGPU_XENOS_VULKAN_SOURCES
+     vulkan/vulkan_xenos_graphics_driver.cpp
+     vulkan/vulkan_xenos_provider.cpp
++    vulkan/frame_recorder.cpp
++    vulkan/vulkan_renderer.cpp
+     vulkan/deferred_command_buffer.cpp
+     vulkan/command_processor.cpp
+     vulkan/pipeline_cache.cpp
+@@ -180,6 +182,9 @@ rexgpu_xenos_library(
+   rexgpu-xenos-vulkan gpu-xenos-vulkan "ReXGlue Xenos GPU emulation on Vulkan"
+   ${REXGPU_XENOS_VULKAN_ALL}
+ )
++set_source_files_properties(
++  vulkan/vulkan_renderer.cpp PROPERTIES COMPILE_OPTIONS "-Wno-missing-field-initializers"
++)
+ target_compile_definitions(rexgpu-xenos-vulkan PRIVATE REX_GPU_XENOS_STATIC)
+ target_link_libraries(
+   rexgpu-xenos-vulkan
+diff --git a/src/gpu/xenos/command_processor.cpp b/src/gpu/xenos/command_processor.cpp
+index f37f346..95c93d8 100644
+--- a/src/gpu/xenos/command_processor.cpp
++++ b/src/gpu/xenos/command_processor.cpp
+@@ -9,6 +9,9 @@
+  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+  */
+ 
++#include <atomic>
++#include <condition_variable>
++#include <mutex>
+ #include <bit>
+ #include <algorithm>
+ #include <array>
+@@ -63,12 +66,31 @@ ReadbackResolveMode ParseReadbackResolveMode(std::string_view value) {
+ 
+ log::OncePerKey<1> store_failed_once;
+ 
++/** Lets a title thread sleep until the command stream writes to guest memory again. */
++struct WriteSignal {
++  std::atomic<u32> writes{0};
++  std::atomic<u32> waiting{0};
++  std::mutex mutex;
++  std::condition_variable written;
++};
++WriteSignal write_signal;
++
++void SignalWrite() {
++  // Both sides are sequentially consistent: either this sees the waiter or the waiter sees the write.
++  write_signal.writes.fetch_add(1);
++  if (write_signal.waiting.load()) {
++    { std::lock_guard lock(write_signal.mutex); }
++    write_signal.written.notify_all();
++  }
++}
++
+ void StoreReleaseHost(IPhysicalMemory& memory, u32 address, u32 value) {
+   const u32 physical = address & kPhysicalAddressMask;
+   if (auto stored = memory.StoreRelease32(physical, value); !stored) {
+     REXGPU_WARN_ONCE(store_failed_once, 0, "GPU: Store to physical {:08X} failed, {}", physical,
+                      stored.error().message);
+   }
++  SignalWrite();
+ }
+ 
+ void StoreRelease(IPhysicalMemory& memory, u32 address, u32 value) {
+@@ -837,6 +859,30 @@ bool CommandProcessor::ExecutePacketType3(memory::RingBuffer* reader, u32 packet
+     }
+   }
+ 
++  if (skip_draw_packets_) {
++    switch (opcode) {
++      case PM4_DRAW_INDX:
++      case PM4_DRAW_INDX_2:
++      case PM4_IM_LOAD:
++      case PM4_IM_LOAD_IMMEDIATE:
++      case PM4_LOAD_ALU_CONSTANT:
++      case PM4_SET_SHADER_CONSTANTS:
++        reader->AdvanceRead(count * sizeof(u32));
++        return true;
++      case PM4_SET_CONSTANT: {
++        // Type 4 holds registers; 0 to 3 are ALU, fetch, bool and loop constants.
++        const u32 type = (reader->ReadAndSwap<u32>() >> 16) & 0xFF;
++        reader->SetReadOffset(data_start_offset);
++        if (type != 4) {
++          reader->AdvanceRead(count * sizeof(u32));
++          return true;
++        }
++      } break;
++      default:
++        break;
++    }
++  }
++
+   bool result = false;
+   switch (opcode) {
+     case PM4_ME_INIT:
+@@ -1655,3 +1701,21 @@ bool CommandProcessor::ExecutePacketType3_VIZ_QUERY(memory::RingBuffer* reader,
+ }
+ 
+ }  // namespace rex::gpu
++
++// Returns the number of guest memory writes by the command stream. If it still is `seen`, waits for the next write first,
++// at most `milliseconds`. 0 means this driver has not written anything.
++#if defined(_WIN32)
++extern "C" __declspec(dllexport)
++#else
++extern "C" __attribute__((visibility("default")))
++#endif
++uint32_t gw2_wait_for_write(uint32_t seen, uint32_t milliseconds) {
++  auto& signal = rex::gpu::write_signal;
++  if (milliseconds && signal.writes.load() == seen) {
++    std::unique_lock lock(signal.mutex);
++    signal.waiting.fetch_add(1);
++    signal.written.wait_for(lock, std::chrono::milliseconds(milliseconds), [&] { return signal.writes.load() != seen; });
++    signal.waiting.fetch_sub(1);
++  }
++  return signal.writes.load();
++}
+diff --git a/src/gpu/xenos/command_processor.h b/src/gpu/xenos/command_processor.h
+index a255c1e..e0c56a4 100644
+--- a/src/gpu/xenos/command_processor.h
++++ b/src/gpu/xenos/command_processor.h
+@@ -434,6 +434,7 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
+ 
+   u64 bin_select_ = 0xFFFFFFFFull;
+   u64 bin_mask_ = 0xFFFFFFFFull;
++  bool skip_draw_packets_ = false;  // draws, shaders and their constants in the command stream are ignored
+ 
+   Shader* active_vertex_shader_ = nullptr;
+   Shader* active_pixel_shader_ = nullptr;
+diff --git a/src/gpu/xenos/host/presenter.cpp b/src/gpu/xenos/host/presenter.cpp
+index bbe01cf..8020c6b 100644
+--- a/src/gpu/xenos/host/presenter.cpp
++++ b/src/gpu/xenos/host/presenter.cpp
+@@ -12,6 +12,7 @@
+ #include <algorithm>
+ #include <atomic>
+ #include <cctype>
++#include <cstdlib>
+ #include <utility>
+ 
+ #include <rex/assert.h>
+@@ -37,8 +38,20 @@ GuestOutputPaintConfig BuildGuestOutputPaintConfig(const rex::gpu::XenosSettings
+   return config;
+ }
+ 
++std::atomic<int> hdr_state{0};
++
+ }  // namespace
+ 
++// 0: the title is drawn without HDR, 1: with it, but the display does not show it now, 2: with it.
++#if defined(_WIN32)
++extern "C" __declspec(dllexport)
++#else
++extern "C" __attribute__((visibility("default")))
++#endif
++int gw2_hdr_state() {
++  return hdr_state;
++}
++
+ namespace rex {
+ namespace gpu {
+ 
+@@ -47,6 +60,55 @@ void Presenter::FatalErrorHostGPULossCallback([[maybe_unused]] bool is_responsib
+   REXGPU_FATAL("Graphics device lost (probably due to an internal error)");
+ }
+ 
++namespace {
++// On Linux only gamescope, the Steam Deck's Game Mode, is known to show scRGB with the right brightness.
++bool HdrPossible() {
++#if REX_PLATFORM_WIN32
++  return true;
++#else
++  return std::getenv("GAMESCOPE_WAYLAND_DISPLAY") != nullptr;
++#endif
++}
++}  // namespace
++
++Presenter::Presenter(HostGPULossCallback host_gpu_loss_callback,
++                     const XenosGraphicsDriverBase& driver)
++    : host_gpu_loss_callback_(std::move(host_gpu_loss_callback)),
++      driver_(driver),
++      hdr_(static_cast<const XenosSettings&>(driver).hdr.Get() && HdrPossible()) {}
++
++void Presenter::FindHdrDisplay([[maybe_unused]] const gpu::Surface& surface, bool hdr) {
++  gw2::HdrDisplay display;
++#if REX_PLATFORM_WIN32
++  if (hdr) {
++    display = gw2::FindHdrDisplay(static_cast<const gpu::NativeSurface&>(surface).GetHWND());
++  }
++#else
++  // gamescope offers scRGB only while the display shows HDR, but does not tell its brightness.
++  display.active = hdr;
++#endif
++  if (hdr) {
++    REXUI_INFO("HDR: the display {}, peak {:.0f} nits, white {:.0f} nits",
++               display.active ? "shows it" : "does not show it now", display.peak_nits,
++               display.white_nits);
++  }
++  if (!hdr && !hdr_fixed_.load()) {
++    hdr_.store(false, std::memory_order_relaxed);  // a normal picture then, not a dimmed one
++  }
++  hdr_state = !IsHdr() ? 0 : display.active ? 2 : 1;
++  std::lock_guard<std::mutex> lock(hdr_display_mutex_);
++  hdr_display_ = display;
++}
++
++gw2::HdrConstants Presenter::GetHdrConstants() const {
++  const XenosSettings& settings = driver_;
++  std::lock_guard<std::mutex> lock(hdr_display_mutex_);
++  return gw2::MakeHdrConstants(hdr_display_, static_cast<f32>(settings.hdr_white.Get()),
++                               static_cast<f32>(settings.hdr_peak.Get()),
++                               static_cast<f32>(settings.hdr_strength.Get()),
++                               static_cast<f32>(settings.hdr_saturation.Get()));
++}
++
+ Presenter::~Presenter() {
+   REX_ASSERT(!is_executing_ui_drawers_);
+ 
+diff --git a/src/gpu/xenos/host/presenter.h b/src/gpu/xenos/host/presenter.h
+index b747426..5d176d4 100644
+--- a/src/gpu/xenos/host/presenter.h
++++ b/src/gpu/xenos/host/presenter.h
+@@ -51,6 +51,7 @@
+ #include <wrl/client.h>
+ #endif  // REX_PLATFORM_WIN32
+ 
++#include "gpu/xenos/vulkan/hdr_output.h"
+ #include "gpu/xenos/xenos_export.h"
+ 
+ namespace rex {
+@@ -119,6 +120,16 @@ class REX_GPU_XENOS_API Presenter : public gpu::IPresenter {
+ 
+   virtual ~Presenter();
+ 
++  /** gpu.xenos.hdr as it was at the start: the guest output holds 16-bit floats. */
++  bool IsHdr() const { return hdr_.load(std::memory_order_relaxed); }
++  /** From now on the title is drawn with what IsHdr() says, so it does not change any more. */
++  bool FixHdr() {
++    hdr_fixed_.store(true);
++    return IsHdr();
++  }
++  /** The constants for the shaders that write the guest output, without its size. */
++  gw2::HdrConstants GetHdrConstants() const;
++
+   bool Attach(gpu::IPresentationHost* host, gpu::Surface* surface) override {
+     SetWindowSurfaceFromUIThread(host, surface);
+     return surface_ != nullptr;
+@@ -272,8 +283,10 @@ class REX_GPU_XENOS_API Presenter : public gpu::IPresenter {
+   };
+ 
+   explicit Presenter(HostGPULossCallback host_gpu_loss_callback,
+-                     const XenosGraphicsDriverBase& driver)
+-      : host_gpu_loss_callback_(std::move(host_gpu_loss_callback)), driver_(driver) {}
++                     const XenosGraphicsDriverBase& driver);
++
++  /** Implementations call this when they connect to a surface, hdr telling if it takes scRGB. */
++  void FindHdrDisplay(const gpu::Surface& surface, bool hdr);
+ 
+   /** Finishes the initialization shared by all drivers. */
+   bool InitializeCommonSurfaceIndependent();
+@@ -507,6 +520,10 @@ class REX_GPU_XENOS_API Presenter : public gpu::IPresenter {
+   HostGPULossCallback host_gpu_loss_callback_;
+ 
+   const XenosGraphicsDriverBase& driver_;
++  std::atomic<bool> hdr_;
++  std::atomic<bool> hdr_fixed_{false};
++  mutable std::mutex hdr_display_mutex_;
++  gw2::HdrDisplay hdr_display_;
+ 
+   /**
+    * Used by the guest output thread when the paint mode is not kNone, to request painting
+diff --git a/src/gpu/xenos/pipeline/render_target/cache.cpp b/src/gpu/xenos/pipeline/render_target/cache.cpp
+index 3dd2630..f70d450 100644
+--- a/src/gpu/xenos/pipeline/render_target/cache.cpp
++++ b/src/gpu/xenos/pipeline/render_target/cache.cpp
+@@ -553,8 +553,17 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
+   for (u32 i = 0; i < edram_bases_sorted_count; ++i) {
+     const std::pair<u32, u32>& rt_base_index = edram_bases_sorted[i];
+     u32 rt_bit_index = rt_base_index.second;
+-    ChangeOwnership(rt_keys[rt_bit_index], 0, rt_lengths_tiles[i],
+-                    interlock_barrier_only ? nullptr : &last_update_transfers_[rt_bit_index]);
++    std::vector<Transfer>* transfers =
++        interlock_barrier_only ? nullptr : &last_update_transfers_[rt_bit_index];
++    ChangeOwnership(rt_keys[rt_bit_index], 0, rt_lengths_tiles[i], transfers);
++    if (transfers && !settings_.transfer_render_targets.Get()) {
++      // The game clears its color by drawing the depth of the same memory. Everything else that
++      // changes hands is painted over completely.
++      std::erase_if(*transfers, [&](const Transfer& transfer) {
++        return rt_keys[rt_bit_index].is_depth || !transfer.source ||
++               !transfer.source->GetKey().is_depth;
++      });
++    }
+   }
+ 
+   if (interlock_barrier_only) {
+diff --git a/src/gpu/xenos/pipeline/texture/cache.h b/src/gpu/xenos/pipeline/texture/cache.h
+index 0e68e2d..06c0127 100644
+--- a/src/gpu/xenos/pipeline/texture/cache.h
++++ b/src/gpu/xenos/pipeline/texture/cache.h
+@@ -431,6 +431,11 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+   static u32 GetIntegerScaleBits(xenos::TextureFormat guest_format, u32 num_format,
+                                  u32 host_swizzle, u8 swizzled_signs);
+   bool LoadTextureData(Texture& texture);
++  const auto& GetTextures() const { return textures_; }
++  /** Whether a draw used the texture within the last second. */
++  bool IsUsedLately(const Texture& texture) const {
++    return texture.GetLastUsageTime() + 1000 >= current_submission_time_;
++  }
+   /**
+    * Loads the base level, the mips or both from the shared memory or the scaled resolve memory.
+    * The caller manages shared memory, so the implementation only loads the data into the texture.
+diff --git a/src/gpu/xenos/xenos_settings.h b/src/gpu/xenos/xenos_settings.h
+index 6296a1a..22a894d 100644
+--- a/src/gpu/xenos/xenos_settings.h
++++ b/src/gpu/xenos/xenos_settings.h
+@@ -68,6 +68,28 @@ class XenosSettings : public SettingOwner {
+               "Force convert triangle fans to lists");
+   REX_SETTING(i32, primitive_processor_cache_min_indices, 0,
+               "Minimum indices for primitive processor cache", Range{0, 1000000});
++  REX_SETTING(bool, native_renderer, true,
++              "Vulkan: draw the game from the calls it makes to its graphics library instead of "
++              "emulating the Xbox 360 GPU",
++              kRequiresRestart);
++  REX_SETTING(i32, native_scale_quarters, 0,
++              "Native renderer: size of the picture in quarters of 1280x720, 0 for gpu.resolution_scale_x",
++              Range{0, 24},
++              kRequiresRestart);
++  REX_SETTING(bool, native_stats, false,
++              "Native renderer: write GPU and recording times to the log every 600 frames",
++              kRequiresRestart);
++  REX_SETTING(bool, hdr, false,
++              "HDR: light the game adds up gets brighter than white, where the display can show it",
++              kRequiresRestart);
++  REX_SETTING(i32, hdr_white, 0,
++              "HDR: brightness of the game's white in nits, 0 for the one Windows uses", Range{0, 500});
++  REX_SETTING(i32, hdr_peak, 1000, "HDR: greatest brightness in nits, 0 for the one of the display",
++              Range{0, 10000});
++  REX_SETTING(f64, hdr_strength, 1.0, "HDR: strength of what is brighter than white",
++              Range{0.0, 4.0});
++  REX_SETTING(f64, hdr_saturation, 1.0,
++              "HDR: 0 lets very bright light turn white, 1 keeps its color", Range{0.0, 1.0});
+   REX_SETTING(bool, half_pixel_offset, true, "Enable half pixel offset");
+   REX_SETTING(bool, resolve_resolution_scale_fill_half_pixel_offset, true,
+               "Fill half pixel offset during resolution scale resolve");
+@@ -75,7 +97,7 @@ class XenosSettings : public SettingOwner {
+               "Execute the unclipped draw vertex shader on the CPU");
+   REX_SETTING(bool, execute_unclipped_draw_vs_on_cpu_with_scissor, false,
+               "Execute the unclipped draw vertex shader on the CPU with scissor");
+-  REX_SETTING(bool, clear_memory_page_state, true,
++  REX_SETTING(bool, clear_memory_page_state, false,
+               "Refresh the page valid state from GPU written memory at frame end. Turning it off "
+               "lowers CPU cost but may break memory coherency");
+   REX_SETTING(bool, exact_write_invalidation, false,
+@@ -105,6 +127,12 @@ class XenosSettings : public SettingOwner {
+               "Use full range for SNORM16 render targets");
+   REX_SETTING(bool, direct_host_resolve, true,
+               "Resolve from host render targets to shared memory when possible");
++  REX_SETTING(bool, transfer_render_targets, false,
++              "Emulated graphics: carry the contents over whenever a draw uses the memory of one "
++              "render target for another. Off only carries over what the game needs, its clear");
++  REX_SETTING(bool, resolve_into_textures, true,
++              "Direct3D 12: write resolves straight into the textures sampling them, not into memory",
++              kRequiresRestart);
+   REX_SETTING(bool, texture_3d_to_2d, true, "Sample 3D textures as 2D textures");
+ 
+  protected:

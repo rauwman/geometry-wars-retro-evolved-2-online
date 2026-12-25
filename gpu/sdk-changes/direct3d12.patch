@@ -1,0 +1,1052 @@
+diff --git a/src/gpu/xenos/d3d12/command_processor.cpp b/src/gpu/xenos/d3d12/command_processor.cpp
+index 73cab1f..c820eaa 100644
+--- a/src/gpu/xenos/d3d12/command_processor.cpp
++++ b/src/gpu/xenos/d3d12/command_processor.cpp
+@@ -49,6 +49,7 @@ namespace shaders {
+ #include "../shaders/bytecode/d3d12_5_1/fxaa_cs.h"
+ #include "../shaders/bytecode/d3d12_5_1/fxaa_extreme_cs.h"
+ #include "../shaders/bytecode/d3d12_5_1/resolve_downscale_cs.h"
++#include "../vulkan/d3d12_hdr_output.h"
+ }  // namespace shaders
+ 
+ D3D12CommandProcessor::D3D12CommandProcessor(D3D12XenosGraphicsDriver* graphics_system,
+@@ -1171,7 +1172,7 @@ bool D3D12CommandProcessor::SetupContext() {
+     apply_gamma_root_parameter_constants.Constants.ShaderRegister = 0;
+     apply_gamma_root_parameter_constants.Constants.RegisterSpace = 0;
+     apply_gamma_root_parameter_constants.Constants.Num32BitValues =
+-        sizeof(ApplyGammaConstants) / sizeof(u32);
++        std::max(sizeof(ApplyGammaConstants), sizeof(gw2::HdrConstants)) / sizeof(u32);
+     apply_gamma_root_parameter_constants.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+   }
+   D3D12_DESCRIPTOR_RANGE apply_gamma_root_descriptor_range_dest;
+@@ -1232,6 +1233,14 @@ bool D3D12CommandProcessor::SetupContext() {
+   if (!apply_gamma_root_signature_) {
+     REXGPU_FAIL(false, "Failed to create the gamma ramp application root signature");
+   }
++  if (GetXenosSettings().hdr.Get()) {
++    *(hdr_pipeline_.ReleaseAndGetAddressOf()) = gpu::d3d12::objects::CreateComputePipeline(
++        device, shaders::kHdrOutput, sizeof(shaders::kHdrOutput),
++        apply_gamma_root_signature_.Get());
++    if (!hdr_pipeline_) {
++      REXGPU_FAIL(false, "HDR: cannot create the pipeline for the output");
++    }
++  }
+   *(apply_gamma_table_pipeline_.ReleaseAndGetAddressOf()) =
+       gpu::d3d12::objects::CreateComputePipeline(device, shaders::kApplyGammaTableCS,
+                                                  sizeof(shaders::kApplyGammaTableCS),
+@@ -1597,6 +1606,7 @@ void D3D12CommandProcessor::ShutdownContext() {
+   resolve_downscale_root_signature_.Reset();
+ 
+   apply_gamma_pwl_fxaa_luma_pipeline_.Reset();
++  hdr_pipeline_.Reset();
+   apply_gamma_pwl_pipeline_.Reset();
+   apply_gamma_table_fxaa_luma_pipeline_.Reset();
+   apply_gamma_table_pipeline_.Reset();
+@@ -1891,8 +1901,14 @@ void D3D12CommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32
+ 
+   presenter->RefreshGuestOutput(
+       guest_output_width, guest_output_height, display_width, display_height,
+-      [this, &swap_texture_srv_desc, frontbuffer_format, swap_texture_resource, guest_output_width,
++      [this, presenter, &swap_texture_srv_desc, frontbuffer_format, swap_texture_resource, guest_output_width,
+        guest_output_height](gpu::Presenter::GuestOutputRefreshContext& context) -> bool {
++        if (hdr_pipeline_) {
++          return WriteHdrGuestOutput(context, *presenter, swap_texture_resource,
++                                     swap_texture_srv_desc, guest_output_width,
++                                     guest_output_height);
++        }
++
+         const gpu::d3d12::D3D12Provider& provider = GetD3D12Provider();
+         ID3D12Device* device = provider.GetDevice();
+ 
+@@ -2141,6 +2157,50 @@ void D3D12CommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32
+   EndSubmission(true);
+ }
+ 
++bool D3D12CommandProcessor::WriteHdrGuestOutput(gpu::Presenter::GuestOutputRefreshContext& context,
++                                                const gpu::Presenter& presenter,
++                                                ID3D12Resource* source,
++                                                const D3D12_SHADER_RESOURCE_VIEW_DESC& source_desc,
++                                                u32 width, u32 height) {
++  using gpu::d3d12::D3D12Presenter;
++  context.SetIs8bpc(false);
++  gpu::d3d12::objects::DescriptorCPUGPUHandlePair descriptors[2];
++  if (!RequestOneUseSingleViewDescriptors(2, descriptors)) {
++    return false;
++  }
++  ID3D12Device* const device = GetD3D12Provider().GetDevice();
++  ID3D12Resource* const dest =
++      static_cast<D3D12Presenter::D3D12GuestOutputRefreshContext&>(context).GetResourceUAVCapable();
++  D3D12_UNORDERED_ACCESS_VIEW_DESC dest_desc = {};
++  dest_desc.Format = D3D12Presenter::kHdrFormat;
++  dest_desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
++  device->CreateUnorderedAccessView(dest, nullptr, &dest_desc, descriptors[0].first);
++  device->CreateShaderResourceView(source, &source_desc, descriptors[1].first);
++
++  gw2::HdrConstants constants = presenter.GetHdrConstants();
++  constants.size[0] = width;
++  constants.size[1] = height;
++  PushTransitionBarrier(dest, D3D12Presenter::kGuestOutputInternalState,
++                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
++  deferred_command_list_.D3DSetComputeRootSignature(apply_gamma_root_signature_.Get());
++  deferred_command_list_.D3DSetComputeRoot32BitConstants(
++      static_cast<UINT>(ApplyGammaRootParameter::kConstants), sizeof(constants) / sizeof(u32),
++      &constants, 0);
++  deferred_command_list_.D3DSetComputeRootDescriptorTable(
++      static_cast<UINT>(ApplyGammaRootParameter::kDestination), descriptors[0].second);
++  deferred_command_list_.D3DSetComputeRootDescriptorTable(
++      static_cast<UINT>(ApplyGammaRootParameter::kSource), descriptors[1].second);
++  SetExternalPipeline(hdr_pipeline_.Get());
++  SubmitBarriers();
++  deferred_command_list_.D3DDispatch((width + 15) / 16, (height + 7) / 8, 1);
++  PushTransitionBarrier(dest, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
++                        D3D12Presenter::kGuestOutputInternalState);
++  // The presenter submits its own commands for displaying the image.
++  SubmitBarriers();
++  EndSubmission(true);
++  return true;
++}
++
+ void D3D12CommandProcessor::OnPrimaryBufferEnd() {
+   if (GetD3D12Settings().submit_on_primary_buffer_end.Get() && submission_open_ &&
+       CanEndSubmissionImmediately()) {
+diff --git a/src/gpu/xenos/d3d12/command_processor.h b/src/gpu/xenos/d3d12/command_processor.h
+index ee5c81c..2c79e55 100644
+--- a/src/gpu/xenos/d3d12/command_processor.h
++++ b/src/gpu/xenos/d3d12/command_processor.h
+@@ -553,6 +553,12 @@ class D3D12CommandProcessor : public CommandProcessor {
+   Microsoft::WRL::ComPtr<ID3D12PipelineState> apply_gamma_table_fxaa_luma_pipeline_;
+   Microsoft::WRL::ComPtr<ID3D12PipelineState> apply_gamma_pwl_pipeline_;
+   Microsoft::WRL::ComPtr<ID3D12PipelineState> apply_gamma_pwl_fxaa_luma_pipeline_;
++  /** With HDR, in place of the gamma ramp and FXAA, with the root signature of the gamma ramp. */
++  Microsoft::WRL::ComPtr<ID3D12PipelineState> hdr_pipeline_;
++  bool WriteHdrGuestOutput(gpu::Presenter::GuestOutputRefreshContext& context,
++                           const gpu::Presenter& presenter, ID3D12Resource* source,
++                           const D3D12_SHADER_RESOURCE_VIEW_DESC& source_desc, u32 width,
++                           u32 height);
+ 
+   struct FXAAConstants {
+     u32 size[2];
+diff --git a/src/gpu/xenos/d3d12/pipeline_cache.cpp b/src/gpu/xenos/d3d12/pipeline_cache.cpp
+index 594bbce..4432810 100644
+--- a/src/gpu/xenos/d3d12/pipeline_cache.cpp
++++ b/src/gpu/xenos/d3d12/pipeline_cache.cpp
+@@ -59,6 +59,7 @@ namespace rex::gpu::d3d12 {
+ 
+ namespace shaders {
+ #include "../shaders/bytecode/d3d12_5_1/adaptive_quad_hs.h"
++#include "../vulkan/d3d12_hdr_composite.h"
+ #include "../shaders/bytecode/d3d12_5_1/adaptive_triangle_hs.h"
+ #include "../shaders/bytecode/d3d12_5_1/continuous_quad_1cp_hs.h"
+ #include "../shaders/bytecode/d3d12_5_1/continuous_quad_4cp_hs.h"
+@@ -844,6 +845,11 @@ DXBCShaderTranslator::Modification PipelineCache::GetCurrentPixelShaderModificat
+       modification.pixel.rt0_premultiply_color_by_source_alpha = premultiply.color;
+       modification.pixel.rt0_premultiply_alpha_by_source_alpha = premultiply.alpha;
+     }
++    // xenos::TextureSign::kUnsigned is 0.
++    modification.pixel.rov_no_blend_or_textures_unsigned = static_cast<u32>(
++        std::ranges::all_of(shader.GetTextureBindings(), [&regs](const auto& binding) {
++          return xenos::SwizzleSigns(regs.GetTextureFetch(binding.fetch_constant)) == 0;
++        }));
+   } else if (render_target_cache_.GetPath() == RenderTargetCache::Path::kPixelShaderInterlock) {
+     // The command processor computes the same mask after the modification.
+     const draw_state::InterlockPixelShaderSpecialization specialization =
+@@ -860,7 +866,7 @@ DXBCShaderTranslator::Modification PipelineCache::GetCurrentPixelShaderModificat
+         modification.SetROVColorFormat(i, *specialization.color_formats[i]);
+       }
+     }
+-    modification.pixel.rov_no_blend = static_cast<u32>(specialization.no_blend);
++    modification.pixel.rov_no_blend_or_textures_unsigned = static_cast<u32>(specialization.no_blend);
+   }
+ 
+   return modification;
+@@ -1021,6 +1027,37 @@ bool PipelineCache::ConfigurePipeline(
+   return true;
+ }
+ 
++namespace {
++
++/** The game's last glow pass. With HDR, d3d12_hdr_composite.hlsl takes its place. */
++constexpr u64 kCompositeShader = 0xFCF4C1A80AEC4B2Cull;
++
++/** Whether the bindings of the translated shader are those of d3d12_hdr_composite.hlsl. */
++bool HasCompositeBindings(const D3D12Shader& shader, DXBCShaderTranslator::Modification modification) {
++  using Mode = DXBCShaderTranslator::Modification::DepthStencilMode;
++  static_assert(offsetof(DXBCShaderTranslator::SystemConstants, color_exp_bias) == 15 * 16,
++                "change d3d12_hdr_composite.hlsl as well");
++  if (modification.pixel.interpolator_mask != 1 || modification.pixel.param_gen_enable ||
++      (modification.pixel.depth_stencil_mode != Mode::kNoModifiers &&
++       modification.pixel.depth_stencil_mode != Mode::kEarlyHint)) {
++    return false;
++  }
++  using Binding = std::pair<u32, u32>;  // the fetch constant and the place of its descriptor index
++  std::vector<Binding> samplers, textures;
++  for (const D3D12Shader::SamplerBinding& binding : shader.GetSamplerBindingsAfterTranslation()) {
++    samplers.emplace_back(binding.fetch_constant, binding.bindless_descriptor_index);
++  }
++  for (const D3D12Shader::TextureBinding& binding : shader.GetTextureBindingsAfterTranslation()) {
++    if (!binding.is_signed && binding.dimension == xenos::FetchOpDimension::k2D) {
++      textures.emplace_back(binding.fetch_constant, binding.bindless_descriptor_index);
++    }
++  }
++  return samplers == std::vector<Binding>{{0, 1}, {2, 4}, {3, 7}, {1, 10}} &&
++         textures == std::vector<Binding>{{0, 2}, {2, 5}, {3, 8}, {1, 11}};
++}
++
++}  // namespace
++
+ bool PipelineCache::TranslateAnalyzedShader(DXBCShaderTranslator& translator,
+                                             D3D12Shader::D3D12Translation& translation,
+                                             IDxbcConverter* dxbc_converter, IDxcUtils* dxc_utils,
+@@ -1170,6 +1207,18 @@ bool PipelineCache::TranslateAnalyzedShader(DXBCShaderTranslator& translator,
+     shader.SetSamplerBindingLayoutUserUID(sampler_binding_layout_uid);
+   }
+ 
++  if (shader.GetUcodeDataHash() == kCompositeShader &&
++      command_processor_.GetXenosSettings().hdr.Get()) {
++    if (bindless_resources_used_ &&
++        render_target_cache_.GetPath() == RenderTargetCache::Path::kHostRenderTargets &&
++        HasCompositeBindings(shader,
++                             DXBCShaderTranslator::Modification(translation.GetModification()))) {
++      translation.SetReplacement(shaders::kHdrComposite);
++    } else {
++      REXGPU_WARN("HDR: the glow is added by the game's shader, nothing gets brighter than white");
++    }
++  }
++
+   const gpu::d3d12::D3D12Provider& provider = command_processor_.GetD3D12Provider();
+   if (command_processor_.GetD3D12Settings().dxbc_disasm_dxilconv.Get()) {
+     translation.DisassembleDXBCAndDXIL(provider,
+@@ -2557,8 +2606,8 @@ ID3D12PipelineState* PipelineCache::CreateD3D12Pipeline(
+       REX_ASSERT_ALWAYS();
+       return nullptr;
+     }
+-    state_desc.PS.pShaderBytecode = runtime_description.pixel_shader->GetTranslatedBinary().data();
+-    state_desc.PS.BytecodeLength = runtime_description.pixel_shader->GetTranslatedBinary().size();
++    state_desc.PS.pShaderBytecode = runtime_description.pixel_shader->GetBytecode().data();
++    state_desc.PS.BytecodeLength = runtime_description.pixel_shader->GetBytecode().size();
+   } else if (edram_rov_used) {
+     state_desc.PS.pShaderBytecode = depth_only_pixel_shader_.data();
+     state_desc.PS.BytecodeLength = depth_only_pixel_shader_.size();
+diff --git a/src/gpu/xenos/d3d12/render_target_cache.cpp b/src/gpu/xenos/d3d12/render_target_cache.cpp
+index 2deb8af..8252869 100644
+--- a/src/gpu/xenos/d3d12/render_target_cache.cpp
++++ b/src/gpu/xenos/d3d12/render_target_cache.cpp
+@@ -13,6 +13,7 @@
+ 
+ #include <algorithm>
+ #include <array>
++#include <cmath>
+ #include <cstdint>
+ #include <cstring>
+ #include <iterator>
+@@ -333,6 +334,8 @@ bool D3D12RenderTargetCache::Initialize() {
+     gamma_render_target_as_unorm16_ =
+         command_processor_.GetXenosSettings().gamma_render_target_as_unorm16.Get();
+ 
++    hdr_ = command_processor_.GetXenosSettings().hdr.Get();
++
+     depth_float24_round_ = command_processor_.GetXenosSettings().depth_float24_round.Get();
+     depth_float24_convert_in_pixel_shader_ =
+         command_processor_.GetXenosSettings().depth_float24_convert_in_pixel_shader.Get();
+@@ -1102,7 +1105,11 @@ bool D3D12RenderTargetCache::Resolve(IPhysicalMemory& memory, D3D12SharedMemory&
+         resolve_info.GetCopyShader(GetDrawResolutionScaleX(), GetDrawResolutionScaleY(),
+                                    copy_shader_constants, copy_group_count_x, copy_group_count_y);
+     REX_ASSERT(copy_group_count_x && copy_group_count_y);
+-    if (copy_shader != draw_state::ResolveCopyShaderIndex::kUnknown) {
++    if (ResolveIntoTextures(resolve_info, texture_cache)) {
++      written_address_out = resolve_info.copy_dest_extent_start;
++      written_length_out = resolve_info.copy_dest_extent_length;
++      copied = true;
++    } else if (copy_shader != draw_state::ResolveCopyShaderIndex::kUnknown) {
+       const draw_state::ResolveCopyShaderTraits& copy_shader_info =
+           draw_state::kResolveCopyShaderInfo[static_cast<size_t>(copy_shader)];
+       bool direct_resolved = false;
+@@ -1322,7 +1329,7 @@ DXGI_FORMAT D3D12RenderTargetCache::GetColorResourceDXGIFormat(
+                                              : DXGI_FORMAT_R8G8B8A8_UNORM;
+     case xenos::ColorRenderTargetFormat::k_2_10_10_10:
+     case xenos::ColorRenderTargetFormat::k_2_10_10_10_AS_10_10_10_10:
+-      return DXGI_FORMAT_R10G10B10A2_UNORM;
++      return hdr_ ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R10G10B10A2_UNORM;
+     case xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT:
+     case xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT_AS_16_16_16_16:
+       return DXGI_FORMAT_R16G16B16A16_FLOAT;
+@@ -2611,6 +2618,7 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
+         case xenos::ColorRenderTargetFormat::k_2_10_10_10_AS_10_10_10_10: {
+           color_packed_in_r0x_and_r1x = true;
+           for (u32 i = 0; i < 2; ++i) {
++            StopAtWhite(a, i, 0b1111);
+             a.OpMAd(dxbc::Dest::R(i), dxbc::Src::R(i),
+                     dxbc::Src::LF(1023.0f, 1023.0f, 1023.0f, 3.0f), dxbc::Src::LF(0.5f));
+             a.OpFToU(dxbc::Dest::R(i), dxbc::Src::R(i));
+@@ -2776,6 +2784,7 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
+         case xenos::ColorRenderTargetFormat::k_2_10_10_10:
+         case xenos::ColorRenderTargetFormat::k_2_10_10_10_AS_10_10_10_10: {
+           if (dest_is_stencil_bit) {
++            StopAtWhite(a, 1, 0b0001);
+             a.OpMAd(dxbc::Dest::R(1, 0b0001), dxbc::Src::R(1, dxbc::Src::kXXXX),
+                     dxbc::Src::LF(1023.0f), dxbc::Src::LF(0.5f));
+             a.OpFToU(dxbc::Dest::R(1, 0b0001), dxbc::Src::R(1, dxbc::Src::kXXXX));
+@@ -2786,6 +2795,7 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
+             a.OpMov(dxbc::Dest::O(0), dxbc::Src::R(1));
+           } else {
+             color_packed_in_r1x = true;
++            StopAtWhite(a, 1, 0b1111);
+             a.OpMAd(dxbc::Dest::R(1), dxbc::Src::R(1),
+                     dxbc::Src::LF(1023.0f, 1023.0f, 1023.0f, 3.0f), dxbc::Src::LF(0.5f));
+             a.OpFToU(dxbc::Dest::R(1), dxbc::Src::R(1));
+@@ -4646,6 +4656,7 @@ ID3D12PipelineState* D3D12RenderTargetCache::GetOrCreateDumpPipeline(DumpPipelin
+       case xenos::ColorRenderTargetFormat::k_2_10_10_10:
+       case xenos::ColorRenderTargetFormat::k_2_10_10_10_AS_10_10_10_10:
+         if (!source_is_uint) {
++          StopAtWhite(a, 1, 0b1111);
+           a.OpMAd(dxbc::Dest::R(1), dxbc::Src::R(1), dxbc::Src::LF(1023.0f, 1023.0f, 1023.0f, 3.0f),
+                   dxbc::Src::LF(0.5f));
+           a.OpFToU(dxbc::Dest::R(1), dxbc::Src::R(1));
+@@ -4769,13 +4780,83 @@ ID3D12PipelineState* D3D12RenderTargetCache::GetOrCreateDirectResolvePipeline(
+   return pipeline;
+ }
+ 
++bool D3D12RenderTargetCache::ResolveIntoTextures(const draw_state::ResolveRequest& resolve,
++                                                 D3D12TextureCache& texture_cache) {
++  using ColorFormat = xenos::ColorRenderTargetFormat;
++  if (GetPath() != Path::kHostRenderTargets ||
++      !command_processor_.GetXenosSettings().resolve_into_textures.Get() ||
++      resolve.IsCopyingDepth() ||
++      resolve.color_edram_info.msaa_samples != xenos::MSAASamples::k1X ||
++      resolve.copy_dest_info.copy_dest_array ||
++      static_cast<u32>(resolve.copy_dest_info.copy_dest_endian) >
++          static_cast<u32>(xenos::Endian128::k16in32)) {
++    return false;
++  }
++  // Pixel x, y of the render target has to be texel x, y of the texture.
++  if ((resolve.copy_dest_base & 0xFFF) || resolve.copy_dest_coordinate_info.offset_x_div_8 ||
++      resolve.copy_dest_coordinate_info.offset_y_div_8 ||
++      resolve.coordinate_info.edram_offset_x_div_8 ||
++      resolve.coordinate_info.edram_offset_y_div_8) {
++    return false;
++  }
++  const auto is_float = [](ColorFormat format) {
++    return format == ColorFormat::k_2_10_10_10_FLOAT ||
++           format == ColorFormat::k_2_10_10_10_FLOAT_AS_16_16_16_16;
++  };
++  const auto is_unorm = [](ColorFormat format) {
++    return format == ColorFormat::k_2_10_10_10 ||
++           format == ColorFormat::k_2_10_10_10_AS_10_10_10_10;
++  };
++  const auto format = static_cast<ColorFormat>(resolve.color_edram_info.format);
++  if (!is_float(format) && !is_unorm(format)) {
++    return false;
++  }
++
++  // One render target has to hold all of the area.
++  u32 base, row_length, rows, pitch;
++  resolve.GetCopyEDRAMTileSpan(base, row_length, rows, pitch);
++  GetResolveCopyRectanglesToDump(base, row_length, rows, pitch, dump_rectangles_);
++  if (dump_rectangles_.size() != 1) {
++    return false;
++  }
++  const ResolveCopyDumpRectangle& area = dump_rectangles_.front();
++  auto& source = *static_cast<D3D12RenderTarget*>(area.render_target);
++  const RenderTargetKey key = source.GetKey();
++  if (area.row_first || area.rows != rows || area.row_first_start ||
++      area.row_last_end != row_length || key.is_depth ||
++      key.msaa_samples != xenos::MSAASamples::k1X || key.base_tiles != base ||
++      key.GetPitchTiles() != pitch || is_float(key.GetColorFormat()) != is_float(format) ||
++      is_unorm(key.GetColorFormat()) != is_unorm(format)) {
++    return false;
++  }
++  if (!texture_cache.FindResolveTargets(resolve)) {
++    return false;
++  }
++
++  constexpr D3D12_RESOURCE_STATES kRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
++  command_processor_.PushTransitionBarrier(source.GetResource(), source.SetResourceState(kRead),
++                                           kRead);
++  // Everything else that was read from there is outdated. The textures written are not, afterwards.
++  texture_cache.MarkRangeAsResolved(resolve.copy_dest_extent_start,
++                                    resolve.copy_dest_extent_length);
++  D3D12TextureCache::ResolveIntoConstants constants = {};
++  if (resolve.color_edram_info.fill_half_pixel_offset) {
++    constants.fill[0] = GetDrawResolutionScaleX() >> 1;
++    constants.fill[1] = GetDrawResolutionScaleY() >> 1;
++  }
++  constants.exponent_factor =
++      std::ldexp(1.0f, static_cast<int>(resolve.copy_dest_info.copy_dest_exp_bias));
++  constants.flags = (resolve.copy_dest_info.copy_dest_swap ? 1 : 0) | (is_float(format) ? 2 : 0);
++  return texture_cache.WriteResolveTargets(source.GetDescriptorSRV().GetHandle(), constants);
++}
++
+ bool D3D12RenderTargetCache::TryResolveCopyDirectly(const draw_state::ResolveRequest& resolve_info,
+                                                     draw_state::ResolveCopyShaderIndex copy_shader,
+                                                     bool draw_resolution_scaled) {
+   ++direct_resolve_attempt_count_;
+   (void)copy_shader;
+   (void)draw_resolution_scaled;
+-  if (!direct_resolve_root_signature_color_ || !direct_resolve_root_signature_depth_) {
++  if (!direct_resolve_root_signature_color_ || !direct_resolve_root_signature_depth_ || hdr_) {
+     return false;
+   }
+ 
+diff --git a/src/gpu/xenos/d3d12/render_target_cache.h b/src/gpu/xenos/d3d12/render_target_cache.h
+index b733009..c7d28e1 100644
+--- a/src/gpu/xenos/d3d12/render_target_cache.h
++++ b/src/gpu/xenos/d3d12/render_target_cache.h
+@@ -629,6 +629,12 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
+    */
+   ID3D12PipelineState* GetOrCreateDumpPipeline(DumpPipelineKey key);
+   ID3D12PipelineState* GetOrCreateDirectResolvePipeline(DirectResolvePipelineKey key);
++  /**
++   * Writes a color resolve straight into the textures sampling its destination, leaving the memory
++   * as it is. Returns false when the resolve has to go through the memory.
++   */
++  bool ResolveIntoTextures(const draw_state::ResolveRequest& resolve,
++                           D3D12TextureCache& texture_cache);
+   bool TryResolveCopyDirectly(const draw_state::ResolveRequest& resolve_info,
+                               draw_state::ResolveCopyShaderIndex copy_shader,
+                               bool draw_resolution_scaled);
+@@ -644,6 +650,14 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
+   bool use_stencil_reference_output_ = false;
+ 
+   bool gamma_render_target_as_unorm16_ = false;
++  /** The 10-bit render targets are floats on the host, so the final picture can go past white. */
++  bool hdr_ = false;
++  /** Before a color becomes 10-bit integers: with HDR, larger ones would run into their neighbours. */
++  void StopAtWhite(dxbc::Assembler& a, u32 temp, u32 components) const {
++    if (hdr_) {
++      a.OpMin(dxbc::Dest::R(temp, components), dxbc::Src::R(temp), dxbc::Src::LF(1.0f));
++    }
++  }
+ 
+   bool depth_float24_round_ = false;
+   bool depth_float24_convert_in_pixel_shader_ = false;
+diff --git a/src/gpu/xenos/d3d12/shader.h b/src/gpu/xenos/d3d12/shader.h
+index c0a7e52..5958f09 100644
+--- a/src/gpu/xenos/d3d12/shader.h
++++ b/src/gpu/xenos/d3d12/shader.h
+@@ -12,6 +12,7 @@
+ #pragma once
+ 
+ #include <atomic>
++#include <span>
+ 
+ #include "gpu/xenos/pipeline/shader/dxbc.h"
+ #include "gpu/xenos/host/d3d12/d3d12_provider.h"
+@@ -29,6 +30,15 @@ class D3D12Shader : public DXBCShader {
+                                 IDxbcConverter* dxbc_converter = nullptr,
+                                 IDxcUtils* dxc_utils = nullptr,
+                                 IDxcCompiler* dxc_compiler = nullptr);
++
++    /** For the pipelines: the translated shader, or a built-in one that takes its place. */
++    std::span<const u8> GetBytecode() const {
++      return replacement_.empty() ? std::span<const u8>(GetTranslatedBinary()) : replacement_;
++    }
++    void SetReplacement(std::span<const u8> bytecode) { replacement_ = bytecode; }
++
++   private:
++    std::span<const u8> replacement_;
+   };
+ 
+   D3D12Shader(xenos::ShaderType shader_type, u64 ucode_data_hash, const u32* ucode_dwords,
+diff --git a/src/gpu/xenos/d3d12/texture_cache.cpp b/src/gpu/xenos/d3d12/texture_cache.cpp
+index 002ab7b..d9864a9 100644
+--- a/src/gpu/xenos/d3d12/texture_cache.cpp
++++ b/src/gpu/xenos/d3d12/texture_cache.cpp
+@@ -34,6 +34,9 @@
+ namespace rex::gpu::d3d12 {
+ 
+ namespace shaders {
++#include "../vulkan/d3d12_resolve_float.h"
++#include "../vulkan/d3d12_resolve_rgb10a2.h"
++#include "../vulkan/d3d12_resolve_rgba16.h"
+ #include "../shaders/bytecode/d3d12_5_1/texture_load_128bpb_cs.h"
+ #include "../shaders/bytecode/d3d12_5_1/texture_load_128bpb_scaled_cs.h"
+ #include "../shaders/bytecode/d3d12_5_1/texture_load_16bpb_cs.h"
+@@ -422,6 +425,28 @@ bool D3D12TextureCache::Initialize() {
+                 "signature");
+   }
+ 
++  hdr_ = GetXenosSettings().hdr.Get();
++  if (hdr_) {
++    for (auto& pipeline : resolve_into_pipelines_) {
++      *(pipeline.ReleaseAndGetAddressOf()) = gpu::d3d12::objects::CreateComputePipeline(
++          device, shaders::kResolveFloat, sizeof(shaders::kResolveFloat),
++          load_root_signature_.Get());
++      if (!pipeline) {
++        REXGPU_FAIL(false, "HDR: cannot create the pipeline for the textures");
++      }
++    }
++  } else if (GetXenosSettings().resolve_into_textures.Get()) {
++    // Without them, resolves go through the memory.
++    *(resolve_into_pipelines_[0].ReleaseAndGetAddressOf()) =
++        gpu::d3d12::objects::CreateComputePipeline(device, shaders::kResolveRGB10A2,
++                                                   sizeof(shaders::kResolveRGB10A2),
++                                                   load_root_signature_.Get());
++    *(resolve_into_pipelines_[1].ReleaseAndGetAddressOf()) =
++        gpu::d3d12::objects::CreateComputePipeline(device, shaders::kResolveRGBA16,
++                                                   sizeof(shaders::kResolveRGBA16),
++                                                   load_root_signature_.Get());
++  }
++
+   D3D12_SHADER_BYTECODE load_shader_code[kLoadShaderCount] = {};
+   load_shader_code[kLoadShaderIndex8bpb] =
+       D3D12_SHADER_BYTECODE{shaders::kTextureLoad8BPBCS, sizeof(shaders::kTextureLoad8BPBCS)};
+@@ -1302,7 +1327,8 @@ ID3D12Resource* D3D12TextureCache::RequestSwapTexture(D3D12_SHADER_RESOURCE_VIEW
+   command_processor_.PushTransitionBarrier(
+       texture_resource, texture->SetResourceState(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+       D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+-  srv_desc_out.Format = GetDXGIUnormFormat(key);
++  srv_desc_out.Format =
++      texture->GetLoadResource() ? DXGI_FORMAT_R16G16B16A16_FLOAT : GetDXGIUnormFormat(key);
+   srv_desc_out.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+   srv_desc_out.Shader4ComponentMapping =
+       GuestToHostSwizzle(fetch.swizzle, GetHostFormatSwizzle(key)) |
+@@ -1455,6 +1481,14 @@ std::unique_ptr<TextureCache::Texture> D3D12TextureCache::CreateTexture(TextureK
+   desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+   // Untiling goes through a buffer rather than unordered access, as copying is infrequent.
+   desc.Flags = D3D12_RESOURCE_FLAG_NONE;
++  const DXGI_FORMAT resolve_target_format = GetResolveTargetFormat(key);
++  const DXGI_FORMAT load_format = desc.Format;
++  if (resolve_target_format != DXGI_FORMAT_UNKNOWN) {
++    desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
++    if (hdr_) {
++      desc.Format = resolve_target_format;
++    }
++  }
+   const gpu::d3d12::D3D12Provider& provider = command_processor_.GetD3D12Provider();
+   ID3D12Device* device = provider.GetDevice();
+   D3D12_RESOURCE_STATES resource_state = D3D12_RESOURCE_STATE_COPY_DEST;
+@@ -1464,7 +1498,130 @@ std::unique_ptr<TextureCache::Texture> D3D12TextureCache::CreateTexture(TextureK
+                                              resource_state, nullptr, IID_PPV_ARGS(&resource)))) {
+     return nullptr;
+   }
+-  return std::make_unique<D3D12Texture>(*this, key, resource.Get(), resource_state);
++  auto texture = std::make_unique<D3D12Texture>(*this, key, resource.Get(), resource_state);
++  if (hdr_ && resolve_target_format != DXGI_FORMAT_UNKNOWN) {
++    desc.Format = load_format;
++    desc.Flags = D3D12_RESOURCE_FLAG_NONE;
++    if (FAILED(device->CreateCommittedResource(&gpu::d3d12::objects::kHeapPropertiesDefault,
++                                               provider.GetHeapFlagCreateNotZeroed(), &desc,
++                                               D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
++                                               IID_PPV_ARGS(&resource)))) {
++      return nullptr;
++    }
++    texture->SetLoadResource(resource.Get());
++  }
++  return texture;
++}
++
++DXGI_FORMAT D3D12TextureCache::GetResolveTargetFormat(const TextureKey& key) const {
++  if (!key.tiled || key.mip_max_level || key.dimension != xenos::DataDimension::k2DOrStacked ||
++      key.depth_or_array_size_minus_1) {
++    return DXGI_FORMAT_UNKNOWN;
++  }
++  const DXGI_FORMAT resource_format = GetDXGIResourceFormat(key);
++  if (resolve_into_pipelines_[0] && key.format == xenos::TextureFormat::k_2_10_10_10 &&
++      resource_format == DXGI_FORMAT_R10G10B10A2_TYPELESS) {
++    return hdr_ ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R10G10B10A2_UNORM;
++  }
++  if (resolve_into_pipelines_[1] && key.format == xenos::TextureFormat::k_16_16_16_16 &&
++      resource_format == DXGI_FORMAT_R16G16B16A16_TYPELESS) {
++    return hdr_ ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R16G16B16A16_UNORM;
++  }
++  return DXGI_FORMAT_UNKNOWN;
++}
++
++bool D3D12TextureCache::FindResolveTargets(const draw_state::ResolveRequest& resolve) {
++  resolve_targets_.clear();
++  const u32 start = resolve.copy_dest_extent_start & 0x1FFFFFFF;
++  const u32 end = start + resolve.copy_dest_extent_length;
++  const u32 base = resolve.copy_dest_base & 0x1FFFFFFF;
++  const u32 width = resolve.coordinate_info.width_div_8 << 3;
++  const u32 height = resolve.height_div_8 << 3;
++  const auto overlaps = [start, end](u32 address, u32 size) {
++    return size && address < end && address + size > start;
++  };
++  for (const auto& [key, pointer] : GetTextures()) {
++    Texture& texture = *pointer;
++    if (!overlaps(key.base_page << 12, texture.GetGuestBaseSize()) &&
++        !overlaps(key.mip_page << 12, texture.GetGuestMipsSize())) {
++      continue;
++    }
++    auto& d3d12_texture = static_cast<D3D12Texture&>(texture);
++    // The resolve covers whole blocks of 8x8, also when the texture ends within the last ones.
++    if ((d3d12_texture.GetResource()->GetDesc().Flags &
++         D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) &&
++        (key.base_page << 12) == static_cast<int>(base) && !key.signed_separate &&
++        static_cast<u32>(key.format) == static_cast<u32>(resolve.copy_dest_info.copy_dest_format) &&
++        static_cast<u32>(key.endianness) ==
++            static_cast<u32>(resolve.copy_dest_info.copy_dest_endian) &&
++        (key.scaled_resolve != 0) == IsDrawResolutionScaled() &&
++        rex::RoundUpPow2(key.GetWidth(), UINT32_C(8)) == width &&
++        rex::RoundUpPow2(key.GetHeight(), UINT32_C(8)) == height) {
++      resolve_targets_.push_back(&d3d12_texture);
++    } else if (IsUsedLately(texture)) {
++      resolve_targets_.clear();
++      return false;
++    }
++  }
++  return !resolve_targets_.empty();
++}
++
++bool D3D12TextureCache::WriteResolveTargets(D3D12_CPU_DESCRIPTOR_HANDLE source_srv,
++                                            ResolveIntoConstants constants) {
++  const std::vector<D3D12Texture*> targets = std::exchange(resolve_targets_, {});
++  if (!PaintTextures(targets, source_srv, constants)) {
++    return false;
++  }
++  for (D3D12Texture* target : targets) {
++    target->UpdateAndWatch(GetSharedMemory().AcquireLock());
++  }
++  return true;
++}
++
++bool D3D12TextureCache::PaintTextures(std::span<D3D12Texture* const> textures,
++                                      D3D12_CPU_DESCRIPTOR_HANDLE picture,
++                                      ResolveIntoConstants constants) {
++  static_assert(sizeof(ResolveIntoConstants) <= sizeof(LoadConstants), "shares the root signature");
++  // All of them change their state together, so the paints between can overlap on the GPU.
++  const auto move_all = [&](D3D12_RESOURCE_STATES state) {
++    for (D3D12Texture* texture : textures) {
++      command_processor_.PushTransitionBarrier(texture->GetResource(),
++                                               texture->SetResourceState(state), state);
++    }
++  };
++  // The picture first, then one view per texture.
++  std::vector<gpu::d3d12::objects::DescriptorCPUGPUHandlePair> views(1 + textures.size());
++  if (!command_processor_.RequestOneUseSingleViewDescriptors(static_cast<u32>(views.size()),
++                                                             views.data())) {
++    return false;
++  }
++  ID3D12Device* const device = command_processor_.GetD3D12Provider().GetDevice();
++  device->CopyDescriptorsSimple(1, views[0].first, picture, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
++  move_all(D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
++  command_processor_.SubmitBarriers();
++
++  DeferredCommandList& commands = command_processor_.GetDeferredCommandList();
++  commands.D3DSetComputeRootSignature(load_root_signature_.Get());
++  commands.D3DSetComputeRootDescriptorTable(1, views[0].second);
++  for (size_t i = 0; i < textures.size(); ++i) {
++    const TextureKey& key = textures[i]->GetKey();
++    D3D12_UNORDERED_ACCESS_VIEW_DESC view{};
++    view.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
++    view.Format = GetResolveTargetFormat(key);
++    device->CreateUnorderedAccessView(textures[i]->GetResource(), nullptr, &view,
++                                      views[1 + i].first);
++    const bool is_64bpp = key.format == xenos::TextureFormat::k_16_16_16_16;
++    command_processor_.SetExternalPipeline(resolve_into_pipelines_[is_64bpp].Get());
++    const D3D12_RESOURCE_DESC host = textures[i]->GetResource()->GetDesc();
++    constants.size[0] = static_cast<u32>(host.Width), constants.size[1] = host.Height;
++    commands.D3DSetComputeRoot32BitConstants(0, sizeof(constants) / sizeof(u32), &constants, 0);
++    commands.D3DSetComputeRootDescriptorTable(2, views[1 + i].second);
++    commands.D3DDispatch(rex::RoundUpPow2(constants.size[0], 8u) / 8,
++                         rex::RoundUpPow2(constants.size[1], 8u) / 8, 1);
++  }
++  move_all(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE |
++           D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
++  return true;
+ }
+ 
+ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture, bool load_base,
+@@ -1742,10 +1899,13 @@ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
+ 
+   d3d12_texture.MarkAsUsed();
+ 
+-  ID3D12Resource* texture_resource = d3d12_texture.GetResource();
+-  command_processor_.PushTransitionBarrier(
+-      texture_resource, d3d12_texture.SetResourceState(D3D12_RESOURCE_STATE_COPY_DEST),
+-      D3D12_RESOURCE_STATE_COPY_DEST);
++  ID3D12Resource* const load_resource = d3d12_texture.GetLoadResource();
++  ID3D12Resource* texture_resource = load_resource ? load_resource : d3d12_texture.GetResource();
++  if (!load_resource) {
++    command_processor_.PushTransitionBarrier(
++        texture_resource, d3d12_texture.SetResourceState(D3D12_RESOURCE_STATE_COPY_DEST),
++        D3D12_RESOURCE_STATE_COPY_DEST);
++  }
+   command_processor_.PushTransitionBarrier(copy_buffer, copy_buffer_state,
+                                            D3D12_RESOURCE_STATE_COPY_SOURCE);
+   copy_buffer_state = D3D12_RESOURCE_STATE_COPY_SOURCE;
+@@ -1793,6 +1953,32 @@ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
+ 
+   command_processor_.ReleaseScratchGPUBuffer(copy_buffer, copy_buffer_state);
+ 
++  if (load_resource) {
++    constexpr D3D12_RESOURCE_STATES kRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
++    if (!load_srv_heap_) {
++      D3D12_DESCRIPTOR_HEAP_DESC heap_desc = {};
++      heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
++      heap_desc.NumDescriptors = 1;
++      if (FAILED(device->CreateDescriptorHeap(&heap_desc, IID_PPV_ARGS(&load_srv_heap_)))) {
++        return false;
++      }
++    }
++    D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc = {};
++    srv_desc.Format = GetDXGIUnormFormat(texture_key);
++    srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
++    srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
++    srv_desc.Texture2D.MipLevels = 1;
++    const D3D12_CPU_DESCRIPTOR_HANDLE srv = load_srv_heap_->GetCPUDescriptorHandleForHeapStart();
++    device->CreateShaderResourceView(load_resource, &srv_desc, srv);
++    command_processor_.PushTransitionBarrier(load_resource, D3D12_RESOURCE_STATE_COPY_DEST, kRead);
++    ResolveIntoConstants constants = {};
++    constants.exponent_factor = 1.0f;
++    D3D12Texture* const painted[] = {&d3d12_texture};
++    const bool written = PaintTextures(painted, srv, constants);
++    command_processor_.PushTransitionBarrier(load_resource, kRead, D3D12_RESOURCE_STATE_COPY_DEST);
++    return written;
++  }
++
+   return true;
+ }
+ 
+@@ -1919,7 +2105,9 @@ u32 D3D12TextureCache::FindOrCreateTextureDescriptor(D3D12Texture& texture,
+     return UINT32_MAX;
+   }
+   xenos::TextureFormat format = texture_key.format;
+-  if (is_signed) {
++  if (texture.GetLoadResource()) {
++    desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
++  } else if (is_signed) {
+     // Signed compressed textures (DXN and DXT5A) are not supported.
+     desc.Format = kHostFormats[static_cast<u32>(format)].dxgi_format_signed;
+   } else {
+diff --git a/src/gpu/xenos/d3d12/texture_cache.h b/src/gpu/xenos/d3d12/texture_cache.h
+index cb35482..34e2ccc 100644
+--- a/src/gpu/xenos/d3d12/texture_cache.h
++++ b/src/gpu/xenos/d3d12/texture_cache.h
+@@ -14,6 +14,7 @@
+ #include <array>
+ #include <functional>
+ #include <memory>
++#include <span>
+ #include <unordered_map>
+ #include <utility>
+ #include <vector>
+@@ -23,6 +24,7 @@
+ #include <rex/types.h>
+ #include "gpu/xenos/d3d12/shader.h"
+ #include "gpu/xenos/d3d12/shared_memory.h"
++#include "gpu/xenos/draw_state.h"
+ #include "gpu/xenos/pipeline/texture/cache.h"
+ #include <rex/utility.h>
+ #include <rex/xenos/texture.h>
+@@ -40,6 +42,27 @@ class D3D12TextureCache final : public TextureCache {
+   struct Key {};
+ 
+  public:
++  /** The constants of d3d12_resolve.hlsl. The size is filled in per texture. */
++  struct ResolveIntoConstants {
++    u32 size[2];
++    u32 fill[2];
++    float exponent_factor;
++    u32 flags;
++  };
++  /**
++   * Finds the textures a resolve can be written into directly. The memory of the resolve is left
++   * alone then, so there must be no other texture in use there.
++   *
++   * @return Whether there are such textures, for WriteResolveTargets.
++   */
++  bool FindResolveTargets(const draw_state::ResolveRequest& resolve);
++  /**
++   * Writes the render target into the textures of the last FindResolveTargets.
++   *
++   * @param source_srv Not shader visible, its resource must be readable by compute shaders.
++   */
++  bool WriteResolveTargets(D3D12_CPU_DESCRIPTOR_HANDLE source_srv, ResolveIntoConstants constants);
++
+   explicit D3D12TextureCache(Key, const xenos::RegisterFile& register_file,
+                              const XenosSettings& settings, D3D12SharedMemory& shared_memory,
+                              u32 draw_resolution_scale_x, u32 draw_resolution_scale_y,
+@@ -290,6 +313,13 @@ class D3D12TextureCache final : public TextureCache {
+       return old_state;
+     }
+ 
++    /**
++     * With HDR, for textures that resolves are written into: GetResource holds 16-bit floats then,
++     * and what is loaded from the memory comes in through this one, in the format of the guest.
++     */
++    ID3D12Resource* GetLoadResource() const { return load_resource_.Get(); }
++    void SetLoadResource(ID3D12Resource* resource) { load_resource_ = resource; }
++
+     u32 GetSRVDescriptorIndex(SRVDescriptorKey descriptor_key) const {
+       auto it = srv_descriptors_.find(descriptor_key);
+       return it != srv_descriptors_.cend() ? it->second : UINT32_MAX;
+@@ -302,6 +332,8 @@ class D3D12TextureCache final : public TextureCache {
+    private:
+     Microsoft::WRL::ComPtr<ID3D12Resource> resource_;
+     D3D12_RESOURCE_STATES resource_state_;
++    /** Always in the state COPY_DEST between the loads. */
++    Microsoft::WRL::ComPtr<ID3D12Resource> load_resource_;
+     std::unique_ptr<D3D12Texture> texture_3d_as_2d_;
+ 
+     /** Bindful uses the non shader visible cache, bindless the global shader visible heap. */
+@@ -325,6 +357,18 @@ class D3D12TextureCache final : public TextureCache {
+     D3D12_CPU_DESCRIPTOR_HANDLE heap_start_;
+   };
+ 
++  std::vector<D3D12Texture*> resolve_targets_;
++  /** Of the texture's format on the host, UNKNOWN when it does not take resolves directly. */
++  DXGI_FORMAT GetResolveTargetFormat(const TextureKey& key) const;
++  /** Paints one picture into each of the textures, with d3d12_resolve.hlsl. */
++  bool PaintTextures(std::span<D3D12Texture* const> textures, D3D12_CPU_DESCRIPTOR_HANDLE picture,
++                     ResolveIntoConstants constants);
++  /** For k_2_10_10_10 and k_16_16_16_16, both the same with HDR. */
++  Microsoft::WRL::ComPtr<ID3D12PipelineState> resolve_into_pipelines_[2];
++  bool hdr_ = false;
++  /** One descriptor of the load resource, not shader visible. */
++  Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> load_srv_heap_;
++
+   struct D3D12TextureBinding {
+     u32 descriptor_index;
+     u32 descriptor_index_signed;
+diff --git a/src/gpu/xenos/host/d3d12/d3d12_immediate_drawer.cpp b/src/gpu/xenos/host/d3d12/d3d12_immediate_drawer.cpp
+index 86bdceb..26b1afa 100644
+--- a/src/gpu/xenos/host/d3d12/d3d12_immediate_drawer.cpp
++++ b/src/gpu/xenos/host/d3d12/d3d12_immediate_drawer.cpp
+@@ -27,6 +27,7 @@ namespace rex::gpu::d3d12 {
+ namespace shaders {
+ #include "../shaders/bytecode/d3d12_5_1/immediate_ps.h"
+ #include "../shaders/bytecode/d3d12_5_1/immediate_vs.h"
++#include "../../vulkan/d3d12_hdr_overlay.h"
+ }  // namespace shaders
+ 
+ D3D12ImmediateDrawer::D3D12OverlayTexture::D3D12OverlayTexture(
+@@ -97,8 +98,9 @@ bool D3D12ImmediateDrawer::Initialize() {
+     root_parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+     root_parameter.Constants.ShaderRegister = 0;
+     root_parameter.Constants.RegisterSpace = 0;
+-    root_parameter.Constants.Num32BitValues = 2;
+-    root_parameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
++    // The third is the brightness of white for d3d12_hdr_overlay.hlsl.
++    root_parameter.Constants.Num32BitValues = 3;
++    root_parameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+   }
+   D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
+   root_signature_desc.NumParameters = static_cast<UINT>(RootParameter::kCount);
+@@ -144,17 +146,24 @@ bool D3D12ImmediateDrawer::Initialize() {
+   pipeline_input_elements[2].AlignedByteOffset = offsetof(gpu::OverlayVertex, color);
+   pipeline_desc.InputLayout.pInputElementDescs = pipeline_input_elements;
+   pipeline_desc.InputLayout.NumElements = static_cast<UINT>(rex::CountOf(pipeline_input_elements));
+-  pipeline_desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+   pipeline_desc.NumRenderTargets = 1;
+-  pipeline_desc.RTVFormats[0] = D3D12Presenter::kSwapChainFormat;
+   pipeline_desc.SampleDesc.Count = 1;
+-  if (FAILED(
+-          device->CreateGraphicsPipelineState(&pipeline_desc, IID_PPV_ARGS(&pipeline_triangle_)))) {
+-    REXUI_FAIL(false, "D3D12ImmediateDrawer: Failed to create the triangle pipeline");
+-  }
+-  pipeline_desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE;
+-  if (FAILED(device->CreateGraphicsPipelineState(&pipeline_desc, IID_PPV_ARGS(&pipeline_line_)))) {
+-    REXUI_FAIL(false, "D3D12ImmediateDrawer: Failed to create the line pipeline");
++  for (u32 hdr = 0; hdr < 2; ++hdr) {
++    if (hdr) {
++      pipeline_desc.PS.pShaderBytecode = shaders::kHdrOverlay;
++      pipeline_desc.PS.BytecodeLength = sizeof(shaders::kHdrOverlay);
++    }
++    pipeline_desc.RTVFormats[0] = hdr ? D3D12Presenter::kHdrFormat : D3D12Presenter::kSwapChainFormat;
++    pipeline_desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
++    if (FAILED(device->CreateGraphicsPipelineState(&pipeline_desc,
++                                                   IID_PPV_ARGS(&pipeline_triangle_[hdr])))) {
++      REXUI_FAIL(false, "D3D12ImmediateDrawer: Failed to create the triangle pipeline");
++    }
++    pipeline_desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE;
++    if (FAILED(device->CreateGraphicsPipelineState(&pipeline_desc,
++                                                   IID_PPV_ARGS(&pipeline_line_[hdr])))) {
++      REXUI_FAIL(false, "D3D12ImmediateDrawer: Failed to create the line pipeline");
++    }
+   }
+ 
+   D3D12_DESCRIPTOR_HEAP_DESC sampler_heap_desc;
+@@ -342,11 +351,12 @@ void D3D12ImmediateDrawer::Begin(gpu::OverlayDrawContext& context, f32 width, f3
+   command_list->RSSetViewports(1, &viewport);
+ 
+   command_list->SetGraphicsRootSignature(root_signature_.Get());
+-  f32 coordinate_space_size_inv[2];
++  f32 coordinate_space_size_inv[3];
++  coordinate_space_size_inv[2] = static_cast<const D3D12Presenter*>(context.GetPresenter())->GetHdrConstants().paper_white;
+   coordinate_space_size_inv[0] = 1.0f / GetCoordinateSpaceWidth();
+   coordinate_space_size_inv[1] = 1.0f / GetCoordinateSpaceHeight();
+   command_list->SetGraphicsRoot32BitConstants(
+-      static_cast<UINT>(RootParameter::kCoordinateSpaceSizeInv), 2, coordinate_space_size_inv, 0);
++      static_cast<UINT>(RootParameter::kCoordinateSpaceSizeInv), 3, coordinate_space_size_inv, 0);
+ 
+   current_scissor_.left = 0;
+   current_scissor_.top = 0;
+@@ -493,11 +503,11 @@ void D3D12ImmediateDrawer::Draw(const gpu::OverlayDraw& draw) {
+   switch (draw.primitive) {
+     case gpu::OverlayPrimitive::kLines:
+       primitive_topology = D3D_PRIMITIVE_TOPOLOGY_LINELIST;
+-      pipeline = pipeline_line_.Get();
++      pipeline = pipeline_line_[GetPresenter()->IsHdr()].Get();
+       break;
+     case gpu::OverlayPrimitive::kTriangles:
+       primitive_topology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+-      pipeline = pipeline_triangle_.Get();
++      pipeline = pipeline_triangle_[GetPresenter()->IsHdr()].Get();
+       break;
+     default:
+       REX_UNHANDLED_CASE(draw.primitive);
+diff --git a/src/gpu/xenos/host/d3d12/d3d12_immediate_drawer.h b/src/gpu/xenos/host/d3d12/d3d12_immediate_drawer.h
+index 5315018..5f2d414 100644
+--- a/src/gpu/xenos/host/d3d12/d3d12_immediate_drawer.h
++++ b/src/gpu/xenos/host/d3d12/d3d12_immediate_drawer.h
+@@ -110,8 +110,9 @@ class D3D12ImmediateDrawer final : public OverlayDrawer {
+     kCount
+   };
+ 
+-  Microsoft::WRL::ComPtr<ID3D12PipelineState> pipeline_triangle_;
+-  Microsoft::WRL::ComPtr<ID3D12PipelineState> pipeline_line_;
++  /** The second ones draw into the scRGB window of HDR. */
++  Microsoft::WRL::ComPtr<ID3D12PipelineState> pipeline_triangle_[2];
++  Microsoft::WRL::ComPtr<ID3D12PipelineState> pipeline_line_[2];
+ 
+   Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> sampler_heap_;
+   D3D12_CPU_DESCRIPTOR_HANDLE sampler_heap_cpu_start_;
+diff --git a/src/gpu/xenos/host/d3d12/d3d12_presenter.cpp b/src/gpu/xenos/host/d3d12/d3d12_presenter.cpp
+index 7be2011..7afd02a 100644
+--- a/src/gpu/xenos/host/d3d12/d3d12_presenter.cpp
++++ b/src/gpu/xenos/host/d3d12/d3d12_presenter.cpp
+@@ -118,7 +118,7 @@ D3D12Presenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(gpu::Surface& ne
+     DXGI_SWAP_CHAIN_DESC1 swap_chain_desc;
+     swap_chain_desc.Width = static_cast<UINT>(new_swap_chain_width);
+     swap_chain_desc.Height = static_cast<UINT>(new_swap_chain_height);
+-    swap_chain_desc.Format = kSwapChainFormat;
++    swap_chain_desc.Format = GetSwapChainFormat();
+     swap_chain_desc.Stereo = FALSE;
+     swap_chain_desc.SampleDesc.Count = 1;
+     swap_chain_desc.SampleDesc.Quality = 0;
+@@ -164,6 +164,10 @@ D3D12Presenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(gpu::Surface& ne
+                  "interface");
+     }
+     // Any failure from here on must call DestroySwapChain before returning.
++    if (IsHdr() && FAILED(paint_context_.swap_chain->SetColorSpace1(
++                       DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709))) {
++      REXUI_WARN("HDR: the window does not take scRGB, the colors will be wrong");
++    }
+     paint_context_.swap_chain_width = new_swap_chain_width;
+     paint_context_.swap_chain_height = new_swap_chain_height;
+     paint_context_.swap_chain_allows_tearing =
+@@ -179,6 +183,9 @@ D3D12Presenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(gpu::Surface& ne
+     }
+   }
+ 
++  // Without HDR on the display, Windows shows scRGB up to 1 like a normal picture.
++  FindHdrDisplay(new_surface, IsHdr());
++
+   ID3D12Device* device = provider_.GetDevice();
+ 
+   D3D12_CPU_DESCRIPTOR_HANDLE rtv_heap_start =
+@@ -189,7 +196,7 @@ D3D12Presenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(gpu::Surface& ne
+   rtv_desc.Texture2D.PlaneSlice = 0;
+   for (u32 i = 0; i < PaintContext::kSwapChainBufferCount; ++i) {
+     ID3D12Resource* swap_chain_buffer = paint_context_.swap_chain_buffers[i].Get();
+-    rtv_desc.Format = kSwapChainFormat;
++    rtv_desc.Format = GetSwapChainFormat();
+     device->CreateRenderTargetView(
+         swap_chain_buffer, &rtv_desc,
+         provider_.OffsetRTVDescriptor(rtv_heap_start, PaintContext::kRTVIndexSwapChainBuffer0 + i));
+@@ -231,7 +238,7 @@ bool D3D12Presenter::DriverRefreshGuestOutput(
+     guest_output_resource_new_desc.Height = frontbuffer_height;
+     guest_output_resource_new_desc.DepthOrArraySize = 1;
+     guest_output_resource_new_desc.MipLevels = 1;
+-    guest_output_resource_new_desc.Format = kGuestOutputFormat;
++    guest_output_resource_new_desc.Format = GetGuestOutputFormat();
+     guest_output_resource_new_desc.SampleDesc.Count = 1;
+     guest_output_resource_new_desc.SampleDesc.Quality = 0;
+     guest_output_resource_new_desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+@@ -355,7 +362,7 @@ Presenter::PaintResult D3D12Presenter::DriverPaintAndPresent(bool execute_ui_dra
+         paint_context_.guest_output_resource_paint_refs[guest_output_resource_paint_ref_index] =
+             std::make_pair(static_cast<UINT64>(0), guest_output_resource);
+         D3D12_SHADER_RESOURCE_VIEW_DESC guest_output_resource_srv_desc;
+-        guest_output_resource_srv_desc.Format = kGuestOutputFormat;
++        guest_output_resource_srv_desc.Format = GetGuestOutputFormat();
+         guest_output_resource_srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+         guest_output_resource_srv_desc.Shader4ComponentMapping =
+             D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+@@ -689,7 +696,7 @@ bool D3D12Presenter::InitializeSurfaceIndependent() {
+         guest_output_paint_root_signatures_[GetGuestOutputPaintRootSignatureIndex(
+                                                 guest_output_paint_effect)]
+             .Get();
+-    guest_output_paint_pipeline_desc.RTVFormats[0] = kSwapChainFormat;
++    guest_output_paint_pipeline_desc.RTVFormats[0] = GetSwapChainFormat();
+     if (FAILED(device->CreateGraphicsPipelineState(
+             &guest_output_paint_pipeline_desc, IID_PPV_ARGS(&guest_output_paint_pipelines_[i])))) {
+       REXUI_FAIL(false,
+diff --git a/src/gpu/xenos/host/d3d12/d3d12_presenter.h b/src/gpu/xenos/host/d3d12/d3d12_presenter.h
+index f695379..3bbb5e5 100644
+--- a/src/gpu/xenos/host/d3d12/d3d12_presenter.h
++++ b/src/gpu/xenos/host/d3d12/d3d12_presenter.h
+@@ -60,6 +60,11 @@ class D3D12Presenter final : public Presenter {
+   /** Format used internally by Windows composition. */
+   static constexpr DXGI_FORMAT kSwapChainFormat = DXGI_FORMAT_B8G8R8A8_UNORM;
+ 
++  /** Of the guest output and the swap chain with HDR, both scRGB. */
++  static constexpr DXGI_FORMAT kHdrFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
++  DXGI_FORMAT GetGuestOutputFormat() const { return IsHdr() ? kHdrFormat : kGuestOutputFormat; }
++  DXGI_FORMAT GetSwapChainFormat() const { return IsHdr() ? kHdrFormat : kSwapChainFormat; }
++
+   /** Refresh context whose callback must use the main direct queue of the provider. */
+   class D3D12GuestOutputRefreshContext final : public GuestOutputRefreshContext {
+    public:
+@@ -67,7 +72,7 @@ class D3D12Presenter final : public Presenter {
+         : GuestOutputRefreshContext(is_8bpc_out_ref), resource_(resource) {}
+ 
+     /**
+-     * Returns the UAV capable output resource in kGuestOutputFormat.
++     * Returns the UAV capable output resource in GetGuestOutputFormat().
+      *
+      * The callback starts in kGuestOutputInternalState and must transition back to it before
+      * finishing.
+diff --git a/src/gpu/xenos/pipeline/shader/dxbc_translator.h b/src/gpu/xenos/pipeline/shader/dxbc_translator.h
+index 8e2aae4..54ea527 100644
+--- a/src/gpu/xenos/pipeline/shader/dxbc_translator.h
++++ b/src/gpu/xenos/pipeline/shader/dxbc_translator.h
+@@ -72,7 +72,7 @@ class DXBCShaderTranslator : public ShaderTranslator {
+      * Layout version in 0xYYYYMMDD form, increased on incompatible changes to invalidate pipeline
+      * storage.
+      */
+-    static constexpr u32 kVersion = 0x20261208;
++    static constexpr u32 kVersion = 0x20261224;
+ 
+     // NOLINTNEXTLINE(performance-enum-size): packed key bit field, MSVC packs per type
+     enum class DepthStencilMode : u32 {
+@@ -135,8 +135,12 @@ class DXBCShaderTranslator : public ShaderTranslator {
+       u32 rov_rt0_format : 4;
+       u32 rov_rt1_format : 4;
+       u32 rov_rt2_format : 4;
+-      /** With ROV, set when every render target the draw writes has no blending. */
+-      u32 rov_no_blend : 1;
++      /**
++       * With ROV, set when every render target the draw writes has no blending. Without ROV, set when
++       * every component of every sampled texture is plain unsigned, so that the shader needs no
++       * signed, biased or gamma handling.
++       */
++      u32 rov_no_blend_or_textures_unsigned : 1;
+     } pixel;
+ 
+     /** Render targets 0 to this count - 1 can have a ROV format fixed at translation. */
+@@ -791,7 +795,7 @@ class DXBCShaderTranslator : public ShaderTranslator {
+   /** Reports whether the ROV shader writes colors without blending. */
+   bool IsROVNoBlend() const {
+     REX_ASSERT(edram_rov_used_);
+-    return GetDXBCShaderModification().pixel.rov_no_blend != 0;
++    return GetDXBCShaderModification().pixel.rov_no_blend_or_textures_unsigned != 0;
+   }
+   /** Reports whether the ROV shader may test or write depth and stencil. */
+   bool IsROVDepthStencilUsed() const {
+diff --git a/src/gpu/xenos/pipeline/shader/dxbc_translator_fetch.cpp b/src/gpu/xenos/pipeline/shader/dxbc_translator_fetch.cpp
+index 331a9a8..74abc8d 100644
+--- a/src/gpu/xenos/pipeline/shader/dxbc_translator_fetch.cpp
++++ b/src/gpu/xenos/pipeline/shader/dxbc_translator_fetch.cpp
+@@ -832,6 +832,11 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
+         offsetof(SystemConstants, texture_swizzled_signs) + sizeof(u32) * (tfetch_index >> 2),
+         dxbc::Src::kXXXX));
+     u32 signs_shift = (tfetch_index & 3) * 8;
++    // A constant when known, so that the driver removes the signed sampling and the conversions.
++    if (IsPixelShader() && !edram_rov_used_ &&
++        GetDXBCShaderModification().pixel.rov_no_blend_or_textures_unsigned) {
++      signs_uint_src = dxbc::Src::LU(0);
++    }
+     u32 signs_temp = UINT32_MAX;
+     if (instr.opcode == FetchOpcode::kTextureFetch) {
+       signs_temp = PushSystemTemp();

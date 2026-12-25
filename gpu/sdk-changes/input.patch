@@ -1,0 +1,640 @@
+diff --git a/include/rex/hid/pad.h b/include/rex/hid/pad.h
+index f404700..bbc8abb 100644
+--- a/include/rex/hid/pad.h
++++ b/include/rex/hid/pad.h
+@@ -61,6 +61,8 @@ struct PadState {
+ struct PadVibration {
+   u16 left_motor = 0;  /**< Low frequency motor. */
+   u16 right_motor = 0; /**< High frequency motor. */
++  u16 left_trigger = 0;  /**< Motor in the left trigger, where the pad has one. */
++  u16 right_trigger = 0; /**< Motor in the right trigger, where the pad has one. */
+ };
+ 
+ struct PadCapabilities {
+diff --git a/include/rex/ui/ui_driver.h b/include/rex/ui/ui_driver.h
+index 11b1e41..42be9b3 100644
+--- a/include/rex/ui/ui_driver.h
++++ b/include/rex/ui/ui_driver.h
+@@ -76,6 +76,12 @@ class IUIDriver : public IDriver {
+   virtual void SetFullscreen(bool fullscreen, bool exclusive, i32 monitor, u32 mode_width,
+                              u32 mode_height) = 0;
+ 
++  /**
++   * Makes the window small, 8:5, without a frame, and movable at its top edge, or gives the frame
++   * back. The caller sets the size and fullscreen after leaving.
++   */
++  virtual void SetCompact(bool compact) { (void)compact; }
++
+   virtual void RaiseWindow() = 0;
+ 
+   /**
+diff --git a/include/rex/ui/ui_system.h b/include/rex/ui/ui_system.h
+index 352aa0e..06e983b 100644
+--- a/include/rex/ui/ui_system.h
++++ b/include/rex/ui/ui_system.h
+@@ -126,6 +126,11 @@ class REX_UI_API UISettings final : public SettingOwner {
+   REX_SETTING(i32, window_width, 0, "Window width, 0 for the video mode width", Range{0, 16384});
+   REX_SETTING(i32, window_height, 0, "Window height, 0 for the video mode height", Range{0, 16384});
+   REX_SETTING(bool, fullscreen, true, "Fullscreen");
++  REX_SETTING(bool, compact, false,
++              "A small window without a frame that can be moved at its top edge, for a launcher. "
++              "The other window settings count again when it is off",
++              kNoSave);
++  REX_SETTING(bool, achievement_toast, true, "Show unlocked achievements", kNoSave);
+   REX_SETTING(bool, fullscreen_exclusive, false, "Exclusive fullscreen");
+   REX_SETTING(i32, monitor, 0, "Display to open on", Range{0, 16});
+   REX_SETTING(i32, min_width, 0, "Smallest window width", Range{0, 16384});
+diff --git a/include/rex/ui/window.h b/include/rex/ui/window.h
+index 6413b7e..c9f27ed 100644
+--- a/include/rex/ui/window.h
++++ b/include/rex/ui/window.h
+@@ -72,6 +72,7 @@ struct WindowConfig {
+   u32 min_width = 0;
+   u32 min_height = 0;
+   ui::AspectRatio aspect_ratio = ui::AspectRatio::kStretch;
++  bool compact = false; /**< See IUIDriver::SetCompact. */
+   bool fullscreen = true;
+   bool fullscreen_exclusive = false; /**< True for exclusive fullscreen, false for borderless. */
+   i32 monitor = 0;
+diff --git a/src/hid/sdl3/sdl3_input_driver.cpp b/src/hid/sdl3/sdl3_input_driver.cpp
+index 56d7a2e..3f387e1 100644
+--- a/src/hid/sdl3/sdl3_input_driver.cpp
++++ b/src/hid/sdl3/sdl3_input_driver.cpp
+@@ -196,6 +196,7 @@ struct SDL3InputDriver::State {
+   Controller* FindByInstance(SDL_JoystickID instance);
+   Controller* FindByID(PadDeviceID id);
+   void Pump() const;
++  mutable std::atomic<u64> last_pump{0};  // SDL_GetTicksNS
+ };
+ 
+ bool SDL3InputDriver::State::EventWatch(void* userdata, SDL_Event* event) {
+@@ -402,7 +403,16 @@ void SDL3InputDriver::State::Pump() const {
+   if (!running || !events_up) {
+     return;
+   }
+-  std::ignore = context->RunOnUIThread([] { SDL_PumpEvents(); });
++  // One read by the title asks for the revision, the devices and each state, and every one of these calls waits for the UI
++  // thread. The first of them brings the news.
++  if (const u64 last = last_pump; last != 0 && SDL_GetTicksNS() - last < SDL_NS_PER_MS) {
++    return;
++  }
++  std::ignore = context->RunOnUIThread([] {
++    SDL_UpdateJoysticks();
++    SDL_PumpEvents();
++  });
++  last_pump = SDL_GetTicksNS();
+ }
+ 
+ SDL3InputDriver::SDL3InputDriver() : SettingOwner("hid.sdl") {}
+@@ -426,6 +436,8 @@ Result<void> SDL3InputDriver::Initialize(IDriverContext& context) {
+         }
+         SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+         SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
++        // Else SDL wakes the UI thread every millisecond while a controller is open. Pump and WaitEvents update them.
++        SDL_SetHint(SDL_HINT_AUTO_UPDATE_JOYSTICKS, "0");
+         if (!SDL_InitSubSystem(SDL_INIT_EVENTS)) {
+           REXHID_ERROR("SDL: failed to init events subsystem: {}", SDL_GetError());
+           return;
+@@ -622,6 +634,11 @@ Result<void> SDL3InputDriver::SetDeviceVibration(PadDeviceID id, const PadVibrat
+                          kRumbleDurationMs)) {
+     return Err(ErrorCategory::kPlatform, "the pad refused the vibration");
+   }
++  if (SDL_GetBooleanProperty(SDL_GetGamepadProperties(controller->sdl),
++                             SDL_PROP_GAMEPAD_CAP_TRIGGER_RUMBLE_BOOLEAN, false)) {
++    SDL_RumbleGamepadTriggers(controller->sdl, vibration.left_trigger, vibration.right_trigger,
++                              kRumbleDurationMs);
++  }
+   return {};
+ }
+ 
+diff --git a/src/ui/imgui_host.cpp b/src/ui/imgui_host.cpp
+index b9161c4..5b4627f 100644
+--- a/src/ui/imgui_host.cpp
++++ b/src/ui/imgui_host.cpp
+@@ -404,7 +404,7 @@ ImDrawData* ImGuiHost::BuildFrame() {
+ 
+   if (reset_mouse_position_after_next_frame_) {
+     reset_mouse_position_after_next_frame_ = false;
+-    io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
++    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+   }
+ 
+   DetachIfLastDialogRemoved();
+@@ -451,7 +451,7 @@ void ImGuiHost::HandleEvent(InputEvent& event) {
+     case Type::kWheel: {
+       ContextScope scope(context_);
+       SwitchToPhysicalMouseAndUpdateMousePosition(event);
+-      ImGui::GetIO().MouseWheel += event.scroll_y;
++      ImGui::GetIO().AddMouseWheelEvent(0.0f, event.scroll_y);
+       break;
+     }
+     default:
+@@ -487,19 +487,19 @@ void ImGuiHost::OnMouseButton(const InputEvent& e, bool is_down) {
+     default:
+       break;
+   }
+-  if (button < 0 || button >= std::ssize(io.MouseDown)) {
++  if (button < 0) {
+     return;
+   }
+-  if (is_down && !io.MouseDown[button]) {
+-    if (!ImGui::IsAnyMouseDown() && hooks_.set_mouse_capture) {
+-      hooks_.set_mouse_capture(true);
+-    }
+-    io.MouseDown[button] = true;
+-  } else if (!is_down && io.MouseDown[button]) {
+-    io.MouseDown[button] = false;
+-    if (!ImGui::IsAnyMouseDown() && hooks_.set_mouse_capture) {
+-      hooks_.set_mouse_capture(false);
+-    }
++  // As events: a press and its release between two frames would otherwise never be seen.
++  const u32 before = buttons_down_;
++  const u32 bit = 1u << button;
++  buttons_down_ = is_down ? before | bit : before & ~bit;
++  if (buttons_down_ == before) {
++    return;
++  }
++  io.AddMouseButtonEvent(button, is_down);
++  if (hooks_.set_mouse_capture && (before == 0) != (buttons_down_ == 0)) {
++    hooks_.set_mouse_capture(is_down);
+   }
+ }
+ 
+@@ -510,8 +510,8 @@ void ImGuiHost::OnTouch(TouchEvent& e) {
+   u32 pointer_id = e.GetPointerID();
+   if (action == TouchEvent::Action::kDown) {
+     if (touch_pointer_id_ == TouchEvent::kPointerIDNone) {
+-      if (ImGui::IsAnyMouseDown()) {
+-        std::memset(io.MouseDown, 0, sizeof(io.MouseDown));
++      if (buttons_down_) {
++        ReleaseButtons();
+         if (hooks_.set_mouse_capture) {
+           hooks_.set_mouse_capture(false);
+         }
+@@ -523,11 +523,11 @@ void ImGuiHost::OnTouch(TouchEvent& e) {
+   }
+   UpdateMousePosition(e.GetX(), e.GetY());
+   if (action == TouchEvent::Action::kUp || action == TouchEvent::Action::kCancel) {
+-    io.MouseDown[0] = false;
++    io.AddMouseButtonEvent(0, false);
+     touch_pointer_id_ = TouchEvent::kPointerIDNone;
+     reset_mouse_position_after_next_frame_ = true;
+   } else {
+-    io.MouseDown[0] = true;
++    io.AddMouseButtonEvent(0, true);
+     reset_mouse_position_after_next_frame_ = false;
+   }
+ }
+@@ -535,12 +535,13 @@ void ImGuiHost::OnTouch(TouchEvent& e) {
+ void ImGuiHost::ClearInput() {
+   ContextScope scope(context_);
+   auto& io = ImGui::GetIO();
+-  if (touch_pointer_id_ == TouchEvent::kPointerIDNone && ImGui::IsAnyMouseDown() &&
++  if (touch_pointer_id_ == TouchEvent::kPointerIDNone && buttons_down_ &&
+       hooks_.set_mouse_capture) {
+     hooks_.set_mouse_capture(false);
+   }
+-  io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
+-  std::memset(io.MouseDown, 0, sizeof(io.MouseDown));
++  buttons_down_ = 0;
++  io.ClearEventsQueue();
++  io.ClearInputMouse();
+   io.ClearInputKeys();
+   touch_pointer_id_ = TouchEvent::kPointerIDNone;
+   reset_mouse_position_after_next_frame_ = false;
+@@ -585,16 +586,23 @@ void ImGuiHost::OnKey(InputEvent& e, bool is_down) {
+ void ImGuiHost::UpdateMousePosition(f32 x, f32 y) {
+   ContextScope scope(context_);
+   auto& io = ImGui::GetIO();
+-  io.MousePos.x = x / content_scale_;
+-  io.MousePos.y = y / content_scale_;
++  io.AddMousePosEvent(x / content_scale_, y / content_scale_);
++}
++
++void ImGuiHost::ReleaseButtons() {
++  auto& io = ImGui::GetIO();
++  for (int button = 0; buttons_down_; ++button, buttons_down_ >>= 1) {
++    if (buttons_down_ & 1) {
++      io.AddMouseButtonEvent(button, false);
++    }
++  }
+ }
+ 
+ void ImGuiHost::SwitchToPhysicalMouseAndUpdateMousePosition(const InputEvent& e) {
+   ContextScope scope(context_);
+   if (touch_pointer_id_ != TouchEvent::kPointerIDNone) {
+     touch_pointer_id_ = TouchEvent::kPointerIDNone;
+-    auto& io = ImGui::GetIO();
+-    std::memset(io.MouseDown, 0, sizeof(io.MouseDown));
++    ImGui::GetIO().AddMouseButtonEvent(0, false);
+   }
+   reset_mouse_position_after_next_frame_ = false;
+   UpdateMousePosition(e.x, e.y);
+diff --git a/src/ui/imgui_host.h b/src/ui/imgui_host.h
+index c7ccce9..69b4d47 100644
+--- a/src/ui/imgui_host.h
++++ b/src/ui/imgui_host.h
+@@ -71,6 +71,7 @@ class ImGuiHost final {
+   void OnMouseButton(const InputEvent& e, bool is_down);
+   void OnTouch(TouchEvent& e);
+   void UpdateMousePosition(f32 x, f32 y);
++  void ReleaseButtons();
+   void SwitchToPhysicalMouseAndUpdateMousePosition(const InputEvent& e);
+   bool IsDrawingDialogs() const { return dialog_loop_next_index_ != SIZE_MAX; }
+   void DetachIfLastDialogRemoved();
+@@ -96,6 +97,7 @@ class ImGuiHost final {
+   size_t dialog_loop_next_index_ = SIZE_MAX;
+   u32 touch_pointer_id_ = TouchEvent::kPointerIDNone;
+   bool reset_mouse_position_after_next_frame_ = false;
++  u32 buttons_down_ = 0;  // bit 0 is the left button
+   bool text_input_active_ = false;
+   bool changed_ = false;
+   u32 display_width_ = 0;
+diff --git a/src/ui/sdl3/sdl3_ui_driver.cpp b/src/ui/sdl3/sdl3_ui_driver.cpp
+index febd5c3..b5ae541 100644
+--- a/src/ui/sdl3/sdl3_ui_driver.cpp
++++ b/src/ui/sdl3/sdl3_ui_driver.cpp
+@@ -177,7 +177,7 @@ struct SDL3UIDriver::State {
+   }
+ 
+   void CenterOnMonitor() {
+-    if (!window || monitor <= 0) {
++    if (!window) {
+       return;
+     }
+     int display_count = 0;
+@@ -186,7 +186,7 @@ struct SDL3UIDriver::State {
+       return;
+     }
+     if (monitor <= display_count) {
+-      const SDL_DisplayID display = displays[monitor - 1];
++      const SDL_DisplayID display = monitor > 0 ? displays[monitor - 1] : SDL_GetPrimaryDisplay();
+       SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED_DISPLAY(display),
+                             SDL_WINDOWPOS_CENTERED_DISPLAY(display));
+     } else {
+@@ -196,6 +196,40 @@ struct SDL3UIDriver::State {
+     SDL_free(displays);
+   }
+ 
++  // 8:5, three fifths of the display high and at least 600 units.
++  void ApplyCompact(bool compact) {
++    constexpr int kSmallest = 600;
++    // The click that brings the launcher to the front counts.
++    SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, compact ? "1" : "0");
++    SDL_SetWindowBordered(window, !compact);
++    SDL_SetWindowResizable(window, !compact);
++    SDL_SetWindowHitTest(
++        window,
++        compact ? [](SDL_Window* hit, const SDL_Point* at, void*) {
++          int width = 0;
++          int height = 0;
++          SDL_GetWindowSize(hit, &width, &height);
++          const bool top = at->y < height * 9 / 100;
++          const bool close_button = at->x > width * 93 / 100;
++          return top && !close_button ? SDL_HITTEST_DRAGGABLE : SDL_HITTEST_NORMAL;
++        } : SDL_HitTest(nullptr),
++        nullptr);
++    int display_count = 0;
++    SDL_DisplayID* displays = SDL_GetDisplays(&display_count);
++    const SDL_DisplayID display = displays && monitor > 0 && monitor <= display_count
++                                      ? displays[monitor - 1]
++                                      : SDL_GetPrimaryDisplay();
++    SDL_free(displays);
++    if (compact) {
++      SDL_Rect area{};
++      SDL_GetDisplayUsableBounds(display, &area);
++      const int height = std::max(kSmallest, area.h * 3 / 5);
++      SDL_SetWindowSize(window, height * 8 / 5, height);
++    }
++    SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED_DISPLAY(display),
++                          SDL_WINDOWPOS_CENTERED_DISPLAY(display));
++  }
++
+   void ApplyFullscreenMode() const {
+     if (!window) {
+       return;
+@@ -265,6 +299,15 @@ struct SDL3UIDriver::State {
+     }
+   }
+ 
++  void AddWindowSize(InputEvent& event) const {
++    int width = 0;
++    int height = 0;
++    if (window && SDL_GetWindowSizeInPixels(window, &width, &height)) {
++      event.width = static_cast<u32>(width);
++      event.height = static_cast<u32>(height);
++    }
++  }
++
+   void HandleWindowEvent(const SDL_Event& event) {
+     switch (event.type) {
+       case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: {
+@@ -369,6 +412,7 @@ struct SDL3UIDriver::State {
+                      .y = std::trunc(y),
+                      .dx = dx,
+                      .dy = dy};
++        AddWindowSize(e);
+         Deliver(e);
+         break;
+       }
+@@ -380,6 +424,7 @@ struct SDL3UIDriver::State {
+                      .button = TranslateButton(event.button.button),
+                      .x = std::trunc(event.button.x * density),
+                      .y = std::trunc(event.button.y * density)};
++        AddWindowSize(e);
+         Deliver(e);
+         break;
+       }
+@@ -560,6 +605,9 @@ Result<void> SDL3UIDriver::OpenWindow(const WindowConfig& config) {
+   s.monitor = config.monitor;
+   SetLimits(config.min_width, config.min_height, config.aspect_ratio);
+   s.CenterOnMonitor();
++  if (config.compact) {
++    s.ApplyCompact(true);
++  }
+   if (s.fullscreen) {
+     s.ApplyFullscreenMode();
+     SDL_SetWindowFullscreen(s.window, true);
+@@ -622,6 +670,18 @@ void SDL3UIDriver::SetLimits(u32 min_width, u32 min_height, AspectRatio ratio) {
+   }
+ }
+ 
++void SDL3UIDriver::SetCompact(bool compact) {
++  State& s = *state_;
++  if (!s.window) {
++    return;
++  }
++  if (compact && (SDL_GetWindowFlags(s.window) & SDL_WINDOW_FULLSCREEN) != 0) {
++    SDL_SetWindowFullscreen(s.window, false);
++    SDL_SyncWindow(s.window);
++  }
++  s.ApplyCompact(compact);
++}
++
+ void SDL3UIDriver::SetFullscreen(bool fullscreen, bool exclusive, i32 monitor, u32 mode_width,
+                                  u32 mode_height) {
+   State& s = *state_;
+@@ -798,6 +858,9 @@ Result<NativeWindow> SDL3UIDriver::GetNativeWindow() const {
+ bool SDL3UIDriver::WaitEvents(IUIEventListener& listener, u32 timeout_ms) {
+   State& s = *state_;
+   s.listener = &listener;
++  if (SDL_WasInit(SDL_INIT_JOYSTICK)) {
++    SDL_UpdateJoysticks();  // the input driver turns SDL's own updates off
++  }
+   SDL_Event event;
+   const bool got = timeout_ms > 0 ? SDL_WaitEventTimeout(&event, static_cast<Sint32>(timeout_ms))
+                                   : SDL_PollEvent(&event);
+diff --git a/src/ui/sdl3/sdl3_ui_driver.h b/src/ui/sdl3/sdl3_ui_driver.h
+index 07a6b36..2ff8bbc 100644
+--- a/src/ui/sdl3/sdl3_ui_driver.h
++++ b/src/ui/sdl3/sdl3_ui_driver.h
+@@ -46,6 +46,7 @@ class SDL3UIDriver final : public IUIDriver, public SettingOwner {
+   void SetLimits(u32 min_width, u32 min_height, AspectRatio ratio) override;
+   void SetFullscreen(bool fullscreen, bool exclusive, i32 monitor, u32 mode_width,
+                      u32 mode_height) override;
++  void SetCompact(bool compact) override;
+   void RaiseWindow() override;
+   void SetCursorShape(bool visible, CursorShape shape) override;
+   void SetPointerMode(PointerMode mode) override;
+diff --git a/src/ui/ui_event.cpp b/src/ui/ui_event.cpp
+index fca8042..96d836d 100644
+--- a/src/ui/ui_event.cpp
++++ b/src/ui/ui_event.cpp
+@@ -323,7 +323,8 @@ void UISystem::DetachTitle() {
+ }
+ 
+ void UISystem::State::CreateToast() {
+-  if (!achievements || !imgui || !overlay_context) {
++  if (!achievements || !imgui || !overlay_context ||
++      !owner.GetSettings().achievement_toast.Get()) {
+     return;
+   }
+   std::lock_guard lock(toast_mutex);
+diff --git a/src/ui/ui_state.h b/src/ui/ui_state.h
+index 28dc8cc..d61318d 100644
+--- a/src/ui/ui_state.h
++++ b/src/ui/ui_state.h
+@@ -149,6 +149,7 @@ struct UISystem::State {
+ 
+   /** The fullscreen state last passed to the driver. */
+   struct AppliedFullscreen {
++    bool compact = false;
+     bool fullscreen = false;
+     bool exclusive = false;
+     i32 monitor = 0;
+diff --git a/src/ui/ui_system.cpp b/src/ui/ui_system.cpp
+index 0664bbd..147a645 100644
+--- a/src/ui/ui_system.cpp
++++ b/src/ui/ui_system.cpp
+@@ -306,6 +306,7 @@ void UISystem::State::OpenWindow() {
+   config.min_height = limits.min_height;
+   config.aspect_ratio = limits.ratio;
+   const AppliedFullscreen fullscreen = ResolveFullscreen();
++  config.compact = fullscreen.compact;
+   config.fullscreen = fullscreen.fullscreen;
+   config.fullscreen_exclusive = fullscreen.exclusive;
+   config.monitor = fullscreen.monitor;
+@@ -322,7 +323,7 @@ void UISystem::State::OpenWindow() {
+   applied_fullscreen = fullscreen;
+   applied_limits = limits;
+   applied_size.reset();
+-  if (sized && width > 0 && height > 0) {
++  if (sized && !config.compact && width > 0 && height > 0) {
+     applied_size = std::pair{config.width, config.height};
+   }
+   focused = driver->HasFocus();
+diff --git a/src/ui/window_settings.cpp b/src/ui/window_settings.cpp
+index 32ab09d..15de29e 100644
+--- a/src/ui/window_settings.cpp
++++ b/src/ui/window_settings.cpp
+@@ -23,7 +23,8 @@ namespace rex::ui {
+ 
+ UISystem::State::AppliedFullscreen UISystem::State::ResolveFullscreen() const {
+   const UISettings& settings = owner.GetSettings();
+-  AppliedFullscreen out{settings.fullscreen.Get(), settings.fullscreen_exclusive.Get(),
++  const bool compact = settings.compact.Get();
++  AppliedFullscreen out{compact, settings.fullscreen.Get() && !compact, settings.fullscreen_exclusive.Get(),
+                         settings.monitor.Get(), 0, 0};
+   ui::detail::ResolveModeSize(settings, out.mode_width, out.mode_height);
+   return out;
+@@ -32,6 +33,9 @@ UISystem::State::AppliedFullscreen UISystem::State::ResolveFullscreen() const {
+ std::optional<std::pair<u32, u32>> UISystem::State::ResolveSize() const {
+   i32 width = 0;
+   i32 height = 0;
++  if (owner.GetSettings().compact.Get()) {
++    return std::nullopt;
++  }
+   if (!ui::detail::ResolveWindowSize(owner.GetSettings(), width, height) || width <= 0 ||
+       height <= 0) {
+     return std::nullopt;
+@@ -63,7 +67,14 @@ void UISystem::State::WatchWindowSettings() {
+     if (applied_fullscreen == wanted) {
+       return;
+     }
++    const bool was_compact = applied_fullscreen && applied_fullscreen->compact;
+     applied_fullscreen = wanted;
++    if (was_compact != wanted.compact) {
++      driver->SetCompact(wanted.compact);
++      if (!wanted.compact) {
++        ApplySize(ResolveSize().value_or(std::pair{1280u, 720u}));
++      }
++    }
+     driver->SetFullscreen(wanted.fullscreen, wanted.exclusive, wanted.monitor, wanted.mode_width,
+                           wanted.mode_height);
+   };
+@@ -83,10 +94,11 @@ void UISystem::State::WatchWindowSettings() {
+   };
+   UISettings& settings = owner.GetSettings();
+   watches.push_back(rex::Bind(
+-      [on_ui_thread, apply_fullscreen](const bool&, const bool&, const i32&, const std::string&) {
++      [on_ui_thread, apply_fullscreen](const bool&, const bool&, const bool&, const i32&,
++                                       const std::string&) {
+         on_ui_thread(apply_fullscreen);
+       },
+-      settings.fullscreen, settings.fullscreen_exclusive, settings.monitor, settings.resolution));
++      settings.compact, settings.fullscreen, settings.fullscreen_exclusive, settings.monitor, settings.resolution));
+   watches.push_back(
+       rex::Bind([on_ui_thread, apply_size](const i32&, const i32&,
+                                            const std::string&) { on_ui_thread(apply_size); },
+diff --git a/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_rumble.c b/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_rumble.c
+index ef3fede..72a04d7 100644
+--- a/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_rumble.c
++++ b/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_rumble.c
+@@ -35,6 +35,7 @@ typedef struct SDL_HIDAPI_RumbleRequest
+     int size;
+     SDL_HIDAPI_RumbleSentCallback callback;
+     void *userdata;
++    SDL_HIDAPI_DeviceTask task; // run instead of writing data
+     struct SDL_HIDAPI_RumbleRequest *prev;
+ 
+ } SDL_HIDAPI_RumbleRequest;
+@@ -82,7 +83,11 @@ static int SDLCALL SDL_HIDAPI_RumbleThread(void *data)
+ #ifdef DEBUG_RUMBLE
+                 HIDAPI_DumpPacket("Rumble packet: size = %d", request->data, request->size);
+ #endif
+-                SDL_hid_write(request->device->dev, request->data, request->size);
++                if (request->task) {
++                    request->task(request->device->dev);
++                } else {
++                    SDL_hid_write(request->device->dev, request->data, request->size);
++                }
+             }
+             SDL_UnlockMutex(request->device->dev_lock);
+             if (request->callback) {
+@@ -247,6 +252,33 @@ void SDL_HIDAPI_UnlockRumble(void)
+     SDL_UnlockMutex(SDL_HIDAPI_rumble_lock);
+ }
+ 
++bool SDL_HIDAPI_RunDeviceTask(SDL_HIDAPI_Device *device, SDL_HIDAPI_DeviceTask task)
++{
++    SDL_HIDAPI_RumbleContext *ctx = &rumble_context;
++    SDL_HIDAPI_RumbleRequest *request = (SDL_HIDAPI_RumbleRequest *)SDL_calloc(1, sizeof(*request));
++    if (!request) {
++        return false;
++    }
++    request->device = device;
++    request->task = task;
++
++    if (!SDL_HIDAPI_LockRumble()) {
++        SDL_free(request);
++        return false;
++    }
++    SDL_AtomicIncRef(&device->rumble_pending);
++    if (ctx->requests_head) {
++        ctx->requests_head->prev = request;
++    } else {
++        ctx->requests_tail = request;
++    }
++    ctx->requests_head = request;
++    SDL_HIDAPI_UnlockRumble();
++
++    SDL_SignalSemaphore(ctx->request_sem);
++    return true;
++}
++
+ int SDL_HIDAPI_SendRumble(SDL_HIDAPI_Device *device, const Uint8 *data, int size)
+ {
+     Uint8 *pending_data;
+diff --git a/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_rumble.h b/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_rumble.h
+index bcd4a79..df5ed4d 100644
+--- a/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_rumble.h
++++ b/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_rumble.h
+@@ -37,6 +37,10 @@ void SDL_HIDAPI_UnlockRumble(void) SDL_RELEASE(SDL_HIDAPI_rumble_lock);
+ 
+ // Simple API, will replace any pending rumble with the new data
+ int SDL_HIDAPI_SendRumble(SDL_HIDAPI_Device *device, const Uint8 *data, int size);
++
++// Runs a transfer that blocks until the controller answers on the rumble thread, not on the thread that polls input
++typedef void (*SDL_HIDAPI_DeviceTask)(SDL_hid_device *dev);
++bool SDL_HIDAPI_RunDeviceTask(SDL_HIDAPI_Device *device, SDL_HIDAPI_DeviceTask task);
+ void SDL_HIDAPI_QuitRumble(void);
+ 
+ #endif // SDL_JOYSTICK_HIDAPI
+diff --git a/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_steam_triton.c b/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_steam_triton.c
+index 01e4eff..09db992 100644
+--- a/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_steam_triton.c
++++ b/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_steam_triton.c
+@@ -24,6 +24,7 @@
+ 
+ #include "../SDL_sysjoystick.h"
+ #include "SDL_hidapijoystick_c.h"
++#include "SDL_hidapi_rumble.h"
+ 
+ #ifdef SDL_JOYSTICK_HIDAPI_STEAM_TRITON
+ 
+@@ -147,6 +148,11 @@ static bool DisableSteamTritonLizardMode(SDL_hid_device *dev)
+     return true;
+ }
+ 
++static void RefreshSteamTritonLizardMode(SDL_hid_device *dev)
++{
++    DisableSteamTritonLizardMode(dev);
++}
++
+ // Triton newer state MTUs are identical until touchpads. Parse them using this routine.
+ // Expects report to be a TritonMTUNoQuat_t, so cast as needed
+ static void HIDAPI_DriverSteamTriton_HandleGenericState(SDL_DriverSteamTriton_Context *ctx, SDL_Joystick *joystick, Uint64 timestamp, TritonMTUNoQuat_t *pTritonReport)
+@@ -498,7 +504,7 @@ static bool HIDAPI_DriverSteamTriton_UpdateDevice(SDL_HIDAPI_Device *device)
+     if (ctx->connected && joystick) {
+         Uint64 now = SDL_GetTicks();
+         if (!ctx->last_lizard_update || (now - ctx->last_lizard_update) >= 3000) {
+-            DisableSteamTritonLizardMode(device->dev);
++            SDL_HIDAPI_RunDeviceTask(device, RefreshSteamTritonLizardMode); // it blocks until the controller answers
+             ctx->last_lizard_update = now;
+         }
+ 
+diff --git a/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_steamdeck.c b/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_steamdeck.c
+index 8bfb64d..bdbf255 100644
+--- a/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_steamdeck.c
++++ b/thirdparty/sdl3/src/joystick/hidapi/SDL_hidapi_steamdeck.c
+@@ -24,6 +24,7 @@
+ 
+ #include "../SDL_sysjoystick.h"
+ #include "SDL_hidapijoystick_c.h"
++#include "SDL_hidapi_rumble.h"
+ 
+ #ifdef SDL_JOYSTICK_HIDAPI_STEAMDECK
+ 
+@@ -361,6 +362,11 @@ static void HIDAPI_DriverSteamDeck_SetDevicePlayerIndex(SDL_HIDAPI_Device *devic
+ {
+ }
+ 
++static void RefreshDeckLizardWatchdog(SDL_hid_device *dev)
++{
++    FeedDeckLizardWatchdog(dev);
++}
++
+ static bool HIDAPI_DriverSteamDeck_UpdateDevice(SDL_HIDAPI_Device *device)
+ {
+     SDL_DriverSteamDeck_Context *ctx = (SDL_DriverSteamDeck_Context *)device->context;
+@@ -380,8 +386,8 @@ static bool HIDAPI_DriverSteamDeck_UpdateDevice(SDL_HIDAPI_Device *device)
+ 
+     if (ctx->watchdog_counter++ > 200) {
+         ctx->watchdog_counter = 0;
+-        if (!FeedDeckLizardWatchdog(device->dev))
+-            return false;
++        // It blocks until the controller answers. A lost controller is still noticed by the read below
++        SDL_HIDAPI_RunDeviceTask(device, RefreshDeckLizardWatchdog);
+     }
+ 
+     SDL_zeroa(data);

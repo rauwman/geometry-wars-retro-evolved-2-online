@@ -1,0 +1,10 @@
+#!/bin/sh
+# Starts the program. The C++ runtime in fallback/ is for systems whose own is too old; a newer one must win, because the
+# graphics driver may need it.
+here=$(dirname "$(readlink -f "$0")")
+system=$(PATH="$PATH:/sbin:/usr/sbin" ldconfig -p 2>/dev/null | sed -n 's/^[[:space:]]*libstdc++\.so\.6 (.*x86-64.*) => //p' | head -n 1)
+if ! grep -qs GLIBCXX_3.4.32 "${system:-/usr/lib64/libstdc++.so.6}"; then
+  LD_LIBRARY_PATH="$here/fallback${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  export LD_LIBRARY_PATH
+fi
+exec "$here/program/vector_evolved" "$@"

@@ -1,0 +1,15 @@
+Copyright (C) 2026 rauwman
+
+Vector Evolved is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License
+as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. The
+license is in the file LICENSE. There is no warranty, to the extent permitted by law.
+
+Additional permission under section 7 of the GNU General Public License, version 3:
+
+If you modify this program, or any covered work, by linking or combining it with the ReXGlue SDK (or a modified version of
+it) and the libraries the SDK is built from, or with code that this program generates from a user's own copy of the game,
+the licensor of this program grants you additional permission to convey the resulting work. The source code of a work in
+object form does not have to include the code generated from the game.
+
+This gives no rights to the game itself. "Geometry Wars" and all files of the game belong to their owners; none of them are
+part of this program.

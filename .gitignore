@@ -1,0 +1,28 @@
+# Game files and the code made from them are never part of the repository.
+/assets/
+/generated/
+
+# The small compiler (tools/build-game-compiler.ps1) and its LLVM source
+/tools/game-compiler/
+/build-game-compiler/
+/build-sdk/
+
+# The SDK (tools/get-sdk.ps1) and build output
+/sdk/
+/out/
+
+# Test runs, logs and dumps
+/test-runs/
+*.log
+*.dmp
+*.xex
+*.gw2r
+
+# Keys and accounts
+*.key
+.env
+
+# Editors and tools
+.claude/
+.vs/
+.vscode/

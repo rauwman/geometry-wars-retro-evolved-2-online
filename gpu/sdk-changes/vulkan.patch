@@ -1,0 +1,1452 @@
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_device.cpp b/src/gpu/xenos/host/vulkan/vulkan_device.cpp
+index ce14b1b..30dc46a 100644
+--- a/src/gpu/xenos/host/vulkan/vulkan_device.cpp
++++ b/src/gpu/xenos/host/vulkan/vulkan_device.cpp
+@@ -217,6 +217,12 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
+ #undef REX_VK_STRUCT_PROMOTED_EXTENSION
+ #undef REX_VK_LOCAL_PROMOTED_EXTENSION
+ 
++  // gamescope's layer tells the rate it shows pictures at through this one (vulkan_presenter.cpp).
++  bool ext_GOOGLE_display_timing = false;
++  if (with_swapchain) {
++    requested_extensions.emplace("VK_GOOGLE_display_timing", &ext_GOOGLE_display_timing);
++  }
++
+   std::vector<const char*> enabled_extensions;
+   {
+     u32 supported_extension_count = 0;
+@@ -605,6 +611,7 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
+     REX_VK_FEATURE(depthClamp)
+     REX_VK_FEATURE(fillModeNonSolid)
+     REX_VK_FEATURE(samplerAnisotropy)
++    REX_VK_FEATURE(shaderStorageImageExtendedFormats)
+     REX_VK_FEATURE(occlusionQueryPrecise)
+     REX_VK_FEATURE(vertexPipelineStoresAndAtomics)
+     REX_VK_FEATURE(fragmentStoresAndAtomics)
+@@ -704,8 +711,18 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
+ #undef REX_VK_ENUM_PROPERTY_2
+ #undef REX_VK_FEATURE_2
+ 
+-  const VkResult device_create_result =
++  VkResult device_create_result =
+       ifn.vkCreateDevice(physical_device, &device_create_info, nullptr, &device->device_);
++  if (device_create_result == VK_ERROR_EXTENSION_NOT_PRESENT && ext_GOOGLE_display_timing) {
++    // A layer may offer it while the driver below refuses it.
++    std::erase_if(enabled_extensions, [](const char* name) {
++      return std::string_view(name) == "VK_GOOGLE_display_timing";
++    });
++    device_create_info.enabledExtensionCount = static_cast<u32>(enabled_extensions.size());
++    device_create_info.ppEnabledExtensionNames = enabled_extensions.data();
++    device_create_result =
++        ifn.vkCreateDevice(physical_device, &device_create_info, nullptr, &device->device_);
++  }
+   if (device_create_result != VK_SUCCESS) {
+     REXUI_FAIL(nullptr,
+                "Failed to create a Vulkan logical device from the physical device "
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_device.h b/src/gpu/xenos/host/vulkan/vulkan_device.h
+index b767602..9781bd4 100644
+--- a/src/gpu/xenos/host/vulkan/vulkan_device.h
++++ b/src/gpu/xenos/host/vulkan/vulkan_device.h
+@@ -112,6 +112,7 @@ class VulkanDevice : public rex::NonCopyable {
+     bool depthClamp = false;
+     bool fillModeNonSolid = false;
+     bool samplerAnisotropy = false;
++    bool shaderStorageImageExtendedFormats = false;
+     bool occlusionQueryPrecise = false;
+     bool vertexPipelineStoresAndAtomics = false;
+     bool fragmentStoresAndAtomics = false;
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_immediate_drawer.cpp b/src/gpu/xenos/host/vulkan/vulkan_immediate_drawer.cpp
+index 5a071de..31b8f9d 100644
+--- a/src/gpu/xenos/host/vulkan/vulkan_immediate_drawer.cpp
++++ b/src/gpu/xenos/host/vulkan/vulkan_immediate_drawer.cpp
+@@ -28,6 +28,7 @@ namespace gpu {
+ namespace vulkan {
+ 
+ namespace shaders {
++#include "gpu/xenos/vulkan/hdr_overlay.h"
+ #include "../shaders/vulkan_spirv/immediate_ps.h"
+ #include "../shaders/vulkan_spirv/immediate_vs.h"
+ }  // namespace shaders
+@@ -136,10 +137,13 @@ bool VulkanImmediateDrawer::Initialize() {
+   vertex_buffer_pool_ = std::make_unique<VulkanUploadBufferPool>(
+       vulkan_device_, VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+ 
+-  VkPushConstantRange push_constant_ranges[1];
++  VkPushConstantRange push_constant_ranges[2];
+   push_constant_ranges[0].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+   push_constant_ranges[0].offset = offsetof(PushConstants, vertex);
+   push_constant_ranges[0].size = sizeof(PushConstants::Vertex);
++  push_constant_ranges[1].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
++  push_constant_ranges[1].offset = offsetof(PushConstants, fragment);
++  push_constant_ranges[1].size = sizeof(PushConstants::Fragment);
+   VkPipelineLayoutCreateInfo pipeline_layout_create_info;
+   pipeline_layout_create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+   pipeline_layout_create_info.pNext = nullptr;
+@@ -239,6 +243,11 @@ void VulkanImmediateDrawer::Begin(gpu::OverlayDrawContext& context, f32 width, f
+   dfn.vkCmdPushConstants(draw_command_buffer, pipeline_layout_, VK_SHADER_STAGE_VERTEX_BIT,
+                          offsetof(PushConstants, vertex), sizeof(PushConstants::Vertex),
+                          &push_constants_vertex);
++  const PushConstants::Fragment push_constants_fragment = {
++      static_cast<const VulkanPresenter*>(context.GetPresenter())->GetHdrConstants().paper_white};
++  dfn.vkCmdPushConstants(draw_command_buffer, pipeline_layout_, VK_SHADER_STAGE_FRAGMENT_BIT,
++                         offsetof(PushConstants, fragment), sizeof(PushConstants::Fragment),
++                         &push_constants_fragment);
+   current_scissor_.offset.x = 0;
+   current_scissor_.offset.y = 0;
+   current_scissor_.extent.width = 0;
+@@ -515,8 +524,12 @@ bool VulkanImmediateDrawer::CreatePipelinesForCurrentRenderPass() {
+   if (stages[0].module == VK_NULL_HANDLE) {
+     REXUI_FAIL(false, "VulkanImmediateDrawer: Failed to create the vertex shader module");
+   }
+-  stages[1].module = objects::CreateShaderModule(vulkan_device_, shaders::kImmediatePS,
+-                                                 sizeof(shaders::kImmediatePS));
++  stages[1].module =
++      render_pass_format == VulkanPresenter::kHdrFormat
++          ? objects::CreateShaderModule(vulkan_device_, shaders::hdr_overlay,
++                                        sizeof(shaders::hdr_overlay))
++          : objects::CreateShaderModule(vulkan_device_, shaders::kImmediatePS,
++                                        sizeof(shaders::kImmediatePS));
+   if (stages[1].module == VK_NULL_HANDLE) {
+     REXUI_ERROR("VulkanImmediateDrawer: Failed to create the fragment shader module");
+     dfn.vkDestroyShaderModule(device, stages[0].module, nullptr);
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_immediate_drawer.h b/src/gpu/xenos/host/vulkan/vulkan_immediate_drawer.h
+index d522b24..138c680 100644
+--- a/src/gpu/xenos/host/vulkan/vulkan_immediate_drawer.h
++++ b/src/gpu/xenos/host/vulkan/vulkan_immediate_drawer.h
+@@ -55,6 +55,9 @@ class VulkanImmediateDrawer : public OverlayDrawer {
+     struct Vertex {
+       f32 coordinate_space_size_inv[2];
+     } vertex;
++    struct Fragment {
++      f32 white;  // HDR swapchain only: the scRGB value of white
++    } fragment;
+   };
+ 
+   class VulkanOverlayTexture : public gpu::OverlayTexture {
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_instance.cpp b/src/gpu/xenos/host/vulkan/vulkan_instance.cpp
+index d2f5437..2ee89e2 100644
+--- a/src/gpu/xenos/host/vulkan/vulkan_instance.cpp
++++ b/src/gpu/xenos/host/vulkan/vulkan_instance.cpp
+@@ -125,6 +125,8 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
+                                &vulkan_instance->extensions_.ext_KHR_portability_enumeration);
+   if (with_surface) {
+     requested_extensions.emplace("VK_KHR_surface", &vulkan_instance->extensions_.ext_KHR_surface);
++    requested_extensions.emplace("VK_EXT_swapchain_colorspace",
++                                 &vulkan_instance->extensions_.ext_EXT_swapchain_colorspace);
+ #ifdef VK_USE_PLATFORM_XCB_KHR
+     requested_extensions.emplace("VK_KHR_xcb_surface",
+                                  &vulkan_instance->extensions_.ext_KHR_xcb_surface);
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_instance.h b/src/gpu/xenos/host/vulkan/vulkan_instance.h
+index 07f161e..bca238f 100644
+--- a/src/gpu/xenos/host/vulkan/vulkan_instance.h
++++ b/src/gpu/xenos/host/vulkan/vulkan_instance.h
+@@ -110,6 +110,7 @@ class VulkanInstance : public rex::NonCopyable {
+    */
+   struct Extensions {
+     bool ext_KHR_surface = false;
++    bool ext_EXT_swapchain_colorspace = false;
+ #ifdef VK_USE_PLATFORM_XCB_KHR
+     bool ext_KHR_xcb_surface = false;
+ #endif
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_presenter.cpp b/src/gpu/xenos/host/vulkan/vulkan_presenter.cpp
+index 315fe5d..2254ba1 100644
+--- a/src/gpu/xenos/host/vulkan/vulkan_presenter.cpp
++++ b/src/gpu/xenos/host/vulkan/vulkan_presenter.cpp
+@@ -11,6 +11,7 @@
+ 
+ #include <algorithm>
+ #include <atomic>
++#include <chrono>
+ #include <cstddef>
+ #include <cstdint>
+ #include <cmath>
+@@ -39,6 +40,64 @@
+ #include <rex/platform/perf.h>
+ #endif
+ 
++namespace {
++
++// How often the host shows a new picture, 0 when it does not tell. gamescope's layer counts its frame limit in and
++// changes it while the game runs.
++std::atomic<double> shown_rate{0.0};
++
++// Asks twice a second, on the thread that owns the swapchain.
++void AskShownRate(PFN_vkGetDeviceProcAddr get_proc, VkDevice device, VkSwapchainKHR swapchain) {
++  static std::chrono::steady_clock::time_point next;
++  static VkDevice asked = VK_NULL_HANDLE;
++  static PFN_vkGetRefreshCycleDurationGOOGLE get_duration = nullptr;
++  static VkSwapchainKHR told_by = VK_NULL_HANDLE;
++  const auto now = std::chrono::steady_clock::now();
++  if (now < next) {
++    return;
++  }
++  next = now + std::chrono::milliseconds(500);
++  if (asked != device) {
++    asked = device;
++    get_duration = reinterpret_cast<PFN_vkGetRefreshCycleDurationGOOGLE>(
++        get_proc(device, "vkGetRefreshCycleDurationGOOGLE"));
++  }
++  VkRefreshCycleDurationGOOGLE cycle{};
++  if (!get_duration || get_duration(device, swapchain, &cycle) != VK_SUCCESS || !cycle.refreshDuration) {
++    return;
++  }
++  // gamescope's layer starts every swapchain with this value and may never tell the real one, so
++  // it only counts once the same swapchain has told another one.
++  constexpr uint64_t kNotToldYet = 16666666;
++  if (cycle.refreshDuration == kNotToldYet && told_by != swapchain) {
++    return;
++  }
++  told_by = swapchain;
++  shown_rate = 1e9 / static_cast<double>(cycle.refreshDuration);
++}
++
++}  // namespace
++
++#if defined(_WIN32)
++extern "C" __declspec(dllexport)
++#else
++extern "C" __attribute__((visibility("default")))
++#endif
++double gw2_shown_rate() {
++  return shown_rate;
++}
++
++// Whether the last window could take scRGB, -1 before the first one. The launcher asks for it on Linux.
++static std::atomic<int> hdr_offered{-1};
++#if defined(_WIN32)
++extern "C" __declspec(dllexport)
++#else
++extern "C" __attribute__((visibility("default")))
++#endif
++int gw2_hdr_offered() {
++  return hdr_offered;
++}
++
+ namespace rex {
+ namespace gpu {
+ namespace vulkan {
+@@ -262,12 +321,23 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(
+ 
+   VkFormat new_swapchain_format;
+ 
++  bool vsync = GetPaintConnectionVsync();
++#if REX_PLATFORM_WIN32
++  // A normal picture shown at once over the whole of a display with HDR or color management makes the display go black and
++  // connect again (seen with NVIDIA), each time the window comes to the front or leaves it. Mailbox does not.
++  if (!vsync && !IsHdr() &&
++      gw2::FindHdrDisplay(static_cast<const gpu::NativeSurface&>(new_surface).GetHWND()).advanced_color) {
++    REXUI_INFO("VulkanPresenter: the display has advanced color, pictures wait for it");
++    vsync = true;
++  }
++#endif
++
+   if (paint_context_.vulkan_surface != VK_NULL_HANDLE) {
+     VkSwapchainKHR old_swapchain = paint_context_.PrepareForSwapchainRetirement();
+     bool surface_unusable;
+     paint_context_.swapchain = PaintContext::CreateSwapchainForVulkanSurface(
+         vulkan_device_, settings_, paint_context_.vulkan_surface, new_surface_width,
+-        new_surface_height, GetPaintConnectionVsync(), old_swapchain,
++        new_surface_height, vsync, IsHdr(), old_swapchain,
+         paint_context_.present_queue_family, new_swapchain_format, paint_context_.swapchain_extent,
+         paint_context_.swapchain_is_fifo, surface_unusable);
+     if (old_swapchain != VK_NULL_HANDLE) {
+@@ -351,7 +421,7 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(
+     bool surface_unusable;
+     paint_context_.swapchain = PaintContext::CreateSwapchainForVulkanSurface(
+         vulkan_device_, settings_, paint_context_.vulkan_surface, new_surface_width,
+-        new_surface_height, GetPaintConnectionVsync(), VK_NULL_HANDLE,
++        new_surface_height, vsync, IsHdr(), VK_NULL_HANDLE,
+         paint_context_.present_queue_family, new_swapchain_format, paint_context_.swapchain_extent,
+         paint_context_.swapchain_is_fifo, surface_unusable);
+     if (paint_context_.swapchain == VK_NULL_HANDLE) {
+@@ -362,6 +432,9 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(
+     }
+   }
+ 
++  hdr_swapchain_.store(new_swapchain_format == kHdrFormat, std::memory_order_relaxed);
++  FindHdrDisplay(new_surface, new_swapchain_format == kHdrFormat);
++
+   // On failure from here, call paint_context_.DestroySwapchainAndVulkanSurface before returning.
+   if (paint_context_.swapchain_render_pass_format != new_swapchain_format) {
+     objects::DestroyAndNullHandle(dfn.vkDestroyRenderPass, device,
+@@ -552,7 +625,8 @@ bool VulkanPresenter::DriverRefreshGuestOutput(
+   }
+   if (!image_instance.image) {
+     std::unique_ptr<GuestOutputImage> new_image =
+-        GuestOutputImage::Create(vulkan_device_, frontbuffer_width, frontbuffer_height);
++        GuestOutputImage::Create(
++            vulkan_device_, frontbuffer_width, frontbuffer_height, GetGuestOutputFormat());
+     if (!new_image) {
+       return false;
+     }
+@@ -587,8 +661,8 @@ bool VulkanPresenter::DriverRefreshGuestOutput(
+ 
+ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
+     const VulkanDevice* vulkan_device, const VulkanSettings& settings, VkSurfaceKHR surface,
+-    u32 width, u32 height, bool vsync, VkSwapchainKHR old_swapchain, u32& present_queue_family_out,
+-    VkFormat& image_format_out, VkExtent2D& image_extent_out, bool& is_fifo_out,
++    u32 width, u32 height, bool vsync, bool hdr, VkSwapchainKHR old_swapchain,
++    u32& present_queue_family_out, VkFormat& image_format_out, VkExtent2D& image_extent_out, bool& is_fifo_out,
+     bool& ui_surface_unusable_out) {
+   ui_surface_unusable_out = false;
+ 
+@@ -730,6 +804,19 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
+       image_format = surface_formats.front();
+     }
+   }
++  const auto scrgb = std::find_if(
++      surface_formats.cbegin(), surface_formats.cend(), [](const VkSurfaceFormatKHR& format) {
++        return format.format == kHdrFormat &&
++               format.colorSpace == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT;
++      });
++  hdr_offered = scrgb != surface_formats.cend();
++  if (hdr) {
++    if (scrgb != surface_formats.cend()) {
++      image_format = *scrgb;
++    } else {
++      REXUI_WARN("HDR: the window does not take it, showing a normal picture");
++    }
++  }
+ 
+   std::vector<VkPresentModeKHR> present_modes;
+   VkResult present_modes_get_result;
+@@ -827,6 +914,10 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
+       swapchain_create_info.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+       break;
+   }
++  const bool force_fifo = settings.force_present_mode_fifo.Get();
++  if (force_fifo) {
++    swapchain_create_info.presentMode = VK_PRESENT_MODE_FIFO_KHR;  // always offered
++  }
+   swapchain_create_info.clipped = VK_TRUE;
+   swapchain_create_info.oldSwapchain = old_swapchain;
+   VkSwapchainKHR swapchain;
+@@ -860,8 +951,10 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
+   present_queue_family_out = queue_family_index_present;
+   image_format_out = swapchain_create_info.imageFormat;
+   image_extent_out = swapchain_create_info.imageExtent;
+-  is_fifo_out = swapchain_create_info.presentMode == VK_PRESENT_MODE_FIFO_KHR ||
+-                swapchain_create_info.presentMode == VK_PRESENT_MODE_FIFO_RELAXED_KHR;
++  // A forced FIFO is not reported, or the presenter would paint on the window's thread.
++  is_fifo_out = !force_fifo &&
++                (swapchain_create_info.presentMode == VK_PRESENT_MODE_FIFO_KHR ||
++                 swapchain_create_info.presentMode == VK_PRESENT_MODE_FIFO_RELAXED_KHR);
+   return swapchain;
+ }
+ 
+@@ -928,7 +1021,7 @@ bool VulkanPresenter::GuestOutputImage::Initialize() {
+   image_create_info.pNext = nullptr;
+   image_create_info.flags = 0;
+   image_create_info.imageType = VK_IMAGE_TYPE_2D;
+-  image_create_info.format = kGuestOutputFormat;
++  image_create_info.format = format_;
+   image_create_info.extent.width = extent_.width;
+   image_create_info.extent.height = extent_.height;
+   image_create_info.extent.depth = 1;
+@@ -957,7 +1050,7 @@ bool VulkanPresenter::GuestOutputImage::Initialize() {
+   image_view_create_info.flags = 0;
+   image_view_create_info.image = image_;
+   image_view_create_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+-  image_view_create_info.format = kGuestOutputFormat;
++  image_view_create_info.format = format_;
+   image_view_create_info.components.r = VK_COMPONENT_SWIZZLE_IDENTITY;
+   image_view_create_info.components.g = VK_COMPONENT_SWIZZLE_IDENTITY;
+   image_view_create_info.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
+@@ -1408,6 +1501,8 @@ Presenter::PaintResult VulkanPresenter::DriverPaintAndPresent(bool execute_ui_dr
+         vulkan_device_->AcquireQueue(paint_context_.present_queue_family, 0);
+     present_result = dfn.vkQueuePresentKHR(queue_acquisition.GetQueue(), &present_info);
+   }
++  AskShownRate(vulkan_device_->GetVulkanInstance()->GetFunctions().vkGetDeviceProcAddr,
++               vulkan_device_->GetDevice(), paint_context_.swapchain);
+   switch (present_result) {
+     case VK_SUCCESS:
+       return PaintResult::kPresented;
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_presenter.h b/src/gpu/xenos/host/vulkan/vulkan_presenter.h
+index b12a645..5c45e66 100644
+--- a/src/gpu/xenos/host/vulkan/vulkan_presenter.h
++++ b/src/gpu/xenos/host/vulkan/vulkan_presenter.h
+@@ -13,6 +13,7 @@
+ 
+ #include <algorithm>
+ #include <array>
++#include <atomic>
+ #include <cstddef>
+ #include <cstdint>
+ #include <memory>
+@@ -83,6 +84,11 @@ class VulkanPresenter final : public Presenter {
+   static constexpr size_t kMaxActiveGuestOutputImageVersions = kGuestOutputMailboxSize;
+ 
+   static constexpr VkFormat kGuestOutputFormat = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
++  /** Of the guest output with HDR, and of a swapchain that takes scRGB. */
++  static constexpr VkFormat kHdrFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
++  VkFormat GetGuestOutputFormat() const { return IsHdr() ? kHdrFormat : kGuestOutputFormat; }
++  /** With HDR on: false when the surface does not take scRGB, so it needs a normal picture. */
++  bool IsHdrSwapchain() const { return hdr_swapchain_.load(std::memory_order_relaxed); }
+   /** Stage, access and layout in which the refresher acquires and releases the guest output. */
+   static constexpr VkPipelineStageFlagBits kGuestOutputInternalStageMask =
+       VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+@@ -174,17 +180,18 @@ class VulkanPresenter final : public Presenter {
+ 
+    public:
+     GuestOutputImage(Key, const VulkanDevice* const vulkan_device, const u32 width,
+-                     const u32 height)
+-        : vulkan_device_(vulkan_device) {
++                     const u32 height, const VkFormat format)
++        : vulkan_device_(vulkan_device), format_(format) {
+       extent_.width = width;
+       extent_.height = height;
+     }
+ 
+     static std::unique_ptr<GuestOutputImage> Create(const VulkanDevice* const vulkan_device,
+-                                                    const u32 width, const u32 height) {
++                                                    const u32 width, const u32 height,
++                                                    const VkFormat format) {
+       REX_ASSERT(width != 0);
+       REX_ASSERT(height != 0);
+-      auto image = std::make_unique<GuestOutputImage>(Key{}, vulkan_device, width, height);
++      auto image = std::make_unique<GuestOutputImage>(Key{}, vulkan_device, width, height, format);
+       if (!image->Initialize()) {
+         return nullptr;
+       }
+@@ -203,6 +210,7 @@ class VulkanPresenter final : public Presenter {
+     bool Initialize();
+ 
+     const VulkanDevice* vulkan_device_;
++    VkFormat format_;
+ 
+     VkExtent2D extent_;
+     VkImage image_ = VK_NULL_HANDLE;
+@@ -346,6 +354,7 @@ class VulkanPresenter final : public Presenter {
+      * @param width The requested width.
+      * @param height The requested height.
+      * @param vsync True to synchronize presentation to the display refresh.
++     * @param hdr True to use scRGB if the surface takes it.
+      * @param old_swapchain The swapchain to replace, or null.
+      * @param present_queue_family_out Receives the presentation queue family.
+      * @param image_format_out Receives the swapchain image format.
+@@ -356,7 +365,7 @@ class VulkanPresenter final : public Presenter {
+      */
+     static VkSwapchainKHR CreateSwapchainForVulkanSurface(
+         const VulkanDevice* vulkan_device, const VulkanSettings& settings, VkSurfaceKHR surface,
+-        u32 width, u32 height, bool vsync, VkSwapchainKHR old_swapchain,
++        u32 width, u32 height, bool vsync, bool hdr, VkSwapchainKHR old_swapchain,
+         u32& present_queue_family_out, VkFormat& image_format_out, VkExtent2D& image_extent_out,
+         bool& is_fifo_out, bool& ui_surface_unusable_out);
+ 
+@@ -414,6 +423,7 @@ class VulkanPresenter final : public Presenter {
+                                                           VkRenderPass render_pass);
+ 
+   const VulkanSettings& settings_;
++  std::atomic<bool> hdr_swapchain_{false};
+   const VulkanDevice* vulkan_device_;
+   const UISamplerSet* ui_samplers_;
+ 
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_provider.cpp b/src/gpu/xenos/host/vulkan/vulkan_provider.cpp
+index 16c1c49..b5150e1 100644
+--- a/src/gpu/xenos/host/vulkan/vulkan_provider.cpp
++++ b/src/gpu/xenos/host/vulkan/vulkan_provider.cpp
+@@ -68,9 +68,7 @@ std::unique_ptr<VulkanProvider> VulkanProvider::Create(const bool with_gpu_emula
+     bool prefer_fragment_stores = settings.prefer_fragment_stores_and_atomics.Get();
+     bool prefer_vertex_stores = settings.prefer_vertex_pipeline_stores_and_atomics.Get();
+     bool prefer_fill_mode_non_solid = settings.prefer_fill_mode_non_solid.Get();
+-    if (with_gpu_emulation && physical_devices.size() > 1 &&
+-        (prefer_geometry_shader || prefer_fragment_stores || prefer_vertex_stores ||
+-         prefer_fill_mode_non_solid)) {
++    if (with_gpu_emulation && physical_devices.size() > 1) {
+       struct PhysicalDeviceScore {
+         VkPhysicalDevice physical_device;
+         u32 score;
+@@ -93,6 +91,12 @@ std::unique_ptr<VulkanProvider> VulkanProvider::Create(const bool with_gpu_emula
+         if (prefer_fill_mode_non_solid && supported_features.fillModeNonSolid) {
+           ++score;
+         }
++        // Among equally capable ones a graphics card comes before the chip inside the processor.
++        VkPhysicalDeviceProperties device_properties;
++        ifn.vkGetPhysicalDeviceProperties(physical_device, &device_properties);
++        score = score * 4 + (device_properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU     ? 2
++                             : device_properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 1
++                                                                                                    : 0);
+         scored_devices.push_back({physical_device, score});
+       }
+ 
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_settings.h b/src/gpu/xenos/host/vulkan/vulkan_settings.h
+index 762b5cc..8a58d9f 100644
+--- a/src/gpu/xenos/host/vulkan/vulkan_settings.h
++++ b/src/gpu/xenos/host/vulkan/vulkan_settings.h
+@@ -73,6 +73,8 @@ class VulkanSettings : public SettingOwner {
+               "unavailable. Disable it and mailbox to get blocking FIFO presentation");
+   REX_SETTING(bool, allow_present_mode_mailbox, true,
+               "Allow mailbox present mode (triple buffering)");
++  REX_SETTING(bool, force_present_mode_fifo, false,
++              "Present with FIFO, and still paint on the thread that produces the picture");
+   REX_SETTING(bool, allow_present_mode_fifo_relaxed, true, "Allow FIFO relaxed present mode");
+   REX_SETTING(bool, validation, false, "Enable Vulkan validation layers", kInitOnly);
+   REX_SETTING(bool, prefer_geometry_shader, true,
+diff --git a/src/gpu/xenos/vulkan/command_processor.cpp b/src/gpu/xenos/vulkan/command_processor.cpp
+index 65ec434..f7f47bd 100644
+--- a/src/gpu/xenos/vulkan/command_processor.cpp
++++ b/src/gpu/xenos/vulkan/command_processor.cpp
+@@ -38,6 +38,7 @@
+ #include <rex/title.h>
+ #include <rex/xenos/register.h>
+ #include "gpu/xenos/vulkan/command_processor.h"
++#include "gpu/xenos/vulkan/vulkan_renderer.h"
+ #include "gpu/xenos/physical_memory.h"
+ #include "gpu/xenos/xenos_counters.h"
+ #include "gpu/xenos/host/present_policy.h"
+@@ -604,7 +605,9 @@ void VulkanCommandProcessor::InvalidateGPUMemory() {
+ void VulkanCommandProcessor::InitializeShaderStorage(const std::filesystem::path& cache_root,
+                                                      u32 title_id, bool blocking) {
+   CommandProcessor::InitializeShaderStorage(cache_root, title_id, blocking);
+-  pipeline_cache_->InitializeShaderStorage(cache_root, title_id, blocking);
++  if (pipeline_cache_) {
++    pipeline_cache_->InitializeShaderStorage(cache_root, title_id, blocking);
++  }
+ }
+ 
+ bool VulkanCommandProcessor::ExecutePacketType3_EVENT_WRITE_ZPD(memory::RingBuffer* reader,
+@@ -702,6 +705,189 @@ bool VulkanCommandProcessor::CompileGLSLToSPIRV(VkShaderStageFlagBits stage,
+   return CompileGLSLToSPIRVInternal(glslang_stage, source, spirv_out, error_out);
+ }
+ 
++namespace {
++std::mutex g_native_renderer_mutex;  // only taken by the recording thread and while the renderer comes and goes
++gw2::VulkanRenderer* g_native_renderer = nullptr;
++}  // namespace
++
++void VulkanCommandProcessor::SetupNativeRenderer() {
++  const XenosSettings& settings = GetXenosSettings();
++  if (!settings.native_renderer.Get()) {
++    return;
++  }
++  const gpu::vulkan::VulkanDevice* const vulkan_device = GetVulkanDevice();
++  const auto& instance = vulkan_device->GetVulkanInstance()->GetFunctions();
++  const auto& properties = vulkan_device->GetProperties();
++  if (!properties.dynamicRendering || !properties.shaderStorageImageExtendedFormats) {
++    REXGPU_WARN("native renderer: the graphics driver lacks a needed feature, using the emulated one");
++    return;
++  }
++  gw2::RendererDevice device;
++  const u32 quarters = static_cast<u32>(settings.native_scale_quarters.Get());
++  device.scale_quarters = quarters ? quarters : 4 * GetGraphicsDriver().GetResolutionScaleX();
++  const u32 scale_quarters = device.scale_quarters;
++  auto* presenter =
++      static_cast<gpu::vulkan::VulkanPresenter*>(graphics_system_->GetHostPresenter());
++  device.hdr = presenter && presenter->FixHdr();
++  device.stats = settings.native_stats.Get();
++  device.device = vulkan_device->GetDevice();
++  device.get_proc = instance.vkGetDeviceProcAddr;
++  instance.vkGetPhysicalDeviceMemoryProperties(vulkan_device->GetPhysicalDevice(), &device.memory);
++  device.queue_family = vulkan_device->GetQueueFamilyGraphicsCompute();
++  VkPhysicalDeviceProperties limits;
++  instance.vkGetPhysicalDeviceProperties(vulkan_device->GetPhysicalDevice(), &limits);
++  device.timestamp_period = limits.limits.timestampPeriod;
++  device.submit = [vulkan_device](const VkSubmitInfo& info, VkFence fence) {
++    gpu::vulkan::VulkanDevice::Queue::Acquisition queue =
++        vulkan_device->AcquireQueue(vulkan_device->GetQueueFamilyGraphicsCompute(), 0);
++    return vulkan_device->GetFunctions().vkQueueSubmit(queue.GetQueue(), 1, &info, fence);
++  };
++  device.log = [](bool error, const std::string& text) {
++    if (error) {
++      REXGPU_ERROR("{}", text);
++    } else {
++      REXGPU_WARN("{}", text);
++    }
++  };
++  try {
++    native_renderer_ = std::make_unique<gw2::VulkanRenderer>(std::move(device));
++  } catch (const std::exception& e) {
++    REXGPU_ERROR("native renderer: {}, using the emulated one", e.what());
++    return;
++  }
++  REXGPU_WARN("native renderer on, {}/4 of 1280x720", scale_quarters);
++  std::lock_guard<std::mutex> lock(g_native_renderer_mutex);
++  g_native_renderer = native_renderer_.get();
++}
++
++// Makes the guest output from the picture of the game. Up to white it is shown as without HDR, at the brightness of paper
++// white. What is brighter approaches the peak smoothly.
++static constexpr const char* kHdrShader = R"(#version 450
++#extension GL_EXT_samplerless_texture_functions : require
++layout(local_size_x = 16, local_size_y = 8) in;
++layout(set = 0, binding = 0) uniform texture2D source;
++layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D dest;
++layout(push_constant) uniform Constants {  // gw2::HdrConstants
++  uvec2 size;
++  float paper_white;
++  float peak;
++  float strength;
++  float saturation;
++  uint gamma_space;
++};
++// White is where the picture stops being as it is without HDR. The light above it is bent more the closer it comes to
++// the peak, which it never reaches.
++vec3 bend(vec3 light) {
++  float room = max(peak - paper_white, 1e-4);
++  vec3 above = max(light - paper_white, 0.0) / room;
++  return min(light, vec3(paper_white)) + room * above * pow(1.0 + pow(above, vec3(1.6)), vec3(-0.625));
++}
++float brightest(vec3 light) { return max(max(light.r, light.g), max(light.b, 1e-6)); }
++void main() {
++  ivec2 at = ivec2(gl_GlobalInvocationID.xy);
++  if (at.x >= int(size.x) || at.y >= int(size.y)) return;
++  vec3 color = max(texelFetch(source, at, 0).rgb, vec3(0.0));
++  color += (strength - 1.0) * max(color - 1.0, 0.0);
++  vec3 light = paper_white * pow(color, vec3(2.2));
++  vec3 bent = bend(light);  // each color for itself, so very bright light turns white
++  vec3 colorful = light * (brightest(bent) / brightest(light));
++  vec3 result = mix(bent, colorful, saturation);
++  imageStore(dest, at, vec4(gamma_space != 0u ? pow(result, vec3(1.0 / 2.2)) : result, 1.0));
++}
++)";
++
++bool VulkanCommandProcessor::SetupHdrPipeline() {
++  const auto* presenter =
++      static_cast<const gpu::vulkan::VulkanPresenter*>(graphics_system_->GetHostPresenter());
++  if (!presenter || !presenter->IsHdr()) {
++    return true;
++  }
++  const gpu::vulkan::VulkanDevice* const vulkan_device = GetVulkanDevice();
++  const VkDescriptorSetLayout set_layouts[] = {swap_descriptor_set_layout_sampled_image_,
++                                               swap_descriptor_set_layout_storage_image_};
++  const VkPushConstantRange constants = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(gw2::HdrConstants)};
++  VkPipelineLayoutCreateInfo layout_info = {};
++  layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
++  layout_info.setLayoutCount = static_cast<u32>(rex::CountOf(set_layouts));
++  layout_info.pSetLayouts = set_layouts;
++  layout_info.pushConstantRangeCount = 1;
++  layout_info.pPushConstantRanges = &constants;
++  std::vector<u32> spirv;
++  std::string error;
++  if (vulkan_device->GetFunctions().vkCreatePipelineLayout(vulkan_device->GetDevice(), &layout_info,
++                                                           nullptr,
++                                                           &hdr_pipeline_layout_) == VK_SUCCESS &&
++      CompileGLSLToSPIRV(VK_SHADER_STAGE_COMPUTE_BIT, kHdrShader, spirv, error)) {
++    hdr_pipeline_ = gpu::vulkan::objects::CreateComputePipeline(
++        vulkan_device, hdr_pipeline_layout_, spirv.data(), sizeof(u32) * spirv.size());
++  }
++  if (hdr_pipeline_ == VK_NULL_HANDLE) {
++    REXGPU_FAIL(false, "HDR: cannot create the pipeline for the output. {}", error);
++  }
++  return true;
++}
++
++void VulkanCommandProcessor::DestroyHdrPipeline() {
++  const gpu::vulkan::VulkanDevice* const vulkan_device = GetVulkanDevice();
++  const gpu::vulkan::VulkanDevice::Functions& dfn = vulkan_device->GetFunctions();
++  gpu::vulkan::objects::DestroyAndNullHandle(dfn.vkDestroyPipeline, vulkan_device->GetDevice(),
++                                             hdr_pipeline_);
++  gpu::vulkan::objects::DestroyAndNullHandle(dfn.vkDestroyPipelineLayout,
++                                             vulkan_device->GetDevice(), hdr_pipeline_layout_);
++}
++
++void VulkanCommandProcessor::WriteHdrGuestOutput(
++    gpu::vulkan::VulkanPresenter::VulkanGuestOutputRefreshContext& context,
++    const gpu::vulkan::VulkanPresenter& presenter, VkImageView source, u32 width, u32 height) {
++  using gpu::vulkan::VulkanPresenter;
++  context.SetIs8bpc(false);
++  const u32 frame = static_cast<u32>(frame_current_ % kMaxFramesInFlight);
++  const VkDescriptorSet sets[] = {swap_descriptors_source_[frame],
++                                  swap_descriptors_destination_storage_[frame]};
++  const VkDescriptorImageInfo images[] = {
++      {VK_NULL_HANDLE, source, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
++      {VK_NULL_HANDLE, context.GetImageView(), VK_IMAGE_LAYOUT_GENERAL}};
++  VkWriteDescriptorSet writes[2] = {};
++  for (u32 i = 0; i < 2; ++i) {
++    writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
++    writes[i].dstSet = sets[i];
++    writes[i].descriptorCount = 1;
++    writes[i].descriptorType =
++        i ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
++    writes[i].pImageInfo = &images[i];
++  }
++  const gpu::vulkan::VulkanDevice* const vulkan_device = GetVulkanDevice();
++  vulkan_device->GetFunctions().vkUpdateDescriptorSets(vulkan_device->GetDevice(), 2, writes, 0,
++                                                       nullptr);
++
++  const VkImageSubresourceRange range = gpu::vulkan::objects::BuildSubresourceRange();
++  const bool written = context.HasImageBeenWritten();
++  PushImageMemoryBarrier(
++      context.GetImage(), range,
++      written ? VulkanPresenter::kGuestOutputInternalStageMask : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
++      VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
++      written ? VulkanPresenter::kGuestOutputInternalAccessMask : 0, VK_ACCESS_SHADER_WRITE_BIT,
++      VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
++  SubmitBarriers(true);
++
++  gw2::HdrConstants constants = presenter.GetHdrConstants();
++  constants.size[0] = width;
++  constants.size[1] = height;
++  constants.gamma_space = !presenter.IsHdrSwapchain();
++  deferred_command_buffer_.CmdVkBindDescriptorSets(VK_PIPELINE_BIND_POINT_COMPUTE,
++                                                   hdr_pipeline_layout_, 0, 2, sets, 0, nullptr);
++  deferred_command_buffer_.CmdVkPushConstants(hdr_pipeline_layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0,
++                                              sizeof(constants), &constants);
++  BindExternalComputePipeline(hdr_pipeline_);
++  deferred_command_buffer_.CmdVkDispatch((width + 15) / 16, (height + 7) / 8, 1);
++  PushImageMemoryBarrier(context.GetImage(), range, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
++                         VulkanPresenter::kGuestOutputInternalStageMask, VK_ACCESS_SHADER_WRITE_BIT,
++                         VulkanPresenter::kGuestOutputInternalAccessMask, VK_IMAGE_LAYOUT_GENERAL,
++                         VulkanPresenter::kGuestOutputInternalLayout);
++  // The presenter submits its own commands for displaying the image.
++  EndSubmission(true);
++}
++
+ bool VulkanCommandProcessor::SetupContext() {
+   if (!CommandProcessor::SetupContext()) {
+     REXGPU_FAIL(false, "Failed to initialize base command processor context");
+@@ -812,201 +998,14 @@ bool VulkanCommandProcessor::SetupContext() {
+                 "buffers bound to the compute shader");
+   }
+ 
+-  shared_memory_ = std::make_unique<VulkanSharedMemory>(*this, physical_memory_, write_watch_,
+-                                                        guest_shader_pipeline_stages_);
+-  if (!shared_memory_->Initialize()) {
+-    REXGPU_FAIL(false, "Failed to initialize shared memory");
+-  }
+-
+-  primitive_processor_ = std::make_unique<VulkanPrimitiveProcessor>(
+-      *register_file_, GetXenosSettings(), physical_memory_, write_watch_, *shared_memory_, *this);
+-  if (!primitive_processor_->Initialize()) {
+-    REXGPU_FAIL(false, "Failed to initialize the geometric primitive processor");
+-  }
+-
+-  u32 shared_memory_binding_count_log2 =
+-      SPIRVShaderTranslator::GetSharedMemoryStorageBufferCountLog2(
+-          device_properties.maxStorageBufferRange);
+-  u32 shared_memory_binding_count = UINT32_C(1) << shared_memory_binding_count_log2;
+-
+-  u32 draw_resolution_scale_x, draw_resolution_scale_y;
+-  bool draw_resolution_scale_not_clamped = TextureCache::GetConfigDrawResolutionScale(
+-      GetGraphicsDriver().GetResolutionScaleX(), GetGraphicsDriver().GetResolutionScaleY(),
+-      draw_resolution_scale_x, draw_resolution_scale_y);
+-  if (!draw_resolution_scale_not_clamped) {
+-    REXGPU_WARN(
+-        "The requested draw resolution scale is not supported by the "
+-        "emulator, reducing to {}x{}",
+-        draw_resolution_scale_x, draw_resolution_scale_y);
+-  }
+-  if (draw_resolution_scale_x > 1 || draw_resolution_scale_y > 1) {
+-    REXGPU_WARN(
+-        "Vulkan draw resolution scaling is experimental and may not affect all "
+-        "titles correctly");
+-  }
+-  if (!device_properties.fragmentStoresAndAtomics) {
+-    REXGPU_FAIL(false,
+-                "Vulkan fragmentStoresAndAtomics is required for GPU emulation and "
+-                "D3D12 parity, but unsupported by the selected device");
+-  }
+-  if (!device_properties.vertexPipelineStoresAndAtomics) {
+-    REXGPU_FAIL(false,
+-                "Vulkan vertexPipelineStoresAndAtomics is required for GPU emulation and "
+-                "D3D12 parity, but unsupported by the selected device");
+-  }
+-  if (!device_properties.geometryShader) {
+-    if (vulkan_device->IsGeometryShaderRequired()) {
+-      REXGPU_FAIL(false,
+-                  "Vulkan geometryShader is required for GPU emulation "
+-                  "(vulkan.require_geometry_shader=true), but unsupported by the "
+-                  "selected device");
+-    }
+-    REXGPU_WARN(
+-        "Vulkan geometryShader is not supported by the device. Primitive "
+-        "fallback conversion/expansion paths will be used");
+-  }
+-  if (!device_properties.fillModeNonSolid) {
+-    if (vulkan_device->IsFillModeNonSolidRequired()) {
+-      REXGPU_FAIL(false,
+-                  "Vulkan fillModeNonSolid is required for GPU emulation "
+-                  "(vulkan.require_fill_mode_non_solid=true), but unsupported by the "
+-                  "selected device");
+-    }
+-    REXGPU_WARN(
+-        "Vulkan fillModeNonSolid is not supported by the device. Line/point "
+-        "polygon modes will fall back to solid fill");
+-  }
+-
+-  // Requires the transient descriptor set layouts.
+-  render_target_cache_ = std::make_unique<VulkanRenderTargetCache>(
+-      *register_file_, GetXenosSettings(), physical_memory_, draw_resolution_scale_x,
+-      draw_resolution_scale_y, *this);
+-  if (!render_target_cache_->Initialize(shared_memory_binding_count)) {
+-    REXGPU_FAIL(false, "Failed to initialize the render target cache");
+-  }
+-
+-  bool edram_fragment_shader_interlock =
+-      render_target_cache_->GetPath() == RenderTargetCache::Path::kPixelShaderInterlock;
+-  VkDescriptorSetLayoutBinding shared_memory_and_edram_descriptor_set_layout_bindings[2];
+-  shared_memory_and_edram_descriptor_set_layout_bindings[0].binding = 0;
+-  shared_memory_and_edram_descriptor_set_layout_bindings[0].descriptorType =
+-      VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+-  shared_memory_and_edram_descriptor_set_layout_bindings[0].descriptorCount =
+-      shared_memory_binding_count;
+-  shared_memory_and_edram_descriptor_set_layout_bindings[0].stageFlags = guest_shader_stages;
+-  shared_memory_and_edram_descriptor_set_layout_bindings[0].pImmutableSamplers = nullptr;
+-  VkDescriptorSetLayoutCreateInfo shared_memory_and_edram_descriptor_set_layout_create_info;
+-  shared_memory_and_edram_descriptor_set_layout_create_info.sType =
+-      VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+-  shared_memory_and_edram_descriptor_set_layout_create_info.pNext = nullptr;
+-  shared_memory_and_edram_descriptor_set_layout_create_info.flags = 0;
+-  shared_memory_and_edram_descriptor_set_layout_create_info.pBindings =
+-      shared_memory_and_edram_descriptor_set_layout_bindings;
+-  if (edram_fragment_shader_interlock) {
+-    shared_memory_and_edram_descriptor_set_layout_bindings[1].binding = 1;
+-    shared_memory_and_edram_descriptor_set_layout_bindings[1].descriptorType =
+-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+-    shared_memory_and_edram_descriptor_set_layout_bindings[1].descriptorCount = 1;
+-    shared_memory_and_edram_descriptor_set_layout_bindings[1].stageFlags =
+-        VK_SHADER_STAGE_FRAGMENT_BIT;
+-    shared_memory_and_edram_descriptor_set_layout_bindings[1].pImmutableSamplers = nullptr;
+-    shared_memory_and_edram_descriptor_set_layout_create_info.bindingCount = 2;
+-  } else {
+-    shared_memory_and_edram_descriptor_set_layout_create_info.bindingCount = 1;
+-  }
+-  if (dfn.vkCreateDescriptorSetLayout(
+-          device, &shared_memory_and_edram_descriptor_set_layout_create_info, nullptr,
+-          &descriptor_set_layout_shared_memory_and_edram_) != VK_SUCCESS) {
+-    REXGPU_FAIL(false,
+-                "Failed to create a Vulkan descriptor set layout for the shared memory "
+-                "and the EDRAM");
+-  }
+-
+-  pipeline_cache_ = std::make_unique<VulkanPipelineCache>(
+-      *this, *register_file_, *render_target_cache_, guest_shader_vertex_stages_);
+-  if (!pipeline_cache_->Initialize()) {
+-    REXGPU_FAIL(false, "Failed to initialize the graphics pipeline cache");
+-  }
+-
+-  // Requires the transient descriptor set layouts.
+-  texture_cache_ = VulkanTextureCache::Create(*register_file_, GetXenosSettings(), *shared_memory_,
+-                                              draw_resolution_scale_x, draw_resolution_scale_y,
+-                                              *this, guest_shader_pipeline_stages_);
+-  if (!texture_cache_) {
+-    REXGPU_FAIL(false, "Failed to initialize the texture cache");
+-  }
+-
+-  VkDescriptorPoolSize descriptor_pool_sizes[1];
+-  descriptor_pool_sizes[0].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+-  descriptor_pool_sizes[0].descriptorCount =
+-      shared_memory_binding_count + static_cast<u32>(edram_fragment_shader_interlock);
+-  VkDescriptorPoolCreateInfo descriptor_pool_create_info;
+-  descriptor_pool_create_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+-  descriptor_pool_create_info.pNext = nullptr;
+-  descriptor_pool_create_info.flags = 0;
+-  descriptor_pool_create_info.maxSets = 1;
+-  descriptor_pool_create_info.poolSizeCount = 1;
+-  descriptor_pool_create_info.pPoolSizes = descriptor_pool_sizes;
+-  if (dfn.vkCreateDescriptorPool(device, &descriptor_pool_create_info, nullptr,
+-                                 &shared_memory_and_edram_descriptor_pool_) != VK_SUCCESS) {
+-    REXGPU_FAIL(false,
+-                "Failed to create the Vulkan descriptor pool for shared memory and "
+-                "EDRAM");
+-  }
+-  VkDescriptorSetAllocateInfo descriptor_set_allocate_info;
+-  descriptor_set_allocate_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+-  descriptor_set_allocate_info.pNext = nullptr;
+-  descriptor_set_allocate_info.descriptorPool = shared_memory_and_edram_descriptor_pool_;
+-  descriptor_set_allocate_info.descriptorSetCount = 1;
+-  descriptor_set_allocate_info.pSetLayouts = &descriptor_set_layout_shared_memory_and_edram_;
+-  if (dfn.vkAllocateDescriptorSets(device, &descriptor_set_allocate_info,
+-                                   &shared_memory_and_edram_descriptor_set_) != VK_SUCCESS) {
+-    REXGPU_FAIL(false,
+-                "Failed to allocate the Vulkan descriptor set for shared memory and "
+-                "EDRAM");
+-  }
+-  VkDescriptorBufferInfo
+-      shared_memory_descriptor_buffers_info[SharedMemory::kBufferSize / (128 << 20)];
+-  VkDeviceSize shared_memory_binding_range =
+-      SharedMemory::kBufferSize >> shared_memory_binding_count_log2;
+-  for (u32 i = 0; i < shared_memory_binding_count; ++i) {
+-    VkDescriptorBufferInfo& shared_memory_descriptor_buffer_info =
+-        shared_memory_descriptor_buffers_info[i];
+-    shared_memory_descriptor_buffer_info.buffer = shared_memory_->GetBuffer();
+-    shared_memory_descriptor_buffer_info.offset = shared_memory_binding_range * i;
+-    shared_memory_descriptor_buffer_info.range = shared_memory_binding_range;
+-  }
+-  VkWriteDescriptorSet write_descriptor_sets[2];
+-  VkWriteDescriptorSet& write_descriptor_set_shared_memory = write_descriptor_sets[0];
+-  write_descriptor_set_shared_memory.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+-  write_descriptor_set_shared_memory.pNext = nullptr;
+-  write_descriptor_set_shared_memory.dstSet = shared_memory_and_edram_descriptor_set_;
+-  write_descriptor_set_shared_memory.dstBinding = 0;
+-  write_descriptor_set_shared_memory.dstArrayElement = 0;
+-  write_descriptor_set_shared_memory.descriptorCount = shared_memory_binding_count;
+-  write_descriptor_set_shared_memory.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+-  write_descriptor_set_shared_memory.pImageInfo = nullptr;
+-  write_descriptor_set_shared_memory.pBufferInfo = shared_memory_descriptor_buffers_info;
+-  write_descriptor_set_shared_memory.pTexelBufferView = nullptr;
+-  VkDescriptorBufferInfo edram_descriptor_buffer_info;
+-  if (edram_fragment_shader_interlock) {
+-    edram_descriptor_buffer_info.buffer = render_target_cache_->GetEDRAMBuffer();
+-    edram_descriptor_buffer_info.offset = 0;
+-    edram_descriptor_buffer_info.range = VK_WHOLE_SIZE;
+-    VkWriteDescriptorSet& write_descriptor_set_edram = write_descriptor_sets[1];
+-    write_descriptor_set_edram.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+-    write_descriptor_set_edram.pNext = nullptr;
+-    write_descriptor_set_edram.dstSet = shared_memory_and_edram_descriptor_set_;
+-    write_descriptor_set_edram.dstBinding = 1;
+-    write_descriptor_set_edram.dstArrayElement = 0;
+-    write_descriptor_set_edram.descriptorCount = 1;
+-    write_descriptor_set_edram.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+-    write_descriptor_set_edram.pImageInfo = nullptr;
+-    write_descriptor_set_edram.pBufferInfo = &edram_descriptor_buffer_info;
+-    write_descriptor_set_edram.pTexelBufferView = nullptr;
++  // The native renderer draws the game from its D3D calls: the emulator's memory, render target, shader and texture caches
++  // are not created then, and the command stream is only read for fences, interrupts, the gamma ramp and swaps.
++  SetupNativeRenderer();
++  native_only_ = native_renderer_ != nullptr;
++  skip_draw_packets_ = native_only_;
++  if (!native_only_ && !SetupEmulation()) {
++    return false;
+   }
+-  dfn.vkUpdateDescriptorSets(device, 1 + static_cast<u32>(edram_fragment_shader_interlock),
+-                             write_descriptor_sets, 0, nullptr);
+ 
+   gamma_ramp_256_entry_table_current_frame_ = UINT32_MAX;
+   gamma_ramp_pwl_current_frame_ = UINT32_MAX;
+@@ -1720,6 +1719,10 @@ bool VulkanCommandProcessor::SetupContext() {
+     }
+   }
+ 
++  if (!SetupHdrPipeline()) {
++    return false;
++  }
++
+   VkPipelineLayoutCreateInfo resolve_downscale_layout_create_info = {};
+   resolve_downscale_layout_create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+   VkDescriptorSetLayout resolve_downscale_set_layout =
+@@ -1747,7 +1750,7 @@ bool VulkanCommandProcessor::SetupContext() {
+     REXGPU_WARN("Failed to create Vulkan resolve downscale pipeline layout");
+   }
+ 
+-  occlusion_query_resources_available_ = InitializeOcclusionQueryResources();
++  occlusion_query_resources_available_ = !native_only_ && InitializeOcclusionQueryResources();
+ #ifdef REXGLUE_ENABLE_PERF_COUNTERS
+   InitializeGPUTiming();
+ #endif
+@@ -1758,8 +1761,220 @@ bool VulkanCommandProcessor::SetupContext() {
+   return true;
+ }
+ 
++// The parts of the Xbox 360 GPU emulation (gpu.xenos.native_renderer=false, or when the native renderer can't start).
++bool VulkanCommandProcessor::SetupEmulation() {
++  const gpu::vulkan::VulkanDevice* const vulkan_device = GetVulkanDevice();
++  const gpu::vulkan::VulkanDevice::Functions& dfn = vulkan_device->GetFunctions();
++  const VkDevice device = vulkan_device->GetDevice();
++  const gpu::vulkan::VulkanDevice::Properties& device_properties = vulkan_device->GetProperties();
++  const VkShaderStageFlags guest_shader_stages =
++      guest_shader_vertex_stages_ | VK_SHADER_STAGE_FRAGMENT_BIT;
++
++  shared_memory_ = std::make_unique<VulkanSharedMemory>(*this, physical_memory_, write_watch_,
++                                                        guest_shader_pipeline_stages_);
++  if (!shared_memory_->Initialize()) {
++    REXGPU_FAIL(false, "Failed to initialize shared memory");
++  }
++
++  primitive_processor_ = std::make_unique<VulkanPrimitiveProcessor>(
++      *register_file_, GetXenosSettings(), physical_memory_, write_watch_, *shared_memory_, *this);
++  if (!primitive_processor_->Initialize()) {
++    REXGPU_FAIL(false, "Failed to initialize the geometric primitive processor");
++  }
++
++  u32 shared_memory_binding_count_log2 =
++      SPIRVShaderTranslator::GetSharedMemoryStorageBufferCountLog2(
++          device_properties.maxStorageBufferRange);
++  u32 shared_memory_binding_count = UINT32_C(1) << shared_memory_binding_count_log2;
++
++  u32 draw_resolution_scale_x, draw_resolution_scale_y;
++  bool draw_resolution_scale_not_clamped = TextureCache::GetConfigDrawResolutionScale(
++      GetGraphicsDriver().GetResolutionScaleX(), GetGraphicsDriver().GetResolutionScaleY(),
++      draw_resolution_scale_x, draw_resolution_scale_y);
++  if (!draw_resolution_scale_not_clamped) {
++    REXGPU_WARN(
++        "The requested draw resolution scale is not supported by the "
++        "emulator, reducing to {}x{}",
++        draw_resolution_scale_x, draw_resolution_scale_y);
++  }
++  if (draw_resolution_scale_x > 1 || draw_resolution_scale_y > 1) {
++    REXGPU_WARN(
++        "Vulkan draw resolution scaling is experimental and may not affect all "
++        "titles correctly");
++  }
++  if (!device_properties.fragmentStoresAndAtomics) {
++    REXGPU_FAIL(false,
++                "Vulkan fragmentStoresAndAtomics is required for GPU emulation and "
++                "D3D12 parity, but unsupported by the selected device");
++  }
++  if (!device_properties.vertexPipelineStoresAndAtomics) {
++    REXGPU_FAIL(false,
++                "Vulkan vertexPipelineStoresAndAtomics is required for GPU emulation and "
++                "D3D12 parity, but unsupported by the selected device");
++  }
++  if (!device_properties.geometryShader) {
++    if (vulkan_device->IsGeometryShaderRequired()) {
++      REXGPU_FAIL(false,
++                  "Vulkan geometryShader is required for GPU emulation "
++                  "(vulkan.require_geometry_shader=true), but unsupported by the "
++                  "selected device");
++    }
++    REXGPU_WARN(
++        "Vulkan geometryShader is not supported by the device. Primitive "
++        "fallback conversion/expansion paths will be used");
++  }
++  if (!device_properties.fillModeNonSolid) {
++    if (vulkan_device->IsFillModeNonSolidRequired()) {
++      REXGPU_FAIL(false,
++                  "Vulkan fillModeNonSolid is required for GPU emulation "
++                  "(vulkan.require_fill_mode_non_solid=true), but unsupported by the "
++                  "selected device");
++    }
++    REXGPU_WARN(
++        "Vulkan fillModeNonSolid is not supported by the device. Line/point "
++        "polygon modes will fall back to solid fill");
++  }
++
++  // Requires the transient descriptor set layouts.
++  render_target_cache_ = std::make_unique<VulkanRenderTargetCache>(
++      *register_file_, GetXenosSettings(), physical_memory_, draw_resolution_scale_x,
++      draw_resolution_scale_y, *this);
++  if (!render_target_cache_->Initialize(shared_memory_binding_count)) {
++    REXGPU_FAIL(false, "Failed to initialize the render target cache");
++  }
++
++  bool edram_fragment_shader_interlock =
++      render_target_cache_->GetPath() == RenderTargetCache::Path::kPixelShaderInterlock;
++  VkDescriptorSetLayoutBinding shared_memory_and_edram_descriptor_set_layout_bindings[2];
++  shared_memory_and_edram_descriptor_set_layout_bindings[0].binding = 0;
++  shared_memory_and_edram_descriptor_set_layout_bindings[0].descriptorType =
++      VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
++  shared_memory_and_edram_descriptor_set_layout_bindings[0].descriptorCount =
++      shared_memory_binding_count;
++  shared_memory_and_edram_descriptor_set_layout_bindings[0].stageFlags = guest_shader_stages;
++  shared_memory_and_edram_descriptor_set_layout_bindings[0].pImmutableSamplers = nullptr;
++  VkDescriptorSetLayoutCreateInfo shared_memory_and_edram_descriptor_set_layout_create_info;
++  shared_memory_and_edram_descriptor_set_layout_create_info.sType =
++      VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
++  shared_memory_and_edram_descriptor_set_layout_create_info.pNext = nullptr;
++  shared_memory_and_edram_descriptor_set_layout_create_info.flags = 0;
++  shared_memory_and_edram_descriptor_set_layout_create_info.pBindings =
++      shared_memory_and_edram_descriptor_set_layout_bindings;
++  if (edram_fragment_shader_interlock) {
++    shared_memory_and_edram_descriptor_set_layout_bindings[1].binding = 1;
++    shared_memory_and_edram_descriptor_set_layout_bindings[1].descriptorType =
++        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
++    shared_memory_and_edram_descriptor_set_layout_bindings[1].descriptorCount = 1;
++    shared_memory_and_edram_descriptor_set_layout_bindings[1].stageFlags =
++        VK_SHADER_STAGE_FRAGMENT_BIT;
++    shared_memory_and_edram_descriptor_set_layout_bindings[1].pImmutableSamplers = nullptr;
++    shared_memory_and_edram_descriptor_set_layout_create_info.bindingCount = 2;
++  } else {
++    shared_memory_and_edram_descriptor_set_layout_create_info.bindingCount = 1;
++  }
++  if (dfn.vkCreateDescriptorSetLayout(
++          device, &shared_memory_and_edram_descriptor_set_layout_create_info, nullptr,
++          &descriptor_set_layout_shared_memory_and_edram_) != VK_SUCCESS) {
++    REXGPU_FAIL(false,
++                "Failed to create a Vulkan descriptor set layout for the shared memory "
++                "and the EDRAM");
++  }
++
++  pipeline_cache_ = std::make_unique<VulkanPipelineCache>(
++      *this, *register_file_, *render_target_cache_, guest_shader_vertex_stages_);
++  if (!pipeline_cache_->Initialize()) {
++    REXGPU_FAIL(false, "Failed to initialize the graphics pipeline cache");
++  }
++
++  // Requires the transient descriptor set layouts.
++  texture_cache_ = VulkanTextureCache::Create(*register_file_, GetXenosSettings(), *shared_memory_,
++                                              draw_resolution_scale_x, draw_resolution_scale_y,
++                                              *this, guest_shader_pipeline_stages_);
++  if (!texture_cache_) {
++    REXGPU_FAIL(false, "Failed to initialize the texture cache");
++  }
++
++  VkDescriptorPoolSize descriptor_pool_sizes[1];
++  descriptor_pool_sizes[0].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
++  descriptor_pool_sizes[0].descriptorCount =
++      shared_memory_binding_count + static_cast<u32>(edram_fragment_shader_interlock);
++  VkDescriptorPoolCreateInfo descriptor_pool_create_info;
++  descriptor_pool_create_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
++  descriptor_pool_create_info.pNext = nullptr;
++  descriptor_pool_create_info.flags = 0;
++  descriptor_pool_create_info.maxSets = 1;
++  descriptor_pool_create_info.poolSizeCount = 1;
++  descriptor_pool_create_info.pPoolSizes = descriptor_pool_sizes;
++  if (dfn.vkCreateDescriptorPool(device, &descriptor_pool_create_info, nullptr,
++                                 &shared_memory_and_edram_descriptor_pool_) != VK_SUCCESS) {
++    REXGPU_FAIL(false,
++                "Failed to create the Vulkan descriptor pool for shared memory and "
++                "EDRAM");
++  }
++  VkDescriptorSetAllocateInfo descriptor_set_allocate_info;
++  descriptor_set_allocate_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
++  descriptor_set_allocate_info.pNext = nullptr;
++  descriptor_set_allocate_info.descriptorPool = shared_memory_and_edram_descriptor_pool_;
++  descriptor_set_allocate_info.descriptorSetCount = 1;
++  descriptor_set_allocate_info.pSetLayouts = &descriptor_set_layout_shared_memory_and_edram_;
++  if (dfn.vkAllocateDescriptorSets(device, &descriptor_set_allocate_info,
++                                   &shared_memory_and_edram_descriptor_set_) != VK_SUCCESS) {
++    REXGPU_FAIL(false,
++                "Failed to allocate the Vulkan descriptor set for shared memory and "
++                "EDRAM");
++  }
++  VkDescriptorBufferInfo
++      shared_memory_descriptor_buffers_info[SharedMemory::kBufferSize / (128 << 20)];
++  VkDeviceSize shared_memory_binding_range =
++      SharedMemory::kBufferSize >> shared_memory_binding_count_log2;
++  for (u32 i = 0; i < shared_memory_binding_count; ++i) {
++    VkDescriptorBufferInfo& shared_memory_descriptor_buffer_info =
++        shared_memory_descriptor_buffers_info[i];
++    shared_memory_descriptor_buffer_info.buffer = shared_memory_->GetBuffer();
++    shared_memory_descriptor_buffer_info.offset = shared_memory_binding_range * i;
++    shared_memory_descriptor_buffer_info.range = shared_memory_binding_range;
++  }
++  VkWriteDescriptorSet write_descriptor_sets[2];
++  VkWriteDescriptorSet& write_descriptor_set_shared_memory = write_descriptor_sets[0];
++  write_descriptor_set_shared_memory.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
++  write_descriptor_set_shared_memory.pNext = nullptr;
++  write_descriptor_set_shared_memory.dstSet = shared_memory_and_edram_descriptor_set_;
++  write_descriptor_set_shared_memory.dstBinding = 0;
++  write_descriptor_set_shared_memory.dstArrayElement = 0;
++  write_descriptor_set_shared_memory.descriptorCount = shared_memory_binding_count;
++  write_descriptor_set_shared_memory.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
++  write_descriptor_set_shared_memory.pImageInfo = nullptr;
++  write_descriptor_set_shared_memory.pBufferInfo = shared_memory_descriptor_buffers_info;
++  write_descriptor_set_shared_memory.pTexelBufferView = nullptr;
++  VkDescriptorBufferInfo edram_descriptor_buffer_info;
++  if (edram_fragment_shader_interlock) {
++    edram_descriptor_buffer_info.buffer = render_target_cache_->GetEDRAMBuffer();
++    edram_descriptor_buffer_info.offset = 0;
++    edram_descriptor_buffer_info.range = VK_WHOLE_SIZE;
++    VkWriteDescriptorSet& write_descriptor_set_edram = write_descriptor_sets[1];
++    write_descriptor_set_edram.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
++    write_descriptor_set_edram.pNext = nullptr;
++    write_descriptor_set_edram.dstSet = shared_memory_and_edram_descriptor_set_;
++    write_descriptor_set_edram.dstBinding = 1;
++    write_descriptor_set_edram.dstArrayElement = 0;
++    write_descriptor_set_edram.descriptorCount = 1;
++    write_descriptor_set_edram.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
++    write_descriptor_set_edram.pImageInfo = nullptr;
++    write_descriptor_set_edram.pBufferInfo = &edram_descriptor_buffer_info;
++    write_descriptor_set_edram.pTexelBufferView = nullptr;
++  }
++  dfn.vkUpdateDescriptorSets(device, 1 + static_cast<u32>(edram_fragment_shader_interlock),
++                             write_descriptor_sets, 0, nullptr);
++  return true;
++}
++
+ void VulkanCommandProcessor::ShutdownContext() {
+   AwaitAllQueueOperationsCompletion();
++  {
++    std::lock_guard<std::mutex> lock(g_native_renderer_mutex);
++    g_native_renderer = nullptr;
++  }
++  native_renderer_.reset();
+   InvalidateAllVertexBufferResidency();
+   ShutdownOcclusionQueryResources();
+ #ifdef REXGLUE_ENABLE_PERF_COUNTERS
+@@ -1851,6 +2066,7 @@ void VulkanCommandProcessor::ShutdownContext() {
+                                              swap_apply_gamma_256_entry_table_pipeline_);
+   gpu::vulkan::objects::DestroyAndNullHandle(dfn.vkDestroyPipeline, device,
+                                              swap_apply_gamma_256_entry_table_fxaa_luma_pipeline_);
++  DestroyHdrPipeline();
+   gpu::vulkan::objects::DestroyAndNullHandle(dfn.vkDestroyRenderPass, device,
+                                              swap_apply_gamma_render_pass_);
+   gpu::vulkan::objects::DestroyAndNullHandle(dfn.vkDestroyPipelineLayout, device,
+@@ -1994,6 +2210,9 @@ void VulkanCommandProcessor::ShutdownContext() {
+ 
+ void VulkanCommandProcessor::WriteRegister(u32 index, u32 value) {
+   CommandProcessor::WriteRegister(index, value);
++  if (native_only_) {
++    return;
++  }
+ 
+   if (index >= std::to_underlying(xenos::Register::SHADER_CONSTANT_000_X) &&
+       index <= std::to_underlying(xenos::Register::SHADER_CONSTANT_511_W)) {
+@@ -2036,6 +2255,10 @@ void VulkanCommandProcessor::WriteRegistersFromMem(u32 start_index, u32* base, u
+   if (!num_registers) {
+     return;
+   }
++  if (native_only_) {
++    CommandProcessor::WriteRegistersFromMem(start_index, base, num_registers);
++    return;
++  }
+   u32 end_index = start_index + num_registers - 1;
+ 
+   auto range_has_any_constant_usage = [](const u64* usage_map, u32 first_constant,
+@@ -2185,11 +2408,24 @@ void VulkanCommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32
+   u32 frontbuffer_width_unscaled = 0, frontbuffer_height_unscaled = 0;
+   xenos::TextureFormat frontbuffer_format;
+   bool swap_source_needs_rb_swap = false;
+-  VkImageView swap_texture_view = texture_cache_->RequestSwapTexture(
+-      frontbuffer_width_scaled, frontbuffer_height_scaled, frontbuffer_format,
+-      &frontbuffer_width_unscaled, &frontbuffer_height_unscaled, &swap_source_needs_rb_swap);
++  VkImageView swap_texture_view = VK_NULL_HANDLE;
++  if (native_only_) {
++    const gw2::VulkanRenderer::Output output = native_renderer_->Render();
++    swap_texture_view = output.view;
++    frontbuffer_width_scaled = output.width;
++    frontbuffer_height_scaled = output.height;
++    frontbuffer_width_unscaled = output.guest_width;
++    frontbuffer_height_unscaled = output.guest_height;
++    frontbuffer_format = xenos::TextureFormat::k_2_10_10_10;
++  } else {
++    swap_texture_view = texture_cache_->RequestSwapTexture(
++        frontbuffer_width_scaled, frontbuffer_height_scaled, frontbuffer_format,
++        &frontbuffer_width_unscaled, &frontbuffer_height_unscaled, &swap_source_needs_rb_swap);
++  }
+   if (swap_texture_view == VK_NULL_HANDLE) {
+-    REXGPU_ERROR("XELOG_GPU PRESENT: swap_texture_view=NULL");
++    if (!native_only_) {  // the native renderer said why it stopped
++      REXGPU_ERROR("XELOG_GPU PRESENT: swap_texture_view=NULL");
++    }
+     return;
+   }
+   // Swap textures may be allocation padded, so the swap packet frontbuffer region is preferred.
+@@ -2229,7 +2465,7 @@ void VulkanCommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32
+   bool swap_source_scaled = frontbuffer_width_unscaled && frontbuffer_height_unscaled &&
+                             (frontbuffer_width_scaled != frontbuffer_width_unscaled ||
+                              frontbuffer_height_scaled != frontbuffer_height_unscaled);
+-  if (texture_cache_->IsDrawResolutionScaled()) {
++  if (texture_cache_ && texture_cache_->IsDrawResolutionScaled()) {
+     static bool draw_scale_cache_mismatch_logged = false;
+     u32 texture_scale_x = texture_cache_->GetDrawResolutionScaleX();
+     u32 texture_scale_y = texture_cache_->GetDrawResolutionScaleY();
+@@ -2256,7 +2492,7 @@ void VulkanCommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32
+           guest_output_width, guest_output_height);
+     }
+   }
+-  if (texture_cache_->IsDrawResolutionScaled() && !swap_source_scaled) {
++  if (texture_cache_ && texture_cache_->IsDrawResolutionScaled() && !swap_source_scaled) {
+     static bool draw_scale_swap_unscaled_logged = false;
+     if (!draw_scale_swap_unscaled_logged) {
+       draw_scale_swap_unscaled_logged = true;
+@@ -2282,7 +2518,7 @@ void VulkanCommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32
+ 
+   presenter->RefreshGuestOutput(
+       guest_output_width, guest_output_height, display_width, display_height,
+-      [this, guest_output_width, guest_output_height, frontbuffer_format, swap_texture_view,
++      [this, presenter, guest_output_width, guest_output_height, frontbuffer_format, swap_texture_view,
+        swap_post_effect,
+        swap_source_needs_rb_swap](gpu::Presenter::GuestOutputRefreshContext& context) -> bool {
+         // Opens a submission when the swap is the only command in the frame.
+@@ -2292,6 +2528,12 @@ void VulkanCommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32
+ 
+         auto& vulkan_context =
+             static_cast<gpu::vulkan::VulkanPresenter::VulkanGuestOutputRefreshContext&>(context);
++        if (hdr_pipeline_ != VK_NULL_HANDLE) {
++          WriteHdrGuestOutput(vulkan_context,
++                              static_cast<const gpu::vulkan::VulkanPresenter&>(*presenter),
++                              swap_texture_view, guest_output_width, guest_output_height);
++          return true;
++        }
+         u64 guest_output_image_version = vulkan_context.GetImageVersion();
+ 
+         const gpu::vulkan::VulkanDevice* const vulkan_device = GetVulkanDevice();
+@@ -3414,12 +3656,15 @@ void VulkanCommandProcessor::OnPrimaryBufferEnd() {
+ Shader* VulkanCommandProcessor::LoadShader(xenos::ShaderType shader_type,
+                                            [[maybe_unused]] u32 guest_address,
+                                            const u32* host_address, u32 dword_count) {
+-  return pipeline_cache_->LoadShader(shader_type, host_address, dword_count);
++  return pipeline_cache_ ? pipeline_cache_->LoadShader(shader_type, host_address, dword_count) : nullptr;
+ }
+ 
+ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index_count,
+                                        IndexBuffer* index_buffer_info, bool major_mode_explicit) {
+   REX_PROFILE_SCOPE("gpu");
++  if (native_only_) {
++    return true;
++  }
+ 
+   const xenos::RegisterFile& regs = *register_file_;
+   (void)index_buffer_info;
+@@ -4131,6 +4376,9 @@ bool VulkanCommandProcessor::IssueDrawMemexportReadbackFastPath(u32 total_size)
+ }
+ 
+ bool VulkanCommandProcessor::IssueCopy() {
++  if (native_only_) {
++    return true;
++  }
+   REX_PROFILE_SCOPE("gpu");
+ 
+   if (!BeginSubmission(true)) {
+@@ -4863,13 +5111,12 @@ void VulkanCommandProcessor::CheckSubmissionFenceAndDeviceLoss(u64 await_submiss
+     command_buffers_submitted_.pop_front();
+   }
+ 
+-  shared_memory_->CompletedSubmissionUpdated();
+-
+-  primitive_processor_->CompletedSubmissionUpdated();
+-
+-  render_target_cache_->CompletedSubmissionUpdated();
+-
+-  texture_cache_->CompletedSubmissionUpdated(submission_completed_);
++  if (!native_only_) {
++    shared_memory_->CompletedSubmissionUpdated();
++    primitive_processor_->CompletedSubmissionUpdated();
++    render_target_cache_->CompletedSubmissionUpdated();
++    texture_cache_->CompletedSubmissionUpdated(submission_completed_);
++  }
+ 
+   while (!destroy_framebuffers_.empty()) {
+     const auto& destroy_pair = destroy_framebuffers_.front();
+@@ -4981,9 +5228,10 @@ bool VulkanCommandProcessor::BeginSubmission(bool is_guest_command) {
+     kept_texture_descriptors_[0].Invalidate();
+     kept_texture_descriptors_[1].Invalidate();
+ 
+-    primitive_processor_->BeginSubmission();
+-
+-    texture_cache_->BeginSubmission(GetCurrentSubmission());
++    if (!native_only_) {
++      primitive_processor_->BeginSubmission();
++      texture_cache_->BeginSubmission(GetCurrentSubmission());
++    }
+   }
+ 
+   if (is_opening_frame) {
+@@ -5044,9 +5292,10 @@ bool VulkanCommandProcessor::BeginSubmission(bool is_guest_command) {
+     EvictOldReadbackBuffers(readback_buffers_);
+     EvictOldReadbackBuffers(memexport_readback_buffers_);
+ 
+-    primitive_processor_->BeginFrame();
+-
+-    texture_cache_->BeginFrame();
++    if (!native_only_) {
++      primitive_processor_->BeginFrame();
++      texture_cache_->BeginFrame();
++    }
+   }
+ 
+   return true;
+@@ -5114,9 +5363,10 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
+   bool is_closing_frame = is_swap && frame_open_;
+ 
+   if (is_closing_frame) {
+-    texture_cache_->EndFrame();
+-
+-    primitive_processor_->EndFrame();
++    if (!native_only_) {
++      texture_cache_->EndFrame();
++      primitive_processor_->EndFrame();
++    }
+   }
+ 
+   if (submission_open_) {
+@@ -5130,13 +5380,12 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
+ 
+     EndRenderPass();
+ 
+-    pipeline_cache_->EndSubmission();
+-
+-    render_target_cache_->EndSubmission();
+-
+-    primitive_processor_->EndSubmission();
+-
+-    shared_memory_->EndSubmission();
++    if (!native_only_) {
++      pipeline_cache_->EndSubmission();
++      render_target_cache_->EndSubmission();
++      primitive_processor_->EndSubmission();
++      shared_memory_->EndSubmission();
++    }
+ 
+     uniform_buffer_pool_->FlushWrites();
+ 
+@@ -5285,7 +5534,9 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
+       cache_clear_requested_ = false;
+ 
+       // Creation threads may hold render passes the clear destroys.
+-      pipeline_cache_->AwaitPipelineCreation();
++      if (pipeline_cache_) {
++        pipeline_cache_->AwaitPipelineCreation();
++      }
+ 
+       DestroyScratchBuffer();
+ 
+@@ -5304,15 +5555,13 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
+ 
+       uniform_buffer_pool_->ClearCache();
+ 
+-      texture_cache_->ClearCache();
+-
+-      render_target_cache_->ClearCache();
+-
+-      // Pipeline layouts and descriptor set layouts stay because pipelines reference them.
+-
+-      primitive_processor_->ClearCache();
+-
+-      shared_memory_->ClearCache();
++      if (!native_only_) {
++        texture_cache_->ClearCache();
++        render_target_cache_->ClearCache();
++        // Pipeline layouts and descriptor set layouts stay because pipelines reference them.
++        primitive_processor_->ClearCache();
++        shared_memory_->ClearCache();
++      }
+     }
+   }
+ 
+@@ -6594,3 +6843,19 @@ u32 VulkanCommandProcessor::WriteTransientTextureBindings(
+ }
+ 
+ }  // namespace rex::gpu::vulkan
++
++// Called by the game's thread for every D3D call that can draw. kind: gw2::Call, r: r3 to r10. Returns whether our
++// renderer draws it, so that nobody needs the console's command packets for it.
++#if defined(_WIN32)
++extern "C" __declspec(dllexport)
++#else
++extern "C" __attribute__((visibility("default")))
++#endif
++bool gw2_native_call(uint32_t kind, const uint8_t* base, const uint32_t* r) {
++  std::lock_guard<std::mutex> lock(rex::gpu::vulkan::g_native_renderer_mutex);
++  if (rex::gpu::vulkan::g_native_renderer) {
++    rex::gpu::vulkan::g_native_renderer->Record(gw2::Call(kind), base, r);
++    return true;
++  }
++  return false;
++}
+diff --git a/src/gpu/xenos/vulkan/command_processor.h b/src/gpu/xenos/vulkan/command_processor.h
+index bfecd5c..e0c327f 100644
+--- a/src/gpu/xenos/vulkan/command_processor.h
++++ b/src/gpu/xenos/vulkan/command_processor.h
+@@ -50,6 +50,10 @@
+ #include "gpu/xenos/xenos_counters.h"
+ #endif
+ 
++namespace gw2 {
++class VulkanRenderer;
++}
++
+ namespace rex::gpu::vulkan {
+ 
+ class VulkanCommandProcessor : public CommandProcessor {
+@@ -273,6 +277,10 @@ class VulkanCommandProcessor : public CommandProcessor {
+ 
+  protected:
+   bool SetupContext() override;
++  /** Creates what the Xbox 360 GPU emulation needs. Not called when the native renderer runs. */
++  bool SetupEmulation();
++  /** Draws the game from the calls it makes to its D3D library. The draw packets are skipped then. */
++  void SetupNativeRenderer();
+   void ShutdownContext() override;
+ 
+   void WriteRegister(u32 index, u32 value) override;
+@@ -611,6 +619,17 @@ class VulkanCommandProcessor : public CommandProcessor {
+                      TextureDescriptorSetLayoutKey::Hasher>
+       texture_transient_descriptor_sets_free_;
+ 
++  std::unique_ptr<gw2::VulkanRenderer> native_renderer_;
++  // With HDR the guest output is made by one shader, in place of the gamma ramp and FXAA.
++  bool SetupHdrPipeline();
++  void DestroyHdrPipeline();
++  void WriteHdrGuestOutput(gpu::vulkan::VulkanPresenter::VulkanGuestOutputRefreshContext& context,
++                           const gpu::vulkan::VulkanPresenter& presenter, VkImageView source,
++                           u32 width, u32 height);
++  VkPipelineLayout hdr_pipeline_layout_ = VK_NULL_HANDLE;
++  VkPipeline hdr_pipeline_ = VK_NULL_HANDLE;
++  bool native_only_ = false;  // the parts of the emulation below do not exist
++
+   std::unique_ptr<VulkanSharedMemory> shared_memory_;
+ 
+   std::unique_ptr<VulkanPrimitiveProcessor> primitive_processor_;
