@@ -1,10 +1,14 @@
 <div align="center">
 
-# <img src="packaging/icon.svg" width="48" height="48" align="center" alt=""> Vector Evolved
+# <img src="packaging/icon.svg" width="32" height="32" align="absmiddle" alt=""> Vector Evolved
 
 An unofficial PC version of Geometry Wars: Retro Evolved 2 for Windows, Linux and the Steam Deck.
 
 **New in 1.8: rebuilt from scratch**, with its own renderer, launcher and online play.
+
+[![Latest release](https://img.shields.io/github/v/release/rauwman/vector-evolved?style=for-the-badge&label=release&color=943cff&labelColor=07101f&cacheSeconds=300)](https://github.com/rauwman/vector-evolved/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/rauwman/vector-evolved/total?style=for-the-badge&color=943cff&labelColor=07101f&cacheSeconds=300)](https://github.com/rauwman/vector-evolved/releases)
+[![Platform](https://img.shields.io/badge/PLATFORM-WINDOWS%20%C2%B7%20LINUX%20%C2%B7%20STEAM%20DECK-943cff?style=for-the-badge&labelColor=07101f)](#start)
 
 [Download](https://github.com/rauwman/vector-evolved/releases/latest) · [Leaderboard](https://gw2.rauwman.org) · [Report a problem](https://github.com/rauwman/vector-evolved/issues)
 
@@ -46,7 +50,7 @@ An unofficial PC version of Geometry Wars: Retro Evolved 2 for Windows, Linux an
 ### Picture
 
 - **Its own Vulkan renderer.** The game is drawn directly instead of emulating the graphics chip of the console, up to your display's resolution. Supersampling makes the edges smoother still.
-- **Your display's frame rate.** 90, 144 or 280 pictures per second look smooth, while the game itself always runs at its original speed.
+- **Your display's frame rate.** 90, 144 or 280 fps look smooth, while the game itself always runs at its original speed.
 - **HDR** on Windows and in the Game Mode of the Steam Deck, on a display with HDR: the neon light of the game goes brighter than white.
 - **Wide screens.** 21:9 and 32:9 show more at the sides, without stretching.
 
@@ -60,7 +64,7 @@ An unofficial PC version of Geometry Wars: Retro Evolved 2 for Windows, Linux an
 
 ### Steam Deck
 
-- **A native Linux build**, made for the Deck: one file, no Proton, 60 or 90 pictures per second, in Game Mode and on the desktop.
+- **A native Linux build**, made for the Deck: one file, no Proton, 60 or 90 fps, in Game Mode and on the desktop.
 
 ## Start
 
