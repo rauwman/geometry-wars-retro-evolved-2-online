@@ -1,14 +1,14 @@
 <div align="center">
 
-# <img src=packaging/icon.svg width="32" height="32" align="absmiddle" alt=""> Vector Evolved
-
-An unofficial PC version of Geometry Wars: Retro Evolved 2 for Windows, Linux and the Steam Deck.
+<img src="docs/images/banner.png" width="640" alt="Vector Evolved: an unofficial PC version of Geometry Wars: Retro Evolved 2">
 
 **New in 1.8: rebuilt from scratch**, with its own renderer, launcher and online play.
 
-[![Latest release](https://img.shields.io/github/v/release/rauwman/vector-evolved?style=for-the-badge&label=release&color=943cff&labelColor=07101f&cacheSeconds=300)](https://github.com/rauwman/vector-evolved/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/rauwman/vector-evolved/total?style=for-the-badge&color=943cff&labelColor=07101f&cacheSeconds=300)](https://github.com/rauwman/vector-evolved/releases)
-[![Platform](https://img.shields.io/badge/PLATFORM-WINDOWS%20%C2%B7%20LINUX%20%C2%B7%20STEAM%20DECK-943cff?style=for-the-badge&labelColor=07101f)](#start)
+[![Latest release](https://img.shields.io/github/v/release/rauwman/vector-evolved?label=release&style=for-the-badge&color=0b7c99&labelColor=0b0c14&cacheSeconds=300)](https://github.com/rauwman/vector-evolved/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/rauwman/vector-evolved/total?style=for-the-badge&color=0b7c99&labelColor=0b0c14&cacheSeconds=300)](https://github.com/rauwman/vector-evolved/releases)
+[![Windows](https://img.shields.io/badge/WINDOWS-0b7c99?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0xIDFoMTAuNHYxMC40SDF6TTEyLjYgMUgyM3YxMC40SDEyLjZ6TTEgMTIuNmgxMC40VjIzSDF6TTEyLjYgMTIuNkgyM1YyM0gxMi42eiIvPjwvc3ZnPg%3D%3D&logoColor=white)](#start)
+[![Linux](https://img.shields.io/badge/LINUX-0a7f66?style=for-the-badge&logo=linux&logoColor=white)](#start)
+[![Steam Deck](https://img.shields.io/badge/STEAM%20DECK-4a7d1a?style=for-the-badge&logo=steamdeck&logoColor=white)](#start)
 
 [Download](https://github.com/rauwman/vector-evolved/releases/latest) · [Leaderboard](https://gw2.rauwman.org) · [Report a problem](https://github.com/rauwman/vector-evolved/issues)
 
