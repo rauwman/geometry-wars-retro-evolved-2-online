@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/images/banner.png" width="640" alt="Vector Evolved: an unofficial PC version of Geometry Wars: Retro Evolved 2">
+<img src="docs/images/banner.png" width="640" alt="Vector Evolved: an unofficial recompilation of Geometry Wars: Retro Evolved 2">
 
 **New in 1.8: rebuilt from scratch**, with its own renderer, launcher and online play.
 
