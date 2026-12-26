@@ -272,7 +272,9 @@ void GameMenu::Account() {
       if (go) account_.SetPassword(password_.data()), Clear(password_);
     }
   }
-  if (ui_.ActionRow("Privacy", "What the server stores, why and for how long.", "Open")) OpenOutside(kPrivacyPage);
+  // The server has this page only together with the e-mail sign-in.
+  if (const online::LoginInfo* login = account_.Login(); login && login->available &&
+      ui_.ActionRow("Privacy", "What the server stores, why and for how long.", "Open")) OpenOutside(kPrivacyPage);
   if (place_ == Place::kGame) return;  // the saves of the account are in use
   ui_.Divider();
   if (ui_.ActionRow("Sign out", "Your name stays reserved on the server.", "Sign out", !busy)) {
