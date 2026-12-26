@@ -1,6 +1,6 @@
 <div align="center">
 
-# <img src="packaging/icon.svg" width="32" height="32" align="absmiddle" alt=""> Vector Evolved
+# <img src=packaging/icon.svg width="32" height="32" align="absmiddle" alt=""> Vector Evolved
 
 An unofficial PC version of Geometry Wars: Retro Evolved 2 for Windows, Linux and the Steam Deck.
 
